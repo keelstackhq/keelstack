@@ -4,6 +4,10 @@ All notable changes to bosun. The format follows [Keep a Changelog](https://keep
 
 ## Unreleased
 
+## 0.26.0 (2026-11-29)
+
+- R-gov now covers `**/system.toml` (D-031, built-in rules and the channel template); the generated `SYSTEM.md` stays normal risk.
+
 ## 0.25.0 (2026-11-27)
 
 ## 0.24.0 (2026-11-26)
