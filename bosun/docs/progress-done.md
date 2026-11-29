@@ -538,3 +538,5 @@ One line per landed task, oldest first. Agents never read this file; `docs/PROGR
 - 2026-11-24 · owner delegation · `[approvals] owner_delegation = "all"` (D-027), on in keelstack · PR #71
 - 2026-11-25 · release painless · bosun/docs/releasing.md points at the lockstep flow (root docs/releasing.md) · this PR
 - 2026-11-26 · keel migrate · docs point upgrades to `keel migrate --pr` · PR #86
+- B3/T1-T2: gate-app advance (cli/gate_app.rs) and the waiting hoist apply in owner setup.
+- BA/T1: trusted authors for intake (config, core/intake_trust.rs, claim, spawn, wave plan, comment records).

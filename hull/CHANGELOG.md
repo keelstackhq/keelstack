@@ -7,7 +7,7 @@ Releases are automatic: merging a change to `main` whose top heading is a new da
 `v<version>` and publishes the GitHub release after the owner approves the `release` environment.
 Keep `unreleased` while changes accumulate.
 
-## v0.26.0 — unreleased
+## v0.26.0 — 2026-11-29
 
 - system.toml (D-031): both templates seed `system.toml` (systems and credentials of the rendered workflows, names and metadata only; dates left for `hoist system stamp`; npm/crates.io trusted publishing and GitHub App `[[trust]]`) and ship the weekly `system-check.yml` (`hoist system check --live`, one `system-check` issue; fails only on offline drift). The generated `AGENTS.md` points at `system.toml`; its wording is shorter to stay under the always-loaded ceiling. Existing repos: `splice update` adds the workflow; the seed `system.toml` is written only if absent, or run `hoist system init`.
 
