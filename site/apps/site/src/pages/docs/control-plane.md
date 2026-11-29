@@ -30,8 +30,7 @@ hoist org apply   # writes what hoist may write; `--area` limits it to one servi
 | Google Search Console | property, verification and sitemaps, plus the bridge Worker (`[search_console.worker]`) that hoist deploys |
 | Fly.io                | apps, regions and certificates (`[fly]`); secrets are checked by name only                                 |
 
-`apply` writes GitHub only inside GitHub Actions with the provisioner app token; local runs are
-read-only. What hoist cannot do is a listed human step: create the Fly org and token, the Google
+`apply` writes Cloudflare, the Search Console bridge Worker and Fly apps and certificates from a local run too; the GitHub items stay planned locally and are written only inside GitHub Actions with the provisioner app token. What hoist cannot do is a listed human step: create the Fly org and token, the Google
 service account, the npm org. Secret values never go through argv.
 
 Sources: [hoist README](https://github.com/keelstackhq/keelstack/tree/main/hoist), [hoist spec, section 16](https://github.com/keelstackhq/keelstack/tree/main/hoist/docs/superpowers/specs), [D-029](https://github.com/keelstackhq/keelstack/tree/main/decisions/decisions).
@@ -45,17 +44,19 @@ npx -y @keelstackhq/keel@0.25.0 migrate --pr
 ```
 
 keel works in its own temporary git worktree made from the remote default branch, so your checkout
-is never touched. It skips every piece the repo does not use and, on the branch
-`keel/migrate-vX.Y.Z`, makes one commit each for:
+is never touched. It skips every piece the repo does not use and runs these steps in order,
+on the branch `keel/migrate-vX.Y.Z`:
 
-1. the tools (splice, bosun, hoist at the target version, checksum verified),
-2. `splice update` (the hull template and every channel),
-3. the bosun pin,
-4. the hoist release workflow,
-5. a read-only check with `splice check`, `bosun doctor` and `hoist check`.
+1. tools: splice, bosun and hoist at the target version, checksum verified,
+2. splice: `splice update` for the decisions channel, then for the hull template and every other channel,
+3. bosun-pin,
+4. hoist: refreshes an unedited release workflow,
+5. setup-snippet: compares the cloud-environment bootstrap of the old and the new bosun,
+6. verify (read only): `splice check`, `bosun doctor`, `hoist check`.
+
+Each writing step is its own commit; verify and setup-snippet write none.
 
 `--pr` pushes the branch and opens one PR. keel never merges it. `--dry-run` shows the plan,
-`--to X.Y.Z` picks another target and `--json` gives an agent one object to read. Exit 0 is done,
-1 a step failed (rolled back) and 5 a human step is pending, usually approving the PR.
+`--to X.Y.Z` picks another target and `--json` gives an agent one object to read. Exit 0 is done or nothing to do, 1 a step failed (rolled back) or, with `--dry-run`, work remains, 2 usage, 3 environment (for example no fetch of the default branch) and 5 a human step is pending, usually approving the PR.
 
 Sources: [docs/migrate.md](https://github.com/keelstackhq/keelstack/tree/main/docs/migrate.md), [keel README](https://github.com/keelstackhq/keelstack/tree/main/keel).

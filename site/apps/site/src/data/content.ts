@@ -232,10 +232,9 @@ export const controlPlane: FeatureBlock = {
   ],
   commands: [
     { label: "check", cmd: "hoist org check" },
-    {
-      label: "move a repo",
-      cmd: `npx -y @keelstackhq/keel@${bare(versions.hoist)} migrate --pr`,
-    },
+    ...(released
+      ? [{ label: "move a repo", cmd: `npx -y ${keel.npm}@${bare(versions.hoist)} migrate --pr` }]
+      : []),
   ],
   link: "Control plane and migrate",
   href: "/docs/control-plane/",

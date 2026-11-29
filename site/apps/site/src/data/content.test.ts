@@ -1,5 +1,5 @@
 import { facts } from "./facts";
-import { bare, sources, versions } from "./versions";
+import { bare, released, sources, versions } from "./versions";
 import { expect, test } from "vite-plus/test";
 import * as content from "./content";
 import { tools } from "./tools";
@@ -189,10 +189,13 @@ test("control plane section lists the six services and the one-command migrate",
     "Google Search Console",
     "Fly.io",
   ]);
-  expect(controlPlane.commands.map((c) => c.cmd)).toEqual([
-    "hoist org check",
-    expect.stringMatching(/^npx -y @keelstackhq\/keel@\d+\.\d+\.\d+\S* migrate --pr$/),
-  ]);
+  const cmds = controlPlane.commands.map((c) => c.cmd);
+  expect(cmds[0]).toBe("hoist org check");
+  // The migrate command shows only once a release resolves it (D-024).
+  expect(cmds.length).toBe(released ? 2 : 1);
+  if (released) {
+    expect(cmds[1]).toMatch(/^npx -y @keelstackhq\/keel@\d+\.\d+\.\d+\S* migrate --pr$/);
+  }
   expect(controlPlane.href).toBe("/docs/control-plane/");
 });
 
