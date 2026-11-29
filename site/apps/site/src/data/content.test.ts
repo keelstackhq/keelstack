@@ -4,7 +4,19 @@ import { expect, test } from "vite-plus/test";
 import * as content from "./content";
 import { tools } from "./tools";
 
-const { agentRows, current, footerLinks, hero, nav, sections, split, stats, terminal } = content;
+const {
+  agentRows,
+  controlPlane,
+  current,
+  footerLinks,
+  hero,
+  nav,
+  sections,
+  secretsSystem,
+  split,
+  stats,
+  terminal,
+} = content;
 
 function strings(v: unknown): string[] {
   if (typeof v === "string") return [v];
@@ -13,8 +25,8 @@ function strings(v: unknown): string[] {
   return [];
 }
 
-test("section labels run 01..05 in order", () => {
-  const keys = ["split", "tools", "agents", "current", "start"] as const;
+test("section labels run 01..07 in order", () => {
+  const keys = ["split", "tools", "agents", "current", "controlPlane", "system", "start"] as const;
   keys.forEach((k, i) => {
     expect(sections[k].label).toMatch(new RegExp(`^0${i + 1} · `));
   });
@@ -166,4 +178,32 @@ test("nav links the 5-minute start first", () => {
 
 test("start in 5 minutes runs on released bosun: no unreleased note", () => {
   expect("unreleased" in content.quickstart).toBe(false);
+});
+
+test("control plane section lists the six services and the one-command migrate", () => {
+  expect(controlPlane.items.map((i) => i.title)).toEqual([
+    "GitHub",
+    "Cloudflare",
+    "npm",
+    "crates.io",
+    "Google Search Console",
+    "Fly.io",
+  ]);
+  expect(controlPlane.commands.map((c) => c.cmd)).toEqual([
+    "hoist org check",
+    expect.stringMatching(/^npx -y @keelstackhq\/keel@\d+\.\d+\.\d+\S* migrate --pr$/),
+  ]);
+  expect(controlPlane.href).toBe("/docs/control-plane/");
+});
+
+test("system section: system.toml, the four commands, keyless, never values", () => {
+  expect(secretsSystem.commands.map((c) => c.cmd)).toEqual([
+    "hoist system init",
+    "hoist system check --live",
+    "hoist system explain --write",
+    "hoist secrets rotate <credential-id>",
+  ]);
+  expect(JSON.stringify(secretsSystem)).toMatch(/never values/);
+  expect(secretsSystem.href).toBe("/docs/system/");
+  expect(secretsSystem.items.length).toBe(4);
 });

@@ -8,6 +8,7 @@ export type Repo =
   | "hoist"
   | "hoard"
   | "berth"
+  | "keel"
   | "decisions"
   | "rust-canary";
 
@@ -248,6 +249,19 @@ export const docs: DocPage[] = [
       "decisions/README.md",
       "decisions/CLAUDE.md",
       "decisions/DECISIONS.md",
+    ],
+    ready: true,
+  },
+  {
+    slug: "control-plane",
+    title: "Control plane and migrate",
+    summary:
+      "hoist org: one org.toml for GitHub, Cloudflare, npm, crates.io, Google Search Console and Fly.io (D-029), and keel migrate: one command that moves a repo to the current release.",
+    sources: [
+      "hoist/README.md",
+      "hoist/docs/superpowers/specs/2026-10-16-hoist-design.md",
+      "keel/README.md",
+      "decisions/decisions/029-control-plane-fly.md",
     ],
     ready: true,
   },
