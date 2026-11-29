@@ -13,6 +13,7 @@ const {
   nav,
   sections,
   secretsSystem,
+  buildSecretsSystem,
   split,
   stats,
   terminal,
@@ -199,13 +200,25 @@ test("control plane section lists the six services and the one-command migrate",
   expect(controlPlane.href).toBe("/docs/control-plane/");
 });
 
-test("system section: system.toml, the four commands, keyless, never values", () => {
-  expect(secretsSystem.commands.map((c) => c.cmd)).toEqual([
-    "hoist system init",
-    "hoist system check --live",
-    "hoist system explain --write",
-    "hoist secrets rotate <credential-id>",
-  ]);
+test("system section: commands only once a release ships them (D-024)", () => {
+  expect(secretsSystem.commands.map((c) => c.cmd)).toEqual(
+    facts.hoistSystem
+      ? [
+          "hoist system init",
+          "hoist system check --live",
+          "hoist system explain --write",
+          "hoist secrets rotate <credential-id>",
+        ]
+      : [],
+  );
+});
+
+test("system section: both states of the gate", () => {
+  expect(buildSecretsSystem(false).commands).toEqual([]);
+  expect(buildSecretsSystem(true).commands.map((c) => c.cmd)).toHaveLength(4);
+});
+
+test("system section: system.toml, keyless, never values", () => {
   expect(JSON.stringify(secretsSystem)).toMatch(/never values/);
   expect(secretsSystem.href).toBe("/docs/system/");
   expect(secretsSystem.items.length).toBe(4);

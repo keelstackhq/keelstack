@@ -241,7 +241,7 @@ export const controlPlane: FeatureBlock = {
 };
 
 // System description and secrets (D-031, D-010): hoist spec §17, hoist README, docs-src/system.md.
-export const secretsSystem: FeatureBlock = {
+export const buildSecretsSystem = (shipped: boolean): FeatureBlock => ({
   intro:
     "system.toml lists every external system and every credential: purpose, scopes, who uses it, when it expires and how to rotate it. Names and metadata, never values.",
   items: [
@@ -266,15 +266,19 @@ export const secretsSystem: FeatureBlock = {
       text: "Secret values live encrypted in private secrets repos. Agents never hold a key.",
     },
   ],
-  commands: [
-    { label: "draft", cmd: "hoist system init" },
-    { label: "check", cmd: "hoist system check --live" },
-    { label: "document", cmd: "hoist system explain --write" },
-    { label: "rotate", cmd: "hoist secrets rotate <credential-id>" },
-  ],
+  // The commands show only once a release ships them (D-024).
+  commands: shipped
+    ? [
+        { label: "draft", cmd: "hoist system init" },
+        { label: "check", cmd: "hoist system check --live" },
+        { label: "document", cmd: "hoist system explain --write" },
+        { label: "rotate", cmd: "hoist secrets rotate <credential-id>" },
+      ]
+    : [],
   link: "System description",
   href: "/docs/system/",
-};
+});
+export const secretsSystem: FeatureBlock = buildSecretsSystem(facts.hoistSystem);
 
 export const sections: Record<
   "split" | "tools" | "agents" | "current" | "controlPlane" | "system" | "start",

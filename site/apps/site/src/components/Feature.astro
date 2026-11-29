@@ -18,7 +18,7 @@ const { id, label, heading, block } = Astro.props;
       block.items.map((c) => (
         <div class="item">
           <div class="label kind">{c.label}</div>
-          <div class="title">{c.title}</div>
+          <h3 class="title">{c.title}</h3>
           <div class="text">{c.text}</div>
         </div>
       ))
@@ -59,9 +59,10 @@ const { id, label, heading, block } = Astro.props;
     padding-top: 20px;
   }
   .title {
+    margin: 6px 0 0;
+    font-family: inherit;
     font-weight: 800;
     font-size: 22px;
-    margin-top: 6px;
     letter-spacing: -0.02em;
   }
   .text {
