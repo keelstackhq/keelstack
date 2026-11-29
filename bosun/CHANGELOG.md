@@ -4,6 +4,12 @@ All notable changes to bosun. The format follows [Keep a Changelog](https://keep
 
 ## Unreleased
 
+## 0.26.0 (2026-11-29)
+
+- bosun: `bosun gate-app advance` (PR A, probe, owner hoist apply, PR B) and `owner setup` waits for PR A then runs `hoist apply --area github` (B3).
+- `[intake] trusted_authors` (`any` default, `members` or a login list): claim, spawn, wave plan (listed in `data.skipped`) and comment records skip issues and comments of untrusted authors. `bosun owner setup`: one run sets up the gate App environments, sealed secrets, the enrolled signer key and the `bosun/gate-app` branch (B2 T2).
+- R-gov now covers `**/system.toml` (D-031, built-in rules and the channel template); the generated `SYSTEM.md` stays normal risk.
+
 ## 0.25.0 (2026-11-27)
 
 ## 0.24.0 (2026-11-26)
