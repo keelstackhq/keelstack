@@ -9,6 +9,7 @@ yanked = "deny"
 ignore = [
   { id = "RUSTSEC-2023-0071", reason = "rsa (Marvin timing attack) is pulled in by opendal-service-ghac's hard dependency on opendal-service-azblob (reqsign-azure-storage) and reqsign-core; hoard never uses Azure or RSA signing, and no opendal feature turns it off. Remove when opendal drops rsa or rsa ships a fix." },
   { id = "RUSTSEC-2026-0441", reason = "pin-utils is unmaintained (no vulnerability); pulled in by aws-smithy-http, aws-smithy-runtime and aws-smithy-types (aws-sdk-s3, hoard). Remove when the AWS SDK stops using it." },
+  { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 (via crypto_box 0.9.1: bosun owner setup and hoist seal GitHub secrets) has the AVX-512 scalar multiplication bug only when built with nightly and run on an AVX-512 CPU; keelstack builds with stable (rust-toolchain.toml). The fix is 5.1.0, which no stable crypto_box uses yet. Remove when crypto_box 0.10 is stable." },
   { id = "RUSTSEC-2026-0543", reason = "chrono is unmaintained (no vulnerability); a direct dependency of hoard (clock only). Remove when hoard moves to another time crate or chrono is maintained again." },
 ]
 

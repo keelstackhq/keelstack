@@ -149,11 +149,12 @@ splice diff --channel rig              # what update --channel would change
 splice channel remove rig              # delete unedited files, strip its blocks, delete its lock
 ```
 
-- **Post commands.** A channel's `post` commands run in its `only` root (`apps/site/**` runs in
-  `apps/site`). They are skipped with a stderr message when that directory is missing or, for
-  `pnpm`, `npm`, `npx` and `yarn` commands, has no `package.json`. Main and channels without
-  `only` run from the repo root and fail (exit 3) as before. `update --all` runs a command once
-  per (root, `run`).
+- **Post commands.** Post commands run from the repo root. In a channel with an `only` root
+  (`apps/site/**`), package-manager installs (`pnpm`, `npm` or `yarn` with `install`, `i`, `ci` or
+  `add`) run in that root instead, and are skipped with a stderr message when it is missing or
+  has no `package.json`. A channel whose lock tracks no files runs no post commands. Main and
+  channels without `only` fail (exit 3) as before. `update --all` runs a command once per
+  (directory, `run`).
 - **Filters.** `--only` and `--exclude` (globs) are stored in the channel lock. Dropped paths are
   never written or locked.
 - **Tracking.** `--track BRANCH` follows a branch head instead of version tags; `update` then

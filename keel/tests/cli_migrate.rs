@@ -17,6 +17,7 @@ case "$name $*" in
   "npm pack "*)
     spec=${3#@keelstackhq/}; t=${spec%@*}; v=${spec#*@}
     f="keelstackhq-$t-$v.tgz"; printf TARBALL > "$f"; echo "$f";;
+  "npm prefix -g") dirname "$0";;
   "npm install "*)
     [ "$KEEL_SCENARIO" = npmfail ] && { echo "npm ERR! EACCES" >&2; exit 1; }
     for a in "$@"; do case "$a" in *.tgz)
@@ -132,6 +133,8 @@ impl Env {
         for t in ["npm", "splice", "bosun", "hoist", "gh"] {
             symlink(&script, stubs.join(t)).unwrap();
         }
+        // `npm prefix -g` is the stubs dir, so its `bin` is the stubs again.
+        symlink(".", stubs.join("bin")).unwrap();
         // No sha512 for any version: keel takes the registry's integrity (the stub npm's).
         std::fs::write(root.path().join("pins.toml"), "[pins]\n").unwrap();
         git(&remote, &["init", "--bare", "-b", "main"]);
