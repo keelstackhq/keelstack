@@ -1,3 +1,0 @@
-- New `docs/secrets.md`: one page on who holds which secret, where it lives, rotation, agent limits and the threat model.
-- splice: only package-manager install post commands run in a channel's `only` root; every other post command runs at the repo root again, and a channel whose lock tracks no files runs none (fixes `node scripts/agents-index.mjs` failing for `only = ["apps/site/**"]`).
-- keel: after `npm i -g`, tools are resolved from `npm prefix -g` (its bin dir is first on PATH for every child) and `<tool> --version` must equal the target, so an older copy earlier on PATH no longer runs.

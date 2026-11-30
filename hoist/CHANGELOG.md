@@ -4,6 +4,9 @@
 
 ## 0.26.1 (2026-11-30)
 
+- `hoist check` pins required checks by App id (`integration_id`) and marks reads the cloud proxy refuses `unknown` (shipped in 0.26.0; its notes were missing).
+- `crypto_box` 0.9.1 (sealing environment secrets) keeps `curve25519-dalek` 4.1.3: RUSTSEC-2026-0620 is ignored in `deny.toml`, since it needs nightly on an AVX-512 CPU and keelstack builds with stable.
+
 ## 0.26.0 (2026-11-29)
 
 - `hoist system init|check|explain` and `system.toml` (D-031, spec §17): a cleartext description of a repo's external systems, credentials and keyless trusts; `check` fails on undeclared or unused secrets, expiry, missing metadata, `max_ttl` and long-lived credentials where keyless exists; `explain --write` renders `SYSTEM.md`.

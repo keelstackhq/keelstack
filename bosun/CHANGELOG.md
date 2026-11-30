@@ -6,6 +6,12 @@ All notable changes to bosun. The format follows [Keep a Changelog](https://keep
 
 ## 0.26.1 (2026-11-30)
 
+- `bosun migrate --to autonomous` writes the D-028 preset (quorum, owner delegation, one verdict, blocker-only, `[main_health]`, `[cloud]`) (shipped in 0.26.0; its notes were missing).
+- `[intake] trusted_authors` (`any` by default, `members` or a login list) gates claim, wave plan and spawn (shipped in 0.26.0; its notes were missing).
+- `bosun owner setup`: gate App via the manifest flow, `bosun-app` and `bosun-signer` environments, sealed secrets, signer key, then `hoist apply` after PR A merges (shipped in 0.26.0; its notes were missing).
+- `bosun gate-app advance` moves the gate-App transition one step per run; without `.bosun/gate-app.toml` it exits 5 (step `owner-setup`) (shipped in 0.26.0; its notes were missing).
+- The setup script installs the pinned cargo-deny and cargo-nextest binaries, no `cargo install` (shipped in 0.26.0; its notes were missing).
+
 ## 0.26.0 (2026-11-29)
 
 - bosun: `bosun gate-app advance` (PR A, probe, owner hoist apply, PR B) and `owner setup` waits for PR A then runs `hoist apply --area github` (B3).
