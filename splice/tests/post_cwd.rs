@@ -12,6 +12,10 @@ const DATE: &str = "2026-01-01T00:00:00+00:00";
 /// A git repo with `channel/` holding one base piece `p` whose file is `x<n>` and whose post
 /// command is `run` (when add + update); tagged v1.0.0 and, with `v2`, v2.0.0 (new file).
 fn channel_with_post(run: &str, v2: bool) -> TempDir {
+    channel_with_post_at(run, v2, "apps/site/rig.txt")
+}
+
+fn channel_with_post_at(run: &str, v2: bool, rig: &str) -> TempDir {
     let repo = tempfile::tempdir().unwrap();
     git(repo.path(), DATE, &["init", "-q", "-b", "main"]);
     let versions: &[(&str, &str)] = if v2 {
@@ -23,10 +27,10 @@ fn channel_with_post(run: &str, v2: bool) -> TempDir {
         let tpl = inline_template(&[(
             "p",
             &format!(
-                "id = \"p\"\ndescription = \"p\"\n\n[files]\nowned = [\"rig.txt\"]\n\n\
+                "id = \"p\"\ndescription = \"p\"\n\n[files]\nowned = [\"{rig}\"]\n\n\
                  [[post]]\nrun = \"{run}\"\nwhen = [\"add\", \"update\"]\n"
             ),
-            &[("rig.txt", content)],
+            &[(rig, content)],
         )]);
         let sub = repo.path().join("channel");
         if sub.exists() {
@@ -53,8 +57,29 @@ fn copy(from: &Path, to: &Path) {
     }
 }
 
+/// A directory holding a fake `pnpm` (first on PATH): it touches `ran.txt` where it runs, when
+/// `package.json` is there.
+fn fake_pnpm() -> &'static Path {
+    static D: std::sync::OnceLock<TempDir> = std::sync::OnceLock::new();
+    D.get_or_init(|| {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("pnpm");
+        std::fs::write(&p, "#!/bin/sh\ntest -f package.json && touch ran.txt\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+        d
+    })
+    .path()
+}
+
 fn run(repo: &Path, cache: &Path, args: &[&str]) -> assert_cmd::assert::Assert {
+    let path = format!(
+        "{}:{}",
+        fake_pnpm().display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     splice_cmd()
+        .env("PATH", path)
         .env("SPLICE_CACHE_DIR", cache)
         .arg("-C")
         .arg(repo)
@@ -99,12 +124,12 @@ fn update_without_root_package_json_skips_pnpm_and_exits_0() {
 }
 
 #[test]
-fn post_runs_in_the_only_root() {
-    let ch = channel_with_post("touch ran.txt", false);
+fn install_runs_in_the_only_root() {
+    let ch = channel_with_post("pnpm install", false);
     let repo = bare_repo();
     let cache = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(repo.path().join("apps/site")).unwrap();
-    std::fs::write(repo.path().join("apps/site/.keep"), "").unwrap();
+    std::fs::write(repo.path().join("apps/site/package.json"), "{}\n").unwrap();
     commit_all(repo.path());
     add_channel(repo.path(), cache.path(), ch.path(), "apps/site/**");
     assert!(repo.path().join("apps/site/ran.txt").exists());
@@ -113,7 +138,7 @@ fn post_runs_in_the_only_root() {
 
 #[test]
 fn missing_only_root_skips_the_command() {
-    let ch = channel_with_post("touch ran.txt", false);
+    let ch = channel_with_post("pnpm install", false);
     let repo = bare_repo();
     let cache = tempfile::tempdir().unwrap();
     let spec = format!("{}//channel", ch.path().display());
@@ -137,7 +162,7 @@ fn missing_only_root_skips_the_command() {
 
 #[test]
 fn pnpm_runs_where_package_json_exists() {
-    let ch = channel_with_post("test -f package.json && touch ran.txt", false);
+    let ch = channel_with_post("pnpm install --frozen-lockfile", false);
     let repo = bare_repo();
     let cache = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(repo.path().join("apps/site")).unwrap();
@@ -161,4 +186,34 @@ fn post_without_only_root_still_fails_without_package_json() {
     );
     let a = a.code(3);
     assert!(!stderr(&a).contains("skipped"), "{}", stderr(&a));
+}
+
+#[test]
+fn non_install_command_runs_at_the_repo_root_with_an_only_root_channel() {
+    // Like the hull base piece's `node scripts/agents-index.mjs`: needs the repo root.
+    let ch = channel_with_post("test -f scripts/idx.sh && touch ran.txt", false);
+    let repo = bare_repo();
+    let cache = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(repo.path().join("scripts")).unwrap();
+    std::fs::write(repo.path().join("scripts/idx.sh"), "").unwrap();
+    std::fs::create_dir_all(repo.path().join("apps/site")).unwrap();
+    std::fs::write(repo.path().join("apps/site/package.json"), "{}\n").unwrap();
+    commit_all(repo.path());
+    add_channel(repo.path(), cache.path(), ch.path(), "apps/site/**");
+    assert!(repo.path().join("ran.txt").exists());
+    assert!(!repo.path().join("apps/site/ran.txt").exists());
+}
+
+#[test]
+fn channel_tracking_no_files_runs_no_post_commands() {
+    let ch = channel_with_post("touch ran.txt", false);
+    let repo = bare_repo();
+    let cache = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(repo.path().join("apps/site")).unwrap();
+    std::fs::write(repo.path().join("apps/site/.keep"), "").unwrap();
+    commit_all(repo.path());
+    // `only` matches nothing the channel renders (apps/site/rig.txt): the lock tracks no files.
+    add_channel(repo.path(), cache.path(), ch.path(), "apps/site/nomatch/**");
+    assert!(!repo.path().join("ran.txt").exists());
+    assert!(!repo.path().join("apps/site/ran.txt").exists());
 }

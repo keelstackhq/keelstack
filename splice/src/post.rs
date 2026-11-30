@@ -190,16 +190,32 @@ pub fn only_root(only: &[String]) -> Option<String> {
     common.filter(|c| !c.is_empty()).map(|c| c.join("/"))
 }
 
-/// Why `cmd` cannot run in `dir`, if so: the directory is missing, or a pnpm/npm/yarn command
-/// finds no `package.json` there.
-fn skip_reason(dir: &Path, run: &str) -> Option<&'static str> {
+/// Whether `run` is only package-manager install commands (`pnpm install`, `npm ci && yarn add x`):
+/// these need the manifest directory, so they run in the channel's `only` root. Every other post
+/// command (`node scripts/agents-index.mjs`, ...) runs at the repo root.
+pub fn is_install_cmd(run: &str) -> bool {
+    let mut any = false;
+    for seg in run.split([';', '&', '|', '\n']) {
+        let mut w = seg.split_whitespace();
+        let Some(first) = w.next() else { continue };
+        let sub = w.next().unwrap_or("");
+        if !(matches!(first, "pnpm" | "npm" | "yarn")
+            && matches!(sub, "install" | "i" | "ci" | "add"))
+        {
+            return false;
+        }
+        any = true;
+    }
+    any
+}
+
+/// Why an install command cannot run in `dir`, if so: the directory is missing or has no
+/// `package.json`.
+fn skip_reason(dir: &Path) -> Option<&'static str> {
     if !dir.is_dir() {
         return Some("the directory does not exist");
     }
-    let node = run
-        .split(|c: char| c.is_whitespace() || matches!(c, ';' | '&' | '|'))
-        .any(|w| matches!(w, "pnpm" | "npm" | "npx" | "yarn"));
-    if node && !dir.join("package.json").is_file() {
+    if !dir.join("package.json").is_file() {
         return Some("no package.json there");
     }
     None
@@ -235,21 +251,23 @@ pub fn run_post_groups(
     for (only, cmds) in groups {
         let root = only_root(only);
         for cmd in cmds.iter().filter(|c| c.when.contains(&when)) {
-            let key = (root.clone(), cmd.run.as_str());
+            let key = (
+                root.clone().filter(|_| is_install_cmd(&cmd.run)),
+                cmd.run.as_str(),
+            );
             if seen.contains(&key) {
                 continue;
             }
             seen.push(key);
-            let dir = root
-                .as_ref()
-                .map_or_else(|| repo.to_path_buf(), |r| repo.join(r));
-            // Only a channel with an `only` root may skip; main and rootless channels run from
-            // the repo root and fail as before.
-            if let Some(r) = &root
-                && let Some(why) = skip_reason(&dir, &cmd.run)
-            {
-                eprintln!("skipped post command `{}` in `{r}`: {why}", cmd.run);
-                continue;
+            // Only install commands of a channel with an `only` root run there (and may be
+            // skipped); everything else runs from the repo root and fails as before.
+            let mut dir = repo.to_path_buf();
+            if let Some(r) = root.as_ref().filter(|_| is_install_cmd(&cmd.run)) {
+                dir = repo.join(r);
+                if let Some(why) = skip_reason(&dir) {
+                    eprintln!("skipped post command `{}` in `{r}`: {why}", cmd.run);
+                    continue;
+                }
             }
             let status = run_shell(&dir, &cmd.run, &[])?.map_err(|e| spawn_error(&cmd.run, &e))?;
             if !status.success() {

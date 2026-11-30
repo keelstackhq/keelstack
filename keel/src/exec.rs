@@ -229,6 +229,36 @@ fn wait_eof(rx: &mpsc::Receiver<()>, until: Instant, interrupted: &dyn Fn() -> b
     }
 }
 
+static EXTRA_PATH: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+
+/// Put `dir` first on the `PATH` of every child [`SystemRunner`] starts from now on. keel calls
+/// this with the npm global bin dir after it installs a tool, so an older copy earlier on `PATH`
+/// never shadows the version keel installed.
+pub fn prepend_path(dir: PathBuf) {
+    if let Ok(mut v) = EXTRA_PATH.lock() {
+        v.retain(|d| d != &dir);
+        v.insert(0, dir);
+    }
+}
+
+/// The `PATH` for a child: the registered dirs, then the call's own `PATH` (or keel's).
+fn child_path(cmd: &Cmd) -> Option<std::ffi::OsString> {
+    let extra = EXTRA_PATH.lock().ok()?.clone();
+    if extra.is_empty() {
+        return None;
+    }
+    let base = cmd
+        .env
+        .iter()
+        .rev()
+        .find(|(k, _)| k == "PATH")
+        .map(|(_, v)| std::ffi::OsString::from(v))
+        .or_else(|| std::env::var_os("PATH"))
+        .unwrap_or_default();
+    let all = extra.into_iter().chain(std::env::split_paths(&base));
+    std::env::join_paths(all).ok()
+}
+
 /// Runs real subprocesses. Stdin is piped only when the call has some; it is never logged.
 pub struct SystemRunner;
 
@@ -248,6 +278,9 @@ impl Runner for SystemRunner {
         }
         for (k, v) in &cmd.env {
             c.env(k, v);
+        }
+        if let Some(p) = child_path(cmd) {
+            c.env("PATH", p);
         }
         // Own process group only when a timeout must stop the grandchildren too (flyctl under
         // fly-setup.sh). Runs without a timeout stay in keel's group, so the child is never a

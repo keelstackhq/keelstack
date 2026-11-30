@@ -38,6 +38,15 @@ impl LockOut {
         }
     }
 
+    /// A channel whose lock tracks no files and no sections (every path excluded): it runs no
+    /// post commands.
+    pub fn tracks_nothing(&self) -> bool {
+        match self {
+            LockOut::Main(_) => false,
+            LockOut::Channel(c) => c.lock.files.is_empty() && c.sections.is_empty(),
+        }
+    }
+
     pub fn path(&self) -> String {
         match self {
             LockOut::Main(_) => LOCK_PATH.to_string(),
@@ -108,7 +117,10 @@ pub fn apply(ctx: ApplyCtx) -> Result<Report, SpliceError> {
     let (mut report, mut wrote) = write_phase(&ctx)?;
     let plan = ctx.plan;
     let still = ctx.lock.still_records(&ctx.from);
-    if plan.conflicts.is_empty() && !ctx.no_post {
+    if ctx.lock.tracks_nothing() && ctx.post.iter().any(|p| p.when.contains(&ctx.when)) {
+        eprintln!("skipped post commands: the channel tracks no files");
+    }
+    if plan.conflicts.is_empty() && !ctx.no_post && !ctx.lock.tracks_nothing() {
         if let Err(e) = run_post_in(ctx.repo, ctx.lock.only(), &ctx.post, ctx.when) {
             let e = match e {
                 SpliceError::Env(m) => SpliceError::Env(format!(
@@ -456,7 +468,17 @@ mod tests {
     }
 
     fn rig() -> LockOut {
-        LockOut::Channel(chan_at("2.0.0"))
+        // One tracked file: a channel tracking no files runs no post commands.
+        let mut c = chan_at("2.0.0");
+        c.lock.files.insert(
+            "rig.txt".into(),
+            crate::lock::LockFile {
+                class: Class::Owned,
+                sha256: "0".repeat(64),
+                kept: vec![],
+            },
+        );
+        LockOut::Channel(c)
     }
 
     fn sec(host: &str, action: Action, bytes: Option<&str>) -> SectionChange {

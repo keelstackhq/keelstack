@@ -1533,6 +1533,13 @@ fn run_all(g: &GlobalArgs, a: &UpdateArgs) -> Result<Report> {
         let post: Vec<(LockOut, Vec<PostCmd>)> = changed
             .iter()
             .map(|s| (s.lock_out(), post_of(&s.prep)))
+            .filter(|(l, c)| {
+                let none = l.tracks_nothing();
+                if none && !c.is_empty() {
+                    eprintln!("skipped post commands: the channel tracks no files");
+                }
+                !none
+            })
             .collect();
         let groups: Vec<(&[String], &[PostCmd])> =
             post.iter().map(|(l, c)| (l.only(), c.as_slice())).collect();

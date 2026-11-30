@@ -14,7 +14,7 @@ pub struct Preflight;
 /// The tools keel calls, with the binary to ask for `--version`.
 const TOOLS: [&str; 4] = ["splice", "bosun", "hoist", "berth"];
 
-fn at_pin(out: &Out, version: &str) -> bool {
+pub(crate) fn at_pin(out: &Out, version: &str) -> bool {
     // Exact match of the last token of the first line (`splice 0.6.0`, `v0.6.0`), not a substring.
     let tok = out
         .stdout

@@ -124,7 +124,46 @@ pub fn install_pinned(r: &dyn Runner, tool: &str, pin: &ToolPin) -> Result<(), S
     if o.code != 0 {
         return Err(super::failure(&c, &o));
     }
-    Ok(())
+    activate(r, tool, &pin.version)
+}
+
+/// The directory `npm install -g` puts binaries in: `npm prefix -g`, plus `bin` off Windows.
+pub fn global_bin_dir(r: &dyn Runner) -> Result<PathBuf, String> {
+    let c = Cmd::new("npm", &["prefix", "-g"]);
+    let o = r.run(&c);
+    let prefix = o.stdout.trim();
+    if o.code != 0 || prefix.is_empty() {
+        return Err(super::failure(&c, &o));
+    }
+    Ok(if cfg!(windows) {
+        PathBuf::from(prefix)
+    } else {
+        Path::new(prefix).join("bin")
+    })
+}
+
+/// After `npm install -g`: put the global bin dir first on the `PATH` of every child keel runs,
+/// then check that `tool --version` there is `version`. A different copy earlier on `PATH` can
+/// no longer win; if the installed one is still not at `version`, say how to fix it.
+fn activate(r: &dyn Runner, tool: &str, version: &str) -> Result<(), String> {
+    let bin = global_bin_dir(r)?;
+    crate::exec::prepend_path(bin.clone());
+    let exe = bin.join(tool);
+    let o = r.run(&Cmd::new(&exe.to_string_lossy(), &["--version"]));
+    if crate::steps::preflight::at_pin(&o, version) {
+        return Ok(());
+    }
+    let got = if o.code == 0 {
+        format!("reports `{}`", o.stdout.trim())
+    } else {
+        "did not run".to_string()
+    };
+    Err(format!(
+        "installed {tool} {version} with npm but {} {got}; fix: check `npm prefix -g` and that \
+         `{}` is writable, then run `npm install -g @keelstackhq/{tool}@{version}` by hand",
+        exe.display(),
+        bin.display()
+    ))
 }
 
 /// Dry-run: fetch `tool` at its pin into `cache` (same verification as `install_pinned`, but
@@ -206,6 +245,56 @@ pub fn registry_pin(
             platform: std::iter::once((key, platform)).collect(),
         }),
     })
+}
+
+#[cfg(all(test, unix))]
+mod shadow_tests {
+    use super::*;
+    use crate::exec::{FakeRunner, Out, SystemRunner};
+    use std::os::unix::fs::PermissionsExt;
+
+    fn script(dir: &Path, name: &str, version: &str) {
+        let p = dir.join(name);
+        std::fs::write(&p, format!("#!/bin/sh\necho 'keeltest {version}'\n")).unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn installed_copy_wins_over_an_older_one_earlier_on_path() {
+        let root = tempfile::tempdir().unwrap();
+        let (old, prefix) = (root.path().join("old"), root.path().join("global"));
+        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(prefix.join("bin")).unwrap();
+        script(&old, "keeltest", "0.25.0");
+        script(&prefix.join("bin"), "keeltest", "0.26.0");
+        struct Mixed(FakeRunner);
+        impl Runner for Mixed {
+            fn run(&self, c: &Cmd) -> Out {
+                if c.program == "npm" {
+                    self.0.run(c)
+                } else {
+                    SystemRunner.run(c)
+                }
+            }
+        }
+        let npm = Mixed(FakeRunner::new().on(
+            &["npm", "prefix", "-g"],
+            Out::ok(&format!("{}\n", prefix.display())),
+        ));
+        // The older copy comes first on PATH...
+        let path = format!("{}:/usr/bin:/bin", old.display());
+        let ask = || {
+            let mut c = Cmd::new("keeltest", &["--version"]);
+            c.env.push(("PATH".into(), path.clone()));
+            SystemRunner.run(&c).stdout
+        };
+        assert!(ask().contains("0.25.0"));
+        // ...until keel activates the installed one, which also verifies its version.
+        activate(&npm, "keeltest", "0.26.0").unwrap();
+        assert!(ask().contains("0.26.0"), "{}", ask());
+        let e = activate(&npm, "keeltest", "0.27.0").unwrap_err();
+        assert!(e.contains("fix:") && e.contains("0.26.0"), "{e}");
+    }
 }
 
 #[cfg(test)]
