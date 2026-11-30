@@ -1,0 +1,1 @@
+- New `docs/secrets.md`: one page on who holds which secret, where it lives, rotation, agent limits and the threat model.

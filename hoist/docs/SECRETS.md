@@ -1,5 +1,7 @@
 # hoist secrets
 
+Overview across the stack: `docs/secrets.md` (repo root).
+
 `[github] secret_scope = "environment"` keeps secrets out of the repository: each secret goes to
 the environments of the jobs that read it (deploy in `prod`, preview-deploy in `preview`, release
 jobs in `release`), and counts as present only when all of them hold it. A job that reads a secret

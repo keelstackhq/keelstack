@@ -8,7 +8,7 @@ checks, review verdicts, lessons and cost. A Claude Code session calls `bosun <c
 on the one JSON object it prints. GitHub issues, labels, comments and PRs are the only shared
 state.
 
-Releases and changes: `CHANGELOG.md`. The version a repo runs is pinned in `.bosun/version`.
+Secrets and keys across the stack: `../docs/secrets.md`. Releases and changes: `CHANGELOG.md`. The version a repo runs is pinned in `.bosun/version`.
 
 ## Start in 5 minutes (humans)
 

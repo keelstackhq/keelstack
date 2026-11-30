@@ -24,3 +24,5 @@ cargo test --workspace --locked
 hull: `pnpm --dir hull install && pnpm --dir hull test`.
 
 `MIGRATION.md` lists the source repo and imported commit of each folder.
+
+Secrets (who holds what, rotation, agent limits): `docs/secrets.md`.
