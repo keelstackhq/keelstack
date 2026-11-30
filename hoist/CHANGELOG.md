@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.26.1 (2026-11-30)
+
 ## 0.26.0 (2026-11-29)
 
 - `hoist system init|check|explain` and `system.toml` (D-031, spec §17): a cleartext description of a repo's external systems, credentials and keyless trusts; `check` fails on undeclared or unused secrets, expiry, missing metadata, `max_ttl` and long-lived credentials where keyless exists; `explain --write` renders `SYSTEM.md`.

@@ -4,6 +4,8 @@ All notable changes to bosun. The format follows [Keep a Changelog](https://keep
 
 ## Unreleased
 
+## 0.26.1 (2026-11-30)
+
 ## 0.26.0 (2026-11-29)
 
 - bosun: `bosun gate-app advance` (PR A, probe, owner hoist apply, PR B) and `owner setup` waits for PR A then runs `hoist apply --area github` (B3).

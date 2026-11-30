@@ -47,7 +47,7 @@ jobs:
       # HOIST_VERSION in lockstep with the template on every release.
       - run: npm install -g --ignore-scripts "@keelstackhq/hoist@$HOIST_VERSION"
         env:
-          HOIST_VERSION: "0.26.0"
+          HOIST_VERSION: "0.26.1"
       - name: hoist system check --live and offline
         env:
           GITHUB_TOKEN: ${{ github.token }}
