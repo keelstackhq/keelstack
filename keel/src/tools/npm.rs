@@ -148,7 +148,12 @@ pub fn global_bin_dir(r: &dyn Runner) -> Result<PathBuf, String> {
 fn activate(r: &dyn Runner, tool: &str, version: &str) -> Result<(), String> {
     let bin = global_bin_dir(r)?;
     crate::exec::prepend_path(bin.clone());
-    let exe = bin.join(tool);
+    // npm's global bins on Windows are `.cmd` shims; a bare name does not resolve them.
+    let exe = if cfg!(windows) {
+        bin.join(format!("{tool}.cmd"))
+    } else {
+        bin.join(tool)
+    };
     let o = r.run(&Cmd::new(&exe.to_string_lossy(), &["--version"]));
     if crate::steps::preflight::at_pin(&o, version) {
         return Ok(());

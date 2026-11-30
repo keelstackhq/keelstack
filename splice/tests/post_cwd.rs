@@ -1,3 +1,6 @@
+//! Unix only: the fake `pnpm` is a shell script and PATH uses `:` (CI only compile-checks tests for Windows).
+#![cfg(unix)]
+
 //! A channel's `[[post]]` commands run in the channel's `only` root and are skipped, never
 //! failed, when the manifest they need is missing there (UC-S2-1). Offline fixtures.
 
