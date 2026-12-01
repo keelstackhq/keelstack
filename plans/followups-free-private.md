@@ -30,7 +30,7 @@ shape: single
   depends: T2
   risk: high
 - T6: release notes fold root changelog.d; keel and splice CHANGELOG.md (C)
-  touch: scripts/release-pr.sh, .github/workflows/release.yml, keel/CHANGELOG.md, splice/CHANGELOG.md
+  touch: scripts/**, .github/workflows/release.yml, CHANGELOG.md, changelog.d/**, keel/CHANGELOG.md, keel/changelog.d/**, splice/CHANGELOG.md, splice/changelog.d/**
   depends: T3, T4
   risk: high
 - T7: docs/secrets.md sops repo process, cargo-deny-npm.yml, free-private section (D)

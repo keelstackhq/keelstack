@@ -23,6 +23,10 @@ git init -q -b main
 printf 'target/\n' >.gitignore
 mkdir -p bosun/changelog.d bosun/docs/progress.d
 echo "- Test: a fragment." >bosun/changelog.d/test-frag.md
+mkdir -p changelog.d keel/changelog.d splice/changelog.d
+echo "- Test: root fragment." >changelog.d/test-root.md
+echo "- Test: keel fragment." >keel/changelog.d/test-keel.md
+echo "- Test: splice fragment." >splice/changelog.d/test-splice.md
 echo "- 2031-01-01 · t · a task · PR 1" >bosun/docs/progress.d/test-frag.md
 git add -A
 git commit -q -m base
@@ -63,6 +67,11 @@ grep -A1 '^name = "keel-hoist"' Cargo.lock | grep -q "\"$new\"" && ok "Cargo.loc
 grep -q "\"version\": \"$new\"" hoist/npm/hoist/package.json && ok "npm launcher bumped" || fail "npm launcher not bumped"
 [ -z "$(ls bosun/changelog.d | grep -v README.md)" ] && ok "fragments folded away" || fail "fragments left: $(ls bosun/changelog.d)"
 awk -v v="$new" '/^## /{ if ($2 == v) f = 1 } f && /Test: a fragment/ { ok = 1 } END { exit !ok }' bosun/CHANGELOG.md && ok "fragment is under $new in bosun/CHANGELOG.md" || fail "fragment not under $new"
+for pair in "CHANGELOG.md:root" "keel/CHANGELOG.md:keel" "splice/CHANGELOG.md:splice"; do
+  f=${pair%%:*}; w=${pair##*:}
+  awk -v v="$new" '/^## /{ f = ($2 == v) } f && /Test: [a-z]+ fragment/ { ok = 1 } END { exit !ok }' "$f" && ok "$w fragment is under $new in $f" || fail "$w fragment not under $new in $f"
+  [ -z "$(ls "$(dirname "$f")/changelog.d" | grep -v README.md)" ] && ok "$w fragments folded away" || fail "$w fragments left"
+done
 grep -q "git push -u origin release/v$new" "$tmp/out" && ok "prints the PR command" || fail "no PR command"
 if bash scripts/release-pr.sh "$new" >/dev/null 2>&1; then fail "second run accepted"; else ok "second run refused"; fi
 

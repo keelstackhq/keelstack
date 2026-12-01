@@ -206,7 +206,10 @@ if awk -v h="## $new — 2031-02-03" '$0 == h { f = 1; next } /^## / { f = 0 } f
 else
   fail "hoard: Unreleased entry not under $new"
 fi
-for f in berth keel splice; do
+for f in keel splice; do
+  if grep -qxF "## $new - 2031-02-03" "$f/CHANGELOG.md"; then ok "$f/CHANGELOG.md has $new"; else fail "$f/CHANGELOG.md lacks $new"; fi
+done
+for f in berth; do
   if [ ! -e "$f/CHANGELOG.md" ]; then ok "$f has no CHANGELOG.md (none created)"; else fail "$f/CHANGELOG.md exists"; fi
 done
 

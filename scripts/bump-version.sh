@@ -249,6 +249,7 @@ set_changelog() {
 for m in "${members[@]}" hull; do
   [ ! -f "$m/CHANGELOG.md" ] || apply "$m/CHANGELOG.md" set_changelog
 done
+[ ! -f CHANGELOG.md ] || apply CHANGELOG.md set_changelog
 
 # --- 6b. splice docs/PROGRESS.md Status names the lockstep version (splice/tests/docs.rs) ---------
 set_progress_status() {
