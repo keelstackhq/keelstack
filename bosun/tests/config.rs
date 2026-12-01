@@ -196,3 +196,37 @@ fn ci_none_with_app_checks_mode_is_an_error() {
     }
     assert!(Config::parse("[ci]\nprovider = \"none\"\n", "x").is_ok());
 }
+
+#[test]
+fn ci_enforcement_local_is_the_free_private_mode() {
+    assert!(!Config::default().local_enforcement());
+    assert!(
+        !Config::parse("[ci]\nenforcement = \"github\"\n", "x")
+            .unwrap()
+            .local_enforcement()
+    );
+    let c = Config::parse("[ci]\nenforcement = \"local\"\n", "x").unwrap();
+    assert!(c.local_enforcement());
+    // CI still runs on GitHub: the provider stays the default.
+    assert_eq!(c.ci_provider(), bosun::config::CiProvider::Github);
+    // provider none always judges and merges locally.
+    assert!(
+        Config::parse("[ci]\nprovider = \"none\"\n", "x")
+            .unwrap()
+            .local_enforcement()
+    );
+}
+
+#[test]
+fn ci_enforcement_bad_value_and_app_checks_are_errors() {
+    let e = Config::parse("[ci]\nenforcement = \"remote\"\n", "bosun.toml").unwrap_err();
+    assert!(e.message.contains("ci.enforcement"), "{}", e.message);
+    assert!(e.fix.contains("local"), "{}", e.fix);
+    for mode in ["checks", "dual"] {
+        let t = format!(
+            "[ci]\nenforcement = \"local\"\n[checks]\nmode = \"{mode}\"\napp_id = 7\napp_slug = \"x\"\n"
+        );
+        let e = Config::parse(&t, "bosun.toml").unwrap_err();
+        assert!(e.message.contains("ci.enforcement"), "{}", e.message);
+    }
+}

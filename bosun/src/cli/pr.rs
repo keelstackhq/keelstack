@@ -11,7 +11,6 @@ use super::PrArgs;
 use super::reap::{EpicScope, close_done_epics};
 use super::stamps;
 use crate::app::{App, default_branch, kill_switch, set_state, sync_merged, trusted_notes};
-use crate::config::CiProvider;
 use crate::core::approve::TRUSTED_CREATOR;
 use crate::core::checks;
 use crate::core::lease::{leases_of, orchestrator_of};
@@ -629,7 +628,7 @@ pub fn run(dir: Option<&Path>, args: &PrArgs) -> CmdResult {
                 ));
             }
         }
-        if super::pr_no_ci::provider_default(gh)? == CiProvider::None {
+        if super::pr_no_ci::local_default(gh)? {
             if pull.base_ref != base {
                 return Err(BosunError::conflict(
                     format!(

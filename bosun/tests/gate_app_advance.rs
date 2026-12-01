@@ -343,3 +343,22 @@ fn everything_merged_is_done() {
     assert_eq!(step_status(&v, "pr-b"), "done");
     assert!(e.mutations().is_empty());
 }
+
+const LOCAL: &str = "project = \"widget\"\n\n[ci]\nenforcement = \"local\"\n";
+
+/// free-private: no gate App without environments and rulesets; advance skips with the reasons,
+/// exit 0, and creates no branch, PR or any other write.
+#[test]
+fn free_private_skips_with_reasons_and_writes_nothing() {
+    let e = Env::new(false, LOCAL);
+    let (out, v) = e.run(&[]);
+    assert!(out.status.success(), "{v}");
+    let skipped = v["data"]["skipped"].as_array().expect("data.skipped");
+    assert!(!skipped.is_empty());
+    assert!(
+        skipped
+            .iter()
+            .all(|s| !s["reason"].as_str().unwrap().is_empty())
+    );
+    assert_eq!(e.mutations(), Vec::<String>::new());
+}

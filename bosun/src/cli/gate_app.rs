@@ -113,6 +113,15 @@ fn advance(dir: Option<&Path>, a: &AdvanceArgs) -> CmdResult {
             "run `bosun gate-app advance` inside the repo (or pass -C <repo>)",
         ));
     }
+    if crate::cli::free_private::active(&app.ctx.config, gh)? {
+        use crate::cli::free_private as fp;
+        return Ok(Outcome::data(json!({
+            "dry_run": a.dry_run,
+            "steps": [],
+            "left": [],
+            "skipped": fp::skipped(&[fp::GATE_APP, fp::CI_SIGNER, fp::RULESETS]),
+        })));
+    }
     // Remote-tracking refs only: the branch of `owner setup` lives on the remote.
     let _ = git(&root, &["fetch", "-q", &a.remote]);
 

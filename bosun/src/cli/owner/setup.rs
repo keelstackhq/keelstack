@@ -37,6 +37,7 @@ const APP_SECRET: &str = "BOSUN_APP_KEY";
 const SIGNER_SECRET: &str = "BOSUN_SIGNER_KEY";
 const GATE_APP: &str = ".bosun/gate-app.toml";
 const APPROVERS: &str = ".bosun/approvers.toml";
+const HOIST_APPLY: &str = "hoist apply --area github --yes";
 const OWNER_PC: &str = "owner-computer";
 const AGENT: &str = "agent";
 
@@ -405,6 +406,18 @@ pub fn run(dir: Option<&Path>, a: &SetupArgs) -> CmdResult {
         ));
     }
     let gh: &dyn Github = &*app.gh;
+    if crate::cli::free_private::active(&app.ctx.config, gh)? {
+        use crate::cli::free_private as fp;
+        return Ok(Outcome::data(json!({
+            "dry_run": a.dry_run,
+            "app_id": null,
+            "slug": null,
+            "branch": BRANCH,
+            "pushed": false,
+            "steps": [],
+            "skipped": fp::skipped(&[fp::GATE_APP, fp::ENV_SECRETS, fp::CI_SIGNER, fp::RULESETS]),
+        })));
+    }
     let st = read_state(&git, gh)?;
     let manual = a.app.manual;
 
@@ -537,18 +550,6 @@ pub fn run(dir: Option<&Path>, a: &SetupArgs) -> CmdResult {
     let mut parent = st.parent.clone();
     let mut local = st.local.clone();
     let mut committed = false;
-    if fresh && let Some(c) = &creds {
-        let text = format!("id = {}\nslug = \"{}\"\n", c.id, c.slug);
-        let sha = git.commit_files(
-            &parent,
-            &[(GATE_APP, &text)],
-            "chore(bosun): record the gate App",
-        )?;
-        git.set_branch(&sha, local.as_deref())?;
-        parent = sha.clone();
-        local = Some(sha);
-        committed = true;
-    }
     steps.push(Step {
         step: "app",
         device: OWNER_PC,
@@ -596,6 +597,19 @@ pub fn run(dir: Option<&Path>, a: &SetupArgs) -> CmdResult {
         detail: format!("{CLIENT_VAR} and the sealed {APP_SECRET} in {APP_ENV}"),
     });
 
+    // The App is recorded only now: its key is sealed, so a failed write above loses no key.
+    if fresh && let Some(c) = &creds {
+        let text = format!("id = {}\nslug = \"{}\"\n", c.id, c.slug);
+        let sha = git.commit_files(
+            &parent,
+            &[(GATE_APP, &text)],
+            "chore(bosun): record the gate App",
+        )?;
+        git.set_branch(&sha, local.as_deref())?;
+        parent = sha.clone();
+        local = Some(sha);
+        committed = true;
+    }
     // 4) The signer key: generated here, sealed into its environment, its public half enrolled.
     let mut signer_public = None;
     if need_signer {
@@ -766,14 +780,57 @@ fn wait_and_apply(app: &App, git: &Git) -> Result<Vec<Step>> {
         v[0].detail = "PR A is not merged yet: ask an agent to run `bosun gate-app advance`, approve PR A on GitHub, then rerun `bosun owner setup` (it only waits and applies)".to_string();
         return Ok(v);
     }
-    // The pinned hoist.toml is on main now: bring a clean checkout of main up to date.
-    let on_main = git.opt(&["rev-parse", "--abbrev-ref", "HEAD"]).as_deref() == Some("main");
-    if on_main && git.opt(&["status", "--porcelain"]).is_none() {
-        let _ = git.raw(
-            &["pull", "-q", "--ff-only", "--", &git.remote, "main"],
-            None,
-            &[],
-        );
+    // The pinned hoist.toml is on main now. `hoist apply` changes the repo's settings from the
+    // checkout's hoist.toml, so it runs only from a clean main that is exactly origin/main.
+    let refuse = |why: String| {
+        BosunError::needs_human(
+            why,
+            format!(
+                "everything else is set up: from a clean checkout of main at origin/main (`git switch main && git pull --ff-only`), run `{HOIST_APPLY}`"
+            ),
+        )
+    };
+    let branch = git.opt(&["rev-parse", "--abbrev-ref", "HEAD"]);
+    if branch.as_deref() != Some("main") {
+        return Err(refuse(format!(
+            "the checkout is on {}, not main: hoist apply would read this branch's hoist.toml",
+            branch.as_deref().unwrap_or("no branch")
+        )));
+    }
+    if git.opt(&["status", "--porcelain"]).is_some() {
+        return Err(refuse(
+            "the working tree is not clean: hoist apply would read uncommitted settings".into(),
+        ));
+    }
+    let fetched = git.raw(&["fetch", "-q", "--", &git.remote, "main"], None, &[])?;
+    let remote_main = git
+        .opt(&["rev-parse", "--verify", "-q", "FETCH_HEAD^{commit}"])
+        .filter(|_| fetched.status.success());
+    let Some(remote_main) = remote_main else {
+        return Err(refuse(format!(
+            "cannot read main on {}: hoist apply must run from origin/main",
+            git.remote
+        )));
+    };
+    if git.commit_of("HEAD").as_deref() != Some(remote_main.as_str()) {
+        // Behind (an ancestor of origin/main): a fast-forward is safe; anything else is not.
+        let behind = git
+            .raw(
+                &["merge-base", "--is-ancestor", "HEAD", &remote_main],
+                None,
+                &[],
+            )?
+            .status
+            .success();
+        if behind {
+            let _ = git.raw(&["merge", "-q", "--ff-only", &remote_main], None, &[]);
+        }
+        if git.commit_of("HEAD").as_deref() != Some(remote_main.as_str()) {
+            return Err(refuse(format!(
+                "local main is not origin/main ({}): hoist apply would read unpushed settings",
+                git.remote
+            )));
+        }
     }
     let bin = std::env::var("BOSUN_HOIST")
         .ok()

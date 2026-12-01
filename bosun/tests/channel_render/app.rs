@@ -13,6 +13,15 @@ const GATES: [(&str, &str); 4] = [
 ];
 
 fn render(pieces: &[&str], own_ci: &str, bosun_app: &str) -> Vec<(String, String)> {
+    render_mode(pieces, own_ci, bosun_app, "")
+}
+
+fn render_mode(
+    pieces: &[&str],
+    own_ci: &str,
+    bosun_app: &str,
+    checks: &str,
+) -> Vec<(String, String)> {
     let vars: BTreeMap<&str, String> = [
         ("project", "app"),
         ("owner", ""),
@@ -27,6 +36,7 @@ fn render(pieces: &[&str], own_ci: &str, bosun_app: &str) -> Vec<(String, String
         ("ci_provider", ""),
         ("ci_pin_checked", ""),
         ("bosun_app", bosun_app),
+        ("bosun_app_checks", checks),
     ]
     .into_iter()
     .map(|(k, v)| (k, v.to_string()))
@@ -102,4 +112,18 @@ fn without_bosun_app_the_workflows_never_name_the_app() {
             }
         }
     }
+}
+
+#[test]
+fn the_verdict_token_asks_for_pull_requests_write_only_in_checks_mode() {
+    let path = ".github/workflows/verdict.yml";
+    let pr = "permission-pull-requests: write";
+    let dual = render_mode(&["core", "rust"], "", "1", "");
+    assert!(!file(&dual, path).contains(pr), "dual asks checks only");
+    assert!(file(&dual, path).contains("permission-checks: write"));
+    let checks = render_mode(&["core", "rust"], "", "1", "1");
+    assert!(
+        file(&checks, path).contains(pr),
+        "checks mode writes the record"
+    );
 }

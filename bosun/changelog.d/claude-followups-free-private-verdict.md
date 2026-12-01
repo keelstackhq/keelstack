@@ -1,0 +1,1 @@
+- the channel's verdict token step asks `permission-pull-requests: write` only in checks mode (new splice var `bosun_app_checks`), not in `dual`.

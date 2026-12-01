@@ -517,3 +517,19 @@ fn approve_list_no_ci_drops_owner_approved_without_rerun() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["ready"], json!([]), "{v}");
 }
+
+const LOCAL: &str = "[ci]\nenforcement = \"local\"\n";
+
+/// free-private: `[ci] enforcement = "local"` runs the no-CI ready path (summary, queued, no
+/// status, no auto-merge) while the provider stays github.
+#[test]
+fn ready_local_enforcement_takes_the_local_path() {
+    let (fake, dir) = setup(false, Some(LOCAL));
+    verdict(&fake, "session_rev", "approve");
+    let (code, v) = ready(&fake, dir.path());
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["merge_next"], "bosun merge 20", "{v}");
+    assert_eq!(status_posts(&fake), 0);
+    assert_eq!(fake.auto_merge_enabled(20), None);
+    assert_eq!(summaries(&fake).len(), 1);
+}

@@ -1074,3 +1074,43 @@ fn the_intake_template_gets_owner_and_visibility_from_the_repo() {
         "version = 1\nrepo = { name = \"widget\", owner = \"acme\", visibility = \"public\" }\ngoal = \"\"\n"
     );
 }
+
+/// free-private (`[ci] enforcement = "local"`): `--to autonomous` reports what cannot work
+/// (auto-merge, the gate App and CI signer) in `data.skipped` and points at `bosun merge`.
+#[test]
+fn free_private_migrate_to_autonomous_reports_what_it_skips() {
+    let fake = FakeGithub::start();
+    let e = env(&[
+        (
+            BOSUN_TOML,
+            "project = \"widget\"\n[ci]\nenforcement = \"local\"\n",
+        ),
+        VERSION,
+    ]);
+    let (code, v) = migrate(&e, &fake, &["--to", "autonomous", "--direct", "--dry-run"]);
+    assert_eq!(code, 0, "{v}");
+    let skipped = v["data"]["skipped"].as_array().expect("data.skipped");
+    let steps: Vec<_> = skipped
+        .iter()
+        .map(|s| s["step"].as_str().unwrap())
+        .collect();
+    for want in ["auto-merge", "gate-app", "ci-signer", "environment-secrets"] {
+        assert!(steps.contains(&want), "{steps:?}");
+    }
+    assert!(
+        skipped
+            .iter()
+            .all(|s| !s["reason"].as_str().unwrap().is_empty())
+    );
+    let then = v["data"]["then"].to_string();
+    assert!(!then.contains("auto-merge is on"), "{then}");
+}
+
+#[test]
+fn a_normal_migrate_has_no_skipped_list() {
+    let fake = FakeGithub::start();
+    let e = plain();
+    let (code, v) = migrate(&e, &fake, &["--to", "autonomous", "--direct", "--dry-run"]);
+    assert_eq!(code, 0, "{v}");
+    assert!(v["data"].get("skipped").is_none(), "{v}");
+}

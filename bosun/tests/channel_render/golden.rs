@@ -24,6 +24,7 @@ fn vars(bosun_app: &str) -> BTreeMap<&'static str, String> {
         ("ci_provider", ""),
         ("ci_pin_checked", ""),
         ("bosun_app", bosun_app),
+        ("bosun_app_checks", ""),
     ]
     .into_iter()
     .map(|(k, v)| (k, v.to_string()))

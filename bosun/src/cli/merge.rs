@@ -73,8 +73,9 @@ pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
         ));
     }
     let provider = super::pr_no_ci::provider_default(gh)?;
+    let local = super::pr_no_ci::local_default(gh)?;
     let head = pull.head_sha.clone();
-    if provider == CiProvider::None {
+    if local {
         check_no_ci(&app, &pull)?;
     } else {
         check_ci(gh, &pull, &base)?;
@@ -105,7 +106,8 @@ pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
     let tasks = sync_tasks(&app, &fresh)?;
     Ok(Outcome::data(json!({
         "pr": pr, "head_sha": head, "merged": true, "method": args.method,
-        "ci_provider": if provider == CiProvider::None { "none" } else { "ci" }, "tasks": tasks,
+        "ci_provider": if provider == CiProvider::None { "none" } else { "ci" },
+        "enforcement": if local { "local" } else { "github" }, "tasks": tasks,
     })))
 }
 

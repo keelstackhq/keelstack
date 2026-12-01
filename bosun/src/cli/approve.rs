@@ -15,12 +15,11 @@ use super::ApproveArgs;
 use crate::app::App;
 use crate::app::{Result, default_ref, kill_switch, main_red, owner_view};
 use crate::cli::carry_over::unreadable_withdrawers;
-use crate::cli::pr_no_ci::provider_default;
 use crate::cli::risk_check::{
     autonomous_clean, autonomous_inputs, decisive_review, dismissed_review, enrolled_keys,
     owner_comment, quorum_clean, quorum_policy_at, review_models,
 };
-use crate::config::{CONFIG_FILE, CiProvider, Config};
+use crate::config::{CONFIG_FILE, Config};
 use crate::core::approve::{
     APPROVERS_PATH, AUTONOMOUS_LINE, BOOTSTRAP_END, DELEGATION_LINE, Form, Policy, QUORUM_LINE,
     Readiness, Role, Run, Stat, TRUSTED_CREATOR, api_url_ok, approve_command, batch_message,
@@ -202,7 +201,7 @@ fn no_ci_readiness(gh: &dyn Github, ctx: &Ctx, p: &Pull) -> Result<Readiness> {
 fn board_of(gh: &dyn Github, ctx: &Ctx, pulls: Vec<Pull>) -> Result<Board> {
     let mut board = Board::default();
     for p in pulls {
-        if provider_default(gh)? == CiProvider::None {
+        if crate::cli::pr_no_ci::local_default(gh)? {
             let Some(verdict) = summary_hint(gh, &p)? else {
                 continue;
             };

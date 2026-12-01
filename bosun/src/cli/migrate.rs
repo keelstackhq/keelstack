@@ -551,6 +551,7 @@ pub fn run(dir: Option<&Path>, a: &MigrateArgs) -> CmdResult {
     if new_intake.is_some() {
         planned.push(INTAKE_PATH.into());
     }
+    let free = ctx.config.free_private();
     let mut data = json!({
         "from": from.as_str(), "to": to.as_str(), "step": next.as_str(), "direct": a.direct,
         "lighter": lighter, "dry_run": a.dry_run, "changed": !planned.is_empty(),
@@ -558,6 +559,11 @@ pub fn run(dir: Option<&Path>, a: &MigrateArgs) -> CmdResult {
         "owner": {"approval": approval(lighter, None), "steps": owner_steps(next)},
         "then": then(None, next, to),
     });
+    if free {
+        use super::free_private as fp;
+        data["skipped"] =
+            fp::skipped(&[fp::AUTO_MERGE, fp::GATE_APP, fp::CI_SIGNER, fp::ENV_SECRETS]);
+    }
     if planned.is_empty() {
         data["then"] = json!([
             "nothing left to change here: `bosun migrate --finish` (join and amend, both idempotent)"
@@ -612,6 +618,9 @@ pub fn run(dir: Option<&Path>, a: &MigrateArgs) -> CmdResult {
         data["pr"] = json!({"number": p.number, "head_sha": p.head_sha});
         data["owner"]["approval"] = json!(approval(lighter, Some((p.number, &p.head_sha))));
         data["then"] = json!(then(Some(p.number), next, to));
+        if free {
+            data["then"] = json!(after_ready(next, to, true));
+        }
         return Ok(Outcome::data(data));
     }
     // Before anything is written.
@@ -725,7 +734,7 @@ pub fn run(dir: Option<&Path>, a: &MigrateArgs) -> CmdResult {
     if !a.no_ready {
         let ready = auto_ready(&root, pull.number);
         if ready["done"] == true {
-            data["then"] = json!(after_ready(next, to));
+            data["then"] = json!(after_ready(next, to, free));
         }
         data["ready"] = ready;
     }
@@ -733,10 +742,14 @@ pub fn run(dir: Option<&Path>, a: &MigrateArgs) -> CmdResult {
 }
 
 /// What is left once the PR is ready with auto-merge on: the owner's approval, then the rerun.
-fn after_ready(step: ModeName, to: ModeName) -> Vec<String> {
-    let mut v = vec![
+fn after_ready(step: ModeName, to: ModeName, free: bool) -> Vec<String> {
+    let first = if free {
+        "the owner approves it with `bosun approve`, then the orchestrator runs `bosun merge <pr>` (free-private: no auto-merge)"
+    } else {
         "wait for the owner's approval and the merge (auto-merge is on; bosun never merges)"
-            .to_string(),
+    };
+    let mut v = vec![
+        first.to_string(),
         format!(
             "rerun `bosun migrate --to {}`: once merged it finishes (join, plan amend)",
             step.as_str()

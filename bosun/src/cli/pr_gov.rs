@@ -138,7 +138,7 @@ pub(crate) fn queue(app: &App, mut pull: Pull, base: &str, rerun: &str, ready: b
             "trailers": trailers,
         })));
     }
-    if super::pr_no_ci::provider_default(gh)? == crate::config::CiProvider::None {
+    if super::pr_no_ci::local_default(gh)? {
         return Err(BosunError::needs_human(
             format!(
                 "PR #{n} has no task and `[ci] provider = \"none\"`: bosun turns on no auto-merge here"

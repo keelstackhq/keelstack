@@ -212,6 +212,22 @@ fn merge_no_ci_ok() {
     assert!(fake.labels_of(7).contains(&"bosun:state/merged".into()));
 }
 
+/// free-private (`[ci] enforcement = "local"`): the same local gates, then the merge at the head.
+#[test]
+fn merge_local_enforcement_ok() {
+    let (fake, dir) = setup(false, Some("[ci]\nenforcement = \"local\"\n"));
+    verdict(&fake);
+    assert_eq!(ready(&fake, dir.path()).0, 0);
+    let head = fake.pull_head(20);
+    let (code, v) = merge(&fake, dir.path());
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["merged"], true, "{v}");
+    assert_eq!(v["data"]["enforcement"], "local", "{v}");
+    let puts = merge_puts(&fake);
+    assert_eq!(puts.len(), 1, "{puts:?}");
+    assert_eq!(puts[0]["sha"], head.as_str());
+}
+
 /// The head moved after the ready summary: exit 3, nothing merged.
 #[test]
 fn merge_head_moved_refused() {
