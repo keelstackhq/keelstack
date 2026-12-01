@@ -85,6 +85,10 @@ fn lock_text(repo: &Path, rel: &str) -> String {
 
 /// Rewrite the `[template]` source, version and commit of a lock file to a legacy source.
 fn make_legacy(repo: &Path, rel: &str, source: &str, version: &str) {
+    make_legacy_at(repo, rel, source, version, LEGACY_COMMIT);
+}
+
+fn make_legacy_at(repo: &Path, rel: &str, source: &str, version: &str, commit: &str) {
     let text = lock_text(repo, rel);
     let mut in_template = false;
     let mut out = String::new();
@@ -97,7 +101,7 @@ fn make_legacy(repo: &Path, rel: &str, source: &str, version: &str) {
         } else if in_template && line.starts_with("version = ") {
             format!("version = \"{version}\"")
         } else if in_template && line.starts_with("commit = ") {
-            format!("commit = \"{LEGACY_COMMIT}\"")
+            format!("commit = \"{commit}\"")
         } else {
             line.to_string()
         };
@@ -206,4 +210,40 @@ fn unknown_legacy_version_fails_and_writes_nothing() {
     assert_eq!(git_stdout(r, &["rev-parse", "HEAD"]), head);
     assert_eq!(git_stdout(r, &["status", "--porcelain"]), "");
     assert_eq!(lock_text(r, ".splice/lock.toml"), lock);
+}
+
+fn stderr_of(mono: &TempDir, r: &Path) -> String {
+    let out = splice(mono)
+        .arg("-C")
+        .arg(r)
+        .args(["--yes", "update", "--all"])
+        .assert()
+        .success();
+    String::from_utf8_lossy(&out.get_output().stderr).into_owned()
+}
+
+#[test]
+fn repoint_warns_when_locked_commit_is_not_the_legacy_tag_commit() {
+    let mono = monorepo();
+    let tpl = template_repo(&["v1"]);
+    let repo = new_repo_at(&tpl, "v1.0.0");
+    let r = repo.path();
+    make_legacy(r, ".splice/lock.toml", MAIN_OLD, "0.13.0");
+    let err = stderr_of(&mono, r);
+    assert!(
+        err.contains("warning: ") && err.contains("3f4a65f") && err.contains("legacy tag"),
+        "{err}"
+    );
+}
+
+#[test]
+fn repoint_is_silent_when_locked_commit_is_the_legacy_tag_commit() {
+    let mono = monorepo();
+    let c1 = git_stdout(&mono.path().join("keelstack.git"), &["rev-parse", "HEAD~1"]);
+    let tpl = template_repo(&["v1"]);
+    let repo = new_repo_at(&tpl, "v1.0.0");
+    let r = repo.path();
+    make_legacy_at(r, ".splice/lock.toml", MAIN_OLD, "0.13.0", &c1);
+    let err = stderr_of(&mono, r);
+    assert!(!err.contains("legacy tag"), "{err}");
 }

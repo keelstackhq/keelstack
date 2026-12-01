@@ -980,6 +980,18 @@ fn repoint_legacy(repo: &Path) -> Result<Vec<String>> {
             return Ok(None);
         };
         let commit = legacy_commit(&fetcher, &map, &lock.template.version)?;
+        if lock.template.commit != commit {
+            eprintln!(
+                "warning: {} is locked at commit {}, not the legacy tag commit {} of {}; repointing to the tag commit",
+                lock.template.source,
+                lock.template
+                    .commit
+                    .get(..7)
+                    .unwrap_or(&lock.template.commit),
+                &commit[..7],
+                lock.template.version
+            );
+        }
         Ok(Some((lock.template.source.clone(), map, commit)))
     };
     if let Some(l) = &sources.main
