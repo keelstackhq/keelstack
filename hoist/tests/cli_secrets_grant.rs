@@ -501,7 +501,14 @@ fn grant_refuses_a_free_private_consumer_before_touching_the_environment() {
             assert!(err.contains(text), "{text}: {err}");
         }
         assert_eq!(code, 3, "{err}");
-        assert_eq!(sent(&api), [REPO_GET, route], "{owner}");
+        // A user-owned repo first asks `GET /user` (the plan is only readable for oneself),
+        // then falls back to `/users/<owner>`; an org owner goes straight to `/orgs/<owner>`.
+        let want: Vec<&str> = if owner == "users" {
+            vec![REPO_GET, "GET /user", route]
+        } else {
+            vec![REPO_GET, route]
+        };
+        assert_eq!(sent(&api), want, "{owner}");
         assert_eq!(
             std::fs::read_to_string(repo.dir.path().join("access.toml")).unwrap(),
             before
