@@ -55,12 +55,16 @@ mod tests {
     fn go_on(head: &str, view: Out) -> Check {
         let r = FakeRunner::new()
             .on(
-                &["gh", "repo", "view"],
-                Out::ok(r#"{"defaultBranchRef":{"name":"main"}}"#),
+                &["gh", "api", "repos/owner/name"],
+                Out::ok(r#"{"default_branch":"main"}"#),
             )
             .on(&["git", "rev-parse", "--abbrev-ref", "HEAD"], Out::ok(head))
             .on(
-                &["gh", "pr", "view", "keel/bootstrap", "--repo", "owner/name"],
+                &[
+                    "gh",
+                    "api",
+                    "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+                ],
                 view,
             );
         let mut cx = ctx(
@@ -76,8 +80,12 @@ mod tests {
     }
 
     fn pr(state: &str) -> Out {
+        let (st, merged) = match state {
+            "MERGED" => ("closed", r#""2026-01-01T00:00:00Z""#),
+            _ => ("open", "null"),
+        };
         Out::ok(&format!(
-            r#"{{"number":7,"url":"https://github.com/o/n/pull/7","state":"{state}","headRefOid":"abc123"}}"#
+            r#"[{{"number":7,"html_url":"https://github.com/o/n/pull/7","state":"{st}","merged_at":{merged},"head":{{"sha":"abc123"}}}}]"#
         ))
     }
 

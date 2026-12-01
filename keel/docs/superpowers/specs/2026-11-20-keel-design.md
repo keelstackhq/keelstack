@@ -199,9 +199,10 @@ A non-JSON or missing output is a failed step whose detail names the command (ne
 Read-only; nothing is written and no tool is installed. It runs first in `up`, `plan` and `migrate`
 (a gate: silent unless it blocks) and as its own command (always reports). Checks: token scopes
 (`repo` blocks, `workflow` warns), admin rights (`no-admin`: blocks `preflight` and `up`, warns in
-`plan` and `migrate`), plan and visibility (`plan-free-private` blocks: a private repo on a Free plan has no
-rulesets, auto-merge or environment secrets; choices: upgrade the plan, make the repo public, or
-`[ci] provider = "none"`), legacy sources (`gh:keelstackhq/<tool>` in `keel.toml`, `.splice/lock.toml`,
+`plan` and `migrate`), plan and visibility (`plan-free-private` warns and selects the free-private path, D-032: a private repo on a Free plan
+gets no required checks or rulesets, environment branch policies or auto-merge from GitHub; the finding says so and names
+what replaces them: bosun local gates, the orchestrator guard `bosun merge`, the owner's approval; the plan read is the
+repo owner's, `gh api orgs/<owner>` or `gh api users/<owner>`, never the logged-in user's), legacy sources (`gh:keelstackhq/<tool>` in `keel.toml`, `.splice/lock.toml`,
 `.splice/channels/*.toml` instead of `gh:keelstackhq/keelstack//<dir>`: warn), cloud-session limits
 (`CLAUDE_CODE_REMOTE=true`: warn). `keel preflight` also checks gh login, tools against the pins
 (`Preflight::behind`) and drift (`splice --json check`), as warnings. A field GitHub does not
@@ -355,7 +356,7 @@ keel [-C DIR] [--json] [-v] migrate [--to X.Y.Z] [--dry-run] [--pr] [--base REF]
   (`splice --json check`, `bosun pin --to X.Y.Z --check`, `hoist init --dry-run`, read-only verification). Exit 1 when work remains
   (status `planned`), as `keel plan`. It adds and removes a temporary detached worktree and fetches the base; the checkout is untouched.
 - `--pr`: push the branch (never forced) and open ONE PR with `gh pr create`; an open PR for the branch is reused. keel never merges.
-- `--drift seed|take|keep` (default `seed`): settles the baseline drift (non-section paths edited or deleted on the base) inside the `splice` step, before the updates, one commit each. `seed`: channel files are added to the channel's `exclude` by `splice channel exclude NAME PATH...` (idempotent; the lock stops tracking them, the disk is untouched; commit `chore: exclude drifted channel files from their channels`); owned main-template files are restored with `splice update --force --to <locked version>` (the text they were rendered from), then every local line they lack (trimmed, blank lines ignored) and the seed file lacks is appended to the seed file `<dir>/CLAUDE.md` under `## Local notes moved from <path>`, so no local line is lost; the normal updates follow on a clean tree and `splice-drift` is not raised. `take`: every update runs with `--force` (template side). `keep`: channel files are excluded (local side kept); owned main-template files stay drifted and keep the `splice-drift` entry (the main template has no `exclude`). The JSON has `drift: [{path, action, moved_lines, seed?}]` (`action`: `moved`, `restored`, `excluded`, `taken`) and the PR body a "Drift settled" list.
+- `--drift seed|take|keep` (default `seed`): settles the baseline drift (non-section paths edited or deleted on the base) inside the `splice` step, before the updates, one commit each. `seed`: channel files are added to the channel's `exclude` by `splice channel exclude NAME PATH...` (idempotent; the lock stops tracking them, the disk is untouched; commit `chore: exclude drifted channel files from their channels`); owned main-template files are restored (only when every drifted main file is `.md`; otherwise they are left to the owner like `keep`) with `splice update --force --to <locked version>` (the text they were rendered from), then every local line they lack (a line diff of the trimmed non-blank lines, so an added copy of a template line counts) and the seed file lacks is appended to the seed file `<dir>/CLAUDE.md` under `## Local notes moved from <path>`, so no local line is lost; the normal updates follow on a clean tree and `splice-drift` is not raised. `take`: every update runs with `--force` (template side). `keep`: channel files are excluded (local side kept); owned main-template files stay drifted and keep the `splice-drift` entry (the main template has no `exclude`). The JSON has `drift: [{path, action, moved_lines, seed?}]` (`action`: `moved`, `restored`, `excluded`, `taken`) and the PR body a "Drift settled" list.
 - `--mode MODE`: `bosun migrate --to MODE --dry-run` is run and the real move is listed in the checklist for after the merge
   (it opens its own gated PR from the default branch, so it cannot share this one).
 - Exit codes: 0 done (or nothing to do) · 1 a step failed (rolled back) or, with `--dry-run`, work remains · 2 usage (bad `--to`) ·
@@ -411,5 +412,21 @@ are shown, `data.step` of `pr-b` or `done` means the owner's run is finished), s
 `owner` with the command `npx -y @keelstackhq/keel@X owner` until the owner is done. Exit 5 while the checklist is
 not empty (`owner` computer first, then `approve-pr` phone). A rerun after the owner finishes makes PR B.
 
-`[ci]` in keel.toml: `provider = "github"` (default) or `"none"`; `none` lifts the preflight `plan-free-private` block
-to a warning (no rulesets, auto-merge or environment secrets on a private Free-plan repo). Unknown keys are errors.
+`[ci]` in keel.toml: `provider = "github"` (default) or `"none"` (no CI at all; the free-private warning then says so too).
+Unknown keys are errors.
+
+**Free-private path (D-032).** When preflight finds a private repo on a Free plan, `keel up` (both paths) runs
+`bosun enforcement --set local` (upgrade path: in the checkout, bosun never commits, so a `commit-enforcement` checklist
+item asks for the commit; bootstrap: step `enforcement` after `governance`, committed on the work branch) and skips the
+gate App, the CI signer, the owner run, environments and environment secrets, each reported as a step with the reason
+(never an error): upgrade `gate-app` and `owner` are `ok` with "skipped on a free private repo"; bootstrap `token` and
+`deploy` say "skipped ... sops (D-010)". No secret goes in a GitHub environment there (unprotected): sops repos or local.
+`bosun migrate --to` skips what it cannot do and reports `data.skipped`; keel prints it in the `mode-preset` detail.
+
+**Cloud sessions without GraphQL.** gh calls are REST (`gh api`): auth falls back from `gh auth status` to `gh api user`;
+the default branch is `gh api repos/R`; a PR is read with `gh api repos/R/pulls?head=OWNER:BRANCH&state=all` and opened with
+`gh api -X POST repos/R/pulls -f head= -f base= -f title= -F body=@-` (body on stdin). No `gh pr`, `gh repo view` or GraphQL.
+
+**`keel owner`** runs the pinned bosun: a `bosun` on PATH counts only at the pin, else keel installs the pin (verified,
+`npm install -g`, global bin first on PATH) and runs that. While PR B waits, `gate-app` is `pending` with an
+`approve-pr-b` checklist item (phone), not `done`.

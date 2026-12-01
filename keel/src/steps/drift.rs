@@ -45,18 +45,56 @@ pub fn seed_path(path: &str) -> String {
     }
 }
 
-/// The lines of `local` that the template's `restored` text does not have (compared trimmed, blank
-/// lines ignored) and that `seed` does not hold yet: what must move so none is lost.
+/// Only Markdown files are seeded: their added lines are notes that fit under a heading of the
+/// seed file. A drifted file of any other kind (a workflow, source, TOML) cannot be moved line by
+/// line, so `--drift seed` leaves every owned main file to the owner then.
+pub fn seedable(path: &str) -> bool {
+    path.to_ascii_lowercase().ends_with(".md")
+}
+
+/// The lines of `local` that the template's `restored` text does not have and that `seed` does
+/// not hold yet: what must move so none is lost. A real line diff (longest common subsequence of
+/// the trimmed, non-blank lines), so a line the owner added that also exists elsewhere in the
+/// template, or a second copy of one, still moves; blank lines are ignored.
 pub fn lines_to_move(local: &str, restored: &str, seed: &str) -> Vec<String> {
-    let known = |text: &str, l: &str| text.lines().any(|t| t.trim() == l.trim());
+    let norm = |t: &'_ str| -> Vec<(String, String)> {
+        t.lines()
+            .filter(|l| !l.trim().is_empty())
+            .map(|l| (l.trim().to_string(), l.to_string()))
+            .collect()
+    };
+    let (a, b) = (norm(local), norm(restored));
+    // lcs[i][j]: length of the LCS of a[i..] and b[j..].
+    let mut lcs = vec![vec![0u32; b.len() + 1]; a.len() + 1];
+    for i in (0..a.len()).rev() {
+        for j in (0..b.len()).rev() {
+            lcs[i][j] = if a[i].0 == b[j].0 {
+                lcs[i + 1][j + 1] + 1
+            } else {
+                lcs[i + 1][j].max(lcs[i][j + 1])
+            };
+        }
+    }
+    let (mut i, mut j) = (0, 0);
+    let mut added: Vec<&(String, String)> = Vec::new();
+    while i < a.len() {
+        if j < b.len() && a[i].0 == b[j].0 {
+            i += 1;
+            j += 1;
+        } else if j < b.len() && lcs[i][j + 1] >= lcs[i + 1][j] {
+            j += 1;
+        } else {
+            added.push(&a[i]);
+            i += 1;
+        }
+    }
+    let in_seed = |l: &str| seed.lines().any(|t| t.trim() == l);
     let mut out: Vec<String> = Vec::new();
-    for l in local.lines() {
-        if l.trim().is_empty() || known(restored, l) || known(seed, l) {
+    for (t, raw) in added {
+        if in_seed(t) || out.iter().any(|o| o.trim() == t) {
             continue;
         }
-        if !out.iter().any(|o| o.trim() == l.trim()) {
-            out.push(l.to_string());
-        }
+        out.push(raw.clone());
     }
     out
 }
@@ -93,6 +131,49 @@ mod tests {
         let local = "# t\nrule\n\nmine\n  mine  \nalready\n";
         let got = lines_to_move(local, "# t\nrule\n", "already\n");
         assert_eq!(got, vec!["mine".to_string()]);
+    }
+
+    #[test]
+    fn a_line_diff_keeps_an_added_copy_of_a_template_line() {
+        // "rule" is in the template once; the owner's second copy and the line they added after
+        // the template's last line are both new, in a whole-line lookup neither would move.
+        let local = "# t
+rule
+note
+rule
+";
+        let got = lines_to_move(
+            local,
+            "# t
+rule
+",
+            "",
+        );
+        assert_eq!(got, vec!["note".to_string(), "rule".to_string()]);
+        let local = "# t
+rule
+rule
+extra
+";
+        // Dedup is by text: one "rule" is the template's, the other moves once.
+        assert_eq!(
+            lines_to_move(
+                local,
+                "# t
+rule
+",
+                ""
+            ),
+            vec!["rule".to_string(), "extra".to_string()]
+        );
+    }
+
+    #[test]
+    fn only_markdown_is_seeded() {
+        assert!(seedable("AGENTS.md") && seedable("docs/A.MD"));
+        for p in [".github/workflows/ci.yml", "src/main.rs", "Makefile"] {
+            assert!(!seedable(p), "{p}");
+        }
     }
 
     #[test]

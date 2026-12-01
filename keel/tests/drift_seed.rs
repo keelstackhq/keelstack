@@ -1,6 +1,9 @@
 //! `keel migrate --drift seed|take|keep` against the REAL `splice` built from this workspace, on a
 //! fixture shaped like the anu base: 4 drifted paths (two owned AGENTS.md with local lines, a
 //! deleted channel file, an edited channel file). No network, no npm, bosun, hoist or gh.
+
+mod common;
+
 use assert_cmd::Command;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -216,7 +219,10 @@ impl World {
         let o = Command::cargo_bin("keel")
             .unwrap()
             .env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", bin_dir.display()))
+            .env(
+                "PATH",
+                common::hermetic_path_in(&bin_dir, &self.root.path().join("sys")),
+            )
             .env("HOME", self.root.path())
             .env("TMPDIR", self.root.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

@@ -98,13 +98,14 @@ npx -y @keelstackhq/keel@<version> up --json   # in an existing keelstack repo (
 
 Flags (upgrade only): `--to X.Y.Z` (default: keel's version), `--mode MODE` (default `autonomous`), `--branch NAME`
 (cloud sessions: plain push to that branch, no PR), `--dry-run`. Pipeline: preflight (a private Free-plan repo
-blocks before any write, unless `keel.toml` has `[ci]` / `provider = "none"`), repoint + `keel migrate --pr`
+takes the free-private path, D-032: bosun enforcement `local`, no gate App, signer or owner run, and the findings say what
+GitHub does not enforce there and what replaces it), repoint + `keel migrate --pr`
 (one PR whose body lists every step), `bosun migrate --to MODE`, `bosun gate-app advance` (PR A), then ONE owner
 line, `npx -y @keelstackhq/keel@X owner`. Run `keel up` again after the owner is done: PR B. Details:
 [docs/migrate.md](https://github.com/keelstackhq/keelstack/blob/main/docs/migrate.md).
 
-`keel.toml` `[ci]` table: `provider = "github"` (default) or `"none"` (no GitHub-side gates; lifts the preflight
-`plan-free-private` block to a warning). Unknown keys are an error.
+`keel.toml` `[ci]` table: `provider = "github"` (default) or `"none"` (no CI at all; a private Free-plan repo
+already takes the free-private path without it). Unknown keys are an error.
 
 ## Migrate a repo to a new release (`keel migrate`, the subset `up` runs)
 

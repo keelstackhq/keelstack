@@ -1,6 +1,9 @@
 //! K1 T2: `keel migrate --dry-run` on a machine without splice, bosun or hoist fetches them into a
 //! temp cache (stub `npm`, checksums verified) and lists the full plan; `--branch NAME` pushes to
 //! that branch. Stub scripts on PATH, no real tool, no network.
+
+mod common;
+
 use assert_cmd::Command;
 use base64::Engine;
 use sha2::{Digest, Sha512};
@@ -136,7 +139,7 @@ impl Env {
             base64::engine::general_purpose::STANDARD.encode(Sha512::digest(b"TARBALL"));
         let mut c = Command::cargo_bin("keel").unwrap();
         c.env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", self.stubs.display()))
+            .env("PATH", common::hermetic_path(&self.stubs))
             .env("HOME", &self.home)
             .env("TMPDIR", &self.home)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

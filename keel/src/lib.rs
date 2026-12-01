@@ -180,13 +180,36 @@ pub fn run_migrate(cli: &Cli) -> Result<migrate::MigrateReport, KeelError> {
     migrate::run(&cli.dir, args, runner)
 }
 
+/// Make sure the bosun that `keel owner` runs is the pinned one: whatever `bosun` is first on
+/// PATH counts only when it is at the pin, else keel installs the pin the way every other keel
+/// step does (verified tarballs, `npm install -g`, the global bin dir first on the children's
+/// PATH; see `exec::apply_path`). Errors say how to install it by hand.
+fn ensure_pinned_bosun(r: &dyn Runner, pins: &pins::Pins) -> Result<(), KeelError> {
+    let Some(pin) = pins.tool("bosun") else {
+        return Ok(());
+    };
+    if steps::preflight::at_pin(&r.run(&Cmd::new("bosun", &["--version"])), &pin.version) {
+        return Ok(());
+    }
+    tools::npm::install_pinned(r, "bosun", &pin).map_err(|e| {
+        KeelError::Env(format!(
+            "bosun is not installed at the pinned {v} ({e}): run `npm install -g @keelstackhq/bosun@{v}`, then `keel owner` again",
+            v = pin.version
+        ))
+    })
+}
+
 /// `keel owner`: `bosun owner setup [--dry-run] [extra...]` with inherited stdio; returns bosun's
-/// exit code. bosun is found on PATH, like every other tool step.
+/// exit code. It runs the pinned bosun (installed first when missing or at another version), not
+/// whatever copy is on PATH.
 pub fn run_owner(cli: &Cli) -> Result<i32, KeelError> {
     let Command::Owner(a) = &cli.command else {
         return Err(KeelError::Usage("not an owner command".into()));
     };
+    let pins = pins::Pins::load(&cli.dir)?;
+    ensure_pinned_bosun(&SystemRunner, &pins)?;
     let mut c = std::process::Command::new("bosun");
+    exec::apply_path(&mut c);
     c.args(["owner", "setup"]);
     if a.dry_run {
         c.arg("--dry-run");
@@ -307,6 +330,16 @@ pub fn run_with(
         stdin,
     };
     let mut steps = steps::steps_for(&cx.manifest);
+    // D-032: a private repo on GitHub Free has no GitHub-side gates: bosun enforces locally.
+    let free_private = !doctor
+        && cx
+            .manifest
+            .repo
+            .as_deref()
+            .is_some_and(|r| steps::preflight::free_private(runner, r));
+    if free_private {
+        steps = steps::enforcement::adapt(steps);
+    }
     if doctor {
         // Preflight (check only) and the doctor check.
         steps.retain(|s| matches!(s.id(), "preflight" | "doctor"));
@@ -334,6 +367,27 @@ fn tool_timeout_secs(v: Option<&str>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn owner_runs_the_pinned_bosun_not_the_one_on_path() {
+        let pins = pins::Pins::from_texts("t", "[pins]\nbosun = \"0.21.0\"\n", None).unwrap();
+        // At the pin: nothing is installed.
+        let r = exec::FakeRunner::new().on(&["bosun", "--version"], Out::ok("bosun 0.21.0\n"));
+        ensure_pinned_bosun(&r, &pins).unwrap();
+        assert_eq!(r.calls().len(), 1);
+        // Another version first on PATH: keel does not run it: it goes for the pin (here the pins
+        // carry no checksum, so it refuses) and says how to install it by hand.
+        let r = exec::FakeRunner::new().on(&["bosun", "--version"], Out::ok("bosun 0.19.0\n"));
+        let e = ensure_pinned_bosun(&r, &pins).unwrap_err();
+        let m = e.to_string();
+        assert!(
+            m.contains("npm install -g @keelstackhq/bosun@0.21.0"),
+            "{m}"
+        );
+        // No bosun at all: same.
+        let r = exec::FakeRunner::new();
+        assert!(ensure_pinned_bosun(&r, &pins).is_err());
+    }
 
     #[test]
     fn tool_timeout_env_overrides_the_default_of_600_seconds() {

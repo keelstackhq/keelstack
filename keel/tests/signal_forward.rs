@@ -1,5 +1,8 @@
 //! SIGINT/SIGTERM sent to keel alone must stop its running child (no orphan).
+
 #![cfg(unix)]
+
+mod common;
 use std::os::unix::fs::PermissionsExt;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -49,7 +52,7 @@ fn check_with(sig: &str, grandchild: bool) {
             "--wait=0",
         ])
         .env("HOME", dir.path())
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("PATH", common::hermetic_path(&bin))
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
@@ -127,7 +130,7 @@ case "$(basename "$0") $*" in
   "git remote get-url origin") echo https://github.com/owner/name.git;;
   "git rev-parse --abbrev-ref HEAD") echo keel/bootstrap;;
   "gh auth status"*) ;;
-  "gh repo view"*) echo '{{"defaultBranchRef":{{"name":"main"}}}}';;
+  "gh api repos/owner/name") echo '{{"default_branch":"main"}}';;
   "splice --version") echo "splice 0.25.0";;
   "bosun --version") echo "bosun 0.25.0";;
   "hoist --version") echo "hoist 0.25.0";;
@@ -163,7 +166,7 @@ exit 0
         ])
         .env("HOME", dir.path())
         .env("KEEL_POLL_SECS", "300")
-        .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+        .env("PATH", common::hermetic_path(&bin))
         .stdin(Stdio::null())
         .stdout(out)
         .stderr(Stdio::null())

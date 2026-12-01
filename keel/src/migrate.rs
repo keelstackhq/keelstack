@@ -814,7 +814,9 @@ impl Mig<'_> {
             self.commit_all("chore: exclude drifted channel files from their channels")?;
         }
         let main: Vec<&Drift> = found.iter().filter(|d| d.channel.is_none()).collect();
-        if mode == Mode::Seed && !main.is_empty() {
+        // Only Markdown drift is seeded; `splice update --force` would restore a non-Markdown
+        // file wholesale, so one of those leaves every owned main file to the owner.
+        if mode == Mode::Seed && !main.is_empty() && main.iter().all(|d| drift::seedable(&d.path)) {
             self.seed_main(&main)?;
         }
         Ok(())
@@ -1458,12 +1460,7 @@ impl Mig<'_> {
             }
             return Ok((MAction::Skipped, "not asked (--pr)".into()));
         }
-        let c = Cmd::new("gh", &["repo", "view", "--json", "nameWithOwner"]).dir(&self.dir);
-        let o = self.r.run(&c);
-        let repo = json(&o)
-            .and_then(|v| v["nameWithOwner"].as_str().map(String::from))
-            .filter(|_| o.code == 0)
-            .ok_or_else(|| failure(&c, &o))?;
+        let repo = gh::repo_of_dir(self.r, &self.dir)?;
         if let Some(pr) = gh::pr_view(self.r, &self.dir, &repo, &self.branch)
             && pr.state == "OPEN"
         {
@@ -1482,19 +1479,12 @@ impl Mig<'_> {
             .strip_prefix("origin/")
             .unwrap_or(&self.base)
             .to_string();
-        let mut c = gh::pr_create_cmd(&self.dir, &repo, &self.branch, &title, &body);
-        c.args.extend(["--base".to_string(), base]);
+        let c = gh::pr_create_cmd(&self.dir, &repo, &self.branch, &base, &title, &body);
         let o = self.r.run(&c);
         if o.code != 0 {
             return Err(failure(&c, &o));
         }
-        let url = o
-            .stdout
-            .lines()
-            .rfind(|l| l.trim().starts_with("http"))
-            .unwrap_or("")
-            .trim()
-            .to_string();
+        let url = gh::pr_url(&o.stdout).unwrap_or_default();
         self.pr = Some(PrInfo {
             action: "opened",
             url: url.clone(),
@@ -1677,11 +1667,7 @@ fn leftover(
     if tree(branch).is_some() && tree(branch) == tree(base) {
         return Ok(true);
     }
-    let c = Cmd::new("gh", &["repo", "view", "--json", "nameWithOwner"]).dir(dir);
-    let o = r.run(&c);
-    let repo = json(&o)
-        .and_then(|v| v["nameWithOwner"].as_str().map(String::from))
-        .filter(|_| o.code == 0);
+    let repo = gh::repo_of_dir(r, dir).ok();
     let Some(pr) = repo.and_then(|repo| gh::pr_view(r, dir, &repo, branch)) else {
         return Ok(false);
     };

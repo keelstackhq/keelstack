@@ -1,5 +1,8 @@
 //! `keel plan|up` for an existing repo (`template = "none"`, the root `keel.toml`) end to end:
 //! stub `gh` and `hoist` on PATH, hoist's JSON from fixtures. Never a real tool but `git init`.
+
+mod common;
+
 use assert_cmd::Command;
 use serde_json::Value;
 use std::os::unix::fs::PermissionsExt;
@@ -99,7 +102,7 @@ impl Env {
     fn keel(&self, cloudflare: bool, args: &[&str]) -> Command {
         let mut c = Command::cargo_bin("keel").unwrap();
         c.env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", self.stubs.display()))
+            .env("PATH", common::hermetic_path(&self.stubs))
             .env("HOME", &self.log)
             .env("TMPDIR", &self.log)
             .env("KEEL_LOG", &self.log)
@@ -350,7 +353,7 @@ fn text_output_prints_the_numbered_checklist() {
     let mut c = Command::cargo_bin("keel").unwrap();
     let out = c
         .env_clear()
-        .env("PATH", format!("{}:/usr/bin:/bin", e.stubs.display()))
+        .env("PATH", common::hermetic_path(&e.stubs))
         .env("HOME", &e.log)
         .env("KEEL_LOG", &e.log)
         .env("FIXTURES", &e.fixtures)
