@@ -32,7 +32,7 @@ test("defaults: the command run for the hero output", () => {
 
 test("keeps piece order whatever the insertion order", () => {
   expect(buildCommand(d, new Set(["docs", "web"]))).toContain(
-    "--piece preact-app:web --piece docs:docs",
+    "--piece preact-app:web --piece docs",
   );
 });
 
@@ -54,16 +54,26 @@ test("caption names the pinned hull ref", () => {
   expect(caption(d)).toContain("--ref");
 });
 
-test("offered pieces and their instance names come from hull's piece.toml", () => {
-  expect(d.pieces.map((p) => `${p.piece}:${p.name}`)).toEqual([
+test("offered pieces and their --piece values come from hull's piece.toml", () => {
+  expect(d.pieces.map((p) => p.arg)).toEqual([
     "preact-app:web",
     "hono-worker:api",
-    "ui-storybook:ui",
+    "ui-storybook",
     "astro-site:site",
     "rust-tool:tool",
     "tauri-app:desktop",
-    "docs:docs",
+    "docs",
   ]);
+});
+
+test("only a multiple piece is named: splice exits 2 on --piece <single>:<name>", () => {
+  for (const p of d.pieces) {
+    const fact = facts.pieces.find((f) => f.template === "template" && f.id === p.piece)!;
+    expect(p.arg).toBe(fact.multiple ? `${p.piece}:${p.name}` : p.piece);
+  }
+  expect(buildCommand(d, new Set(d.pieces.map((p) => p.name)))).not.toMatch(
+    /--piece (ui-storybook|docs):/,
+  );
 });
 
 test("every hull piece is offered or listed as not offered (a new piece fails here)", () => {

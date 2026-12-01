@@ -34,8 +34,8 @@ test("terminal shows the default command and rows generated from hull's pieces",
   ]);
   expect(terminal.output.map((o) => o.path)).toEqual([
     ".  (base)",
-    "web/  (preact-app)",
-    "api/  (hono-worker)",
+    "apps/web/  (preact-app)",
+    "apps/api/  (hono-worker)",
   ]);
   expect(terminal.summary).toBe(
     `# … ${(["base", "preact-app", "hono-worker"] as const).reduce((a, id) => a + facts.templateFiles[id]!, 0)} template files from 3 pieces; then pnpm install`,

@@ -33,7 +33,10 @@ const defaultPieces = [
   { id: "base", target: "." },
   ...pickerData.pieces
     .filter((p) => pickerData.defaultOn.includes(p.name))
-    .map((p) => ({ id: p.piece, target: `${p.piece === "docs" ? "docs" : p.name}/` })),
+    .map((p) => {
+      const fact = facts.pieces.find((f) => f.template === "template" && f.id === p.piece);
+      return { id: p.piece, target: `${fact?.target ?? "."}/` };
+    }),
 ];
 const total = defaultPieces.reduce((n, p) => n + (facts.templateFiles[p.id] ?? 0), 0);
 export const terminal = {
