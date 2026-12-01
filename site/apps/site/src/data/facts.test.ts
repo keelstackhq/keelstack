@@ -9,6 +9,7 @@ import {
   parseLegacyTags,
   parseSubcommands,
   readmeLead,
+  shippedIn,
   releasedVersionInput,
   semverGt,
   tomlString,
@@ -580,4 +581,24 @@ describe("the built docs show only commands that resolve", () => {
     );
     expect(bad).toEqual([]);
   });
+});
+
+describe("shippedIn", () => {
+  const log =
+    "# Changelog\n\n## Unreleased\n\n- `hoist system init`\n\n## 0.25.0 (2026-11-27)\n\n- other\n\n## 0.26.0 (2026-11-30)\n\n- `hoist system check`\n";
+  test("is false while the entry sits under Unreleased", () => {
+    expect(shippedIn(log, "hoist system init", "0.25.0")).toBe(false);
+  });
+  test("is false when its release is newer than the shown version", () => {
+    expect(shippedIn(log, "hoist system check", "0.25.0")).toBe(false);
+  });
+  test("is true once the shown version reaches the release that has it", () => {
+    expect(shippedIn(log, "hoist system check", "0.26.0")).toBe(true);
+    expect(shippedIn(log, "hoist system check", "0.27.1")).toBe(true);
+  });
+});
+
+test("facts.hoistSystem follows the hoist changelog and the shown version", () => {
+  const log = readFileSync(join(findRoot(), "hoist", "CHANGELOG.md"), "utf8");
+  expect(facts.hoistSystem).toBe(shippedIn(log, "hoist system", facts.version));
 });

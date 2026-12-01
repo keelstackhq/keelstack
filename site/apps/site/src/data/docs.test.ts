@@ -11,12 +11,22 @@ const num = (v: string): [number, number, number] => {
 };
 
 const dir = new URL("../pages/docs/", import.meta.url);
-const repos = ["hull", "splice", "bosun", "hoist", "hoard", "berth", "decisions", "rust-canary"];
+const repos = [
+  "hull",
+  "splice",
+  "bosun",
+  "hoist",
+  "hoard",
+  "berth",
+  "keel",
+  "decisions",
+  "rust-canary",
+];
 const fileFor = (slug: string) => (slug === "" ? "index.md" : `${slug}.md`);
 const files = readdirSync(dir).filter((f) => f.endsWith(".md"));
 
 describe("docs data", () => {
-  it("has the seventeen pages in order with unique slugs", () => {
+  it("has the eighteen pages in order with unique slugs", () => {
     expect(docs.map((d) => d.slug)).toEqual([
       "",
       "start",
@@ -32,6 +42,7 @@ describe("docs data", () => {
       "operating-model",
       "update",
       "releases",
+      "control-plane",
       "system",
       "playbook",
       "troubleshooting",
@@ -51,6 +62,7 @@ describe("docs data", () => {
       "Operating model",
       "Update",
       "Releases and updates",
+      "Control plane and migrate",
       "System description",
       "Playbook",
       "Troubleshooting",
