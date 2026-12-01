@@ -210,6 +210,11 @@ fn pr_a_is_made_on_a_branch_and_never_merged() {
         "{}",
         e.splice_calls()
     );
+    assert!(
+        !e.splice_calls().contains("bosun_app_checks"),
+        "dual leaves it unset: {}",
+        e.splice_calls()
+    );
     e.clean_on_main();
     // The next run only reports: the PR is open.
     let calls = e.mutations().len();
@@ -325,6 +330,12 @@ fn pinned_ruleset_opens_pr_b_with_checks_mode_and_the_signer() {
     assert_eq!(t["checks"]["app_id"].as_integer(), Some(4242));
     assert_eq!(t["approvals"]["signer"].as_bool(), Some(true));
     assert_eq!(t["approvals"]["owner_delegation"].as_str(), Some("all"));
+    assert!(
+        e.splice_calls()
+            .contains("set --channel bosun bosun_app_checks=1"),
+        "{}",
+        e.splice_calls()
+    );
     let left = v["data"]["left"].to_string();
     assert!(left.contains("signer"), "{left}");
     e.clean_on_main();

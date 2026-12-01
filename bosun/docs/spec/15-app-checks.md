@@ -327,7 +327,8 @@ commit when the branch exists, else on main): `splice set --channel bosun bosun_
 main it waits until a check run of the App is on a recent PR or the default branch (`probe`), then
 names the owner's `hoist apply --area github --yes` in `next` until `GET /rules/branches/<default>`
 pins risk-check, review-verdict and main-open to the App, then opens PR B (branch
-`bosun/gate-app-checks`: `mode = "checks"`, `[approvals] signer = true`); under
+`bosun/gate-app-checks`: `splice set --channel bosun bosun_app_checks=1` (skipped with a note
+without a channel lock; PR A and `dual` leave it unset), `mode = "checks"`, `[approvals] signer = true`); under
 `owner_delegation = "all"` the CI signer signs it, no owner touch. Both PRs are drafts: `bosun pr
 --pr N --ready` turns on auto-merge. It needs a clean tree, never merges and never forces a push;
 `--dry-run` makes no branch, commit, push, splice run or PR.

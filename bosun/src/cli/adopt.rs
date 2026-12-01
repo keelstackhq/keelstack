@@ -170,6 +170,7 @@ pub fn vars_for(
     v.set("policy", "");
     v.set("policy_pin_checked", "");
     v.set("bosun_app", "");
+    v.set("bosun_app_checks", "");
     v.set("ci_provider", "");
     v.set("ci_pin_checked", "");
     v

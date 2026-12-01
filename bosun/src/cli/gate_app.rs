@@ -198,25 +198,7 @@ fn advance(dir: Option<&Path>, a: &AdvanceArgs) -> CmdResult {
         );
         let edit = |root: &Path| -> Result<Vec<String>> {
             let mut notes = Vec::new();
-            if root.join(CHANNEL_LOCK).exists() {
-                let argv: Vec<String> = [
-                    "-C",
-                    &root.to_string_lossy(),
-                    "--yes",
-                    "--json",
-                    "set",
-                    "--channel",
-                    "bosun",
-                    "bosun_app=1",
-                ]
-                .map(String::from)
-                .to_vec();
-                super::init::run_splice(&argv)?;
-            } else {
-                notes.push(format!(
-                    "no {CHANNEL_LOCK}: `splice set bosun_app=1` skipped"
-                ));
-            }
+            splice_set(root, "bosun_app=1", &mut notes)?;
             edit_file(root, CONFIG, |t| {
                 let t = set_key(t, "checks", "mode", "\"dual\"");
                 let t = set_key(&t, "checks", "app_id", &id.to_string());
@@ -292,11 +274,13 @@ fn advance(dir: Option<&Path>, a: &AdvanceArgs) -> CmdResult {
         }
     );
     let edit = |root: &Path| -> Result<Vec<String>> {
+        let mut notes = Vec::new();
+        splice_set(root, "bosun_app_checks=1", &mut notes)?;
         edit_file(root, CONFIG, |t| {
             let t = set_key(t, "checks", "mode", "\"checks\"");
             set_key(&t, "approvals", "signer", "true")
         })?;
-        Ok(vec![])
+        Ok(notes)
     };
     let (pull, notes) = open_pr_on(&app, &base, &a.remote, &branch_b, title, &body, edit)?;
     data["branch"] = json!(branch_b);
@@ -310,6 +294,28 @@ fn advance(dir: Option<&Path>, a: &AdvanceArgs) -> CmdResult {
     ];
     left.extend(notes);
     Ok(Outcome::data(finish(data, 3, "created", left)))
+}
+
+/// `splice set --channel bosun <assign>` when the channel lock exists, else a note.
+fn splice_set(root: &Path, assign: &str, notes: &mut Vec<String>) -> Result<()> {
+    if root.join(CHANNEL_LOCK).exists() {
+        let argv: Vec<String> = [
+            "-C",
+            &root.to_string_lossy(),
+            "--yes",
+            "--json",
+            "set",
+            "--channel",
+            "bosun",
+            assign,
+        ]
+        .map(String::from)
+        .to_vec();
+        super::init::run_splice(&argv)?;
+    } else {
+        notes.push(format!("no {CHANNEL_LOCK}: `splice set {assign}` skipped"));
+    }
+    Ok(())
 }
 
 fn signer_left(n: u64, delegated: bool) -> String {
