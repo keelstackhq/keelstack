@@ -16,7 +16,8 @@ const click = async (name: string) => {
     fireEvent.click(screen.getByRole("button", { name }));
   });
 };
-const chip = (name: string) => screen.getByRole("button", { name: new RegExp(`:${name}$`) });
+// A chip's name is its --piece value: `id:name` for a multiple piece, the bare id otherwise.
+const chip = (label: string) => screen.getByRole("button", { name: new RegExp(`(^|:)${label}$`) });
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -33,7 +34,7 @@ describe("PiecePicker", () => {
     render(<PiecePicker data={data} />);
     expect(chip("web").getAttribute("aria-pressed")).toBe("true");
     expect(chip("api").getAttribute("aria-pressed")).toBe("true");
-    for (const n of ["ui", "site", "tool", "desktop", "docs"]) {
+    for (const n of ["ui-storybook", "site", "tool", "desktop", "docs"]) {
       expect(chip(n).getAttribute("aria-pressed")).toBe("false");
     }
     expect(code()).toBe(buildCommand(data, new Set(data.defaultOn)));
@@ -51,6 +52,14 @@ describe("PiecePicker", () => {
     expect(screen.queryByRole("radiogroup")).toBeNull();
     expect(code()!.startsWith(`pnpm dlx @keelstackhq/splice@${data.spliceVersion} new`)).toBe(true);
     expect(screen.getByText(caption(data))).toBeTruthy();
+  });
+
+  it("a single-instance piece is added unnamed", () => {
+    render(<PiecePicker data={data} />);
+    fireEvent.click(chip("ui-storybook"));
+    fireEvent.click(chip("docs"));
+    expect(code()).toContain("--piece ui-storybook --piece docs");
+    expect(code()).not.toMatch(/--piece (ui-storybook|docs):/);
   });
 
   it("toggling a piece updates aria-pressed and the command", () => {

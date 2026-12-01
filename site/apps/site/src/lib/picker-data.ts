@@ -28,7 +28,7 @@ export const DEFAULT_PIECES = ["preact-app", "hono-worker"] as const;
 const pieces: Piece[] = OFFERED.map((id) => {
   const p = facts.pieces.find((x) => x.template === "template" && x.id === id);
   if (!p) throw new Error(`picker: piece ${id} is not in hull/template/pieces`);
-  return { piece: id, name: p.instance };
+  return { piece: id, name: p.instance, arg: p.multiple ? `${id}:${p.instance}` : id };
 });
 
 export const pickerData: PickerData = {

@@ -50,7 +50,7 @@ export default function PiecePicker({ data }: { data: PickerData }) {
     <div className="pp">
       <div className="pp-chips">
         <span className="pp-base">base · always</span>
-        {data.pieces.map(({ piece, name }) => {
+        {data.pieces.map(({ name, arg }) => {
           const active = on.has(name);
           return (
             <Button
@@ -62,7 +62,7 @@ export default function PiecePicker({ data }: { data: PickerData }) {
               data-on={active}
               onClick={() => toggle(name)}
             >
-              <span aria-hidden="true">{active ? "✓" : "+"}</span> {piece}:{name}
+              <span aria-hidden="true">{active ? "✓" : "+"}</span> {arg}
             </Button>
           );
         })}

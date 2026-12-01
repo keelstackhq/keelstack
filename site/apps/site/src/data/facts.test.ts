@@ -38,6 +38,8 @@ const built = (p: string): boolean => {
   });
 };
 const read = (p: string): string => readFileSync(new URL(p, root), "utf8");
+const at = (id: string) =>
+  facts.pieces.find((p) => p.template === "template" && p.id === id)?.target;
 
 describe("parsers", () => {
   test("tomlString reads a key of one section only", () => {
@@ -172,6 +174,19 @@ describe("facts come from the monorepo", () => {
       const pkg = JSON.parse(file(`${t.name}/npm/${t.name}/package.json`)) as { version: string };
       expect(pkg.version, t.name).toBe(facts.workspaceVersion);
     }
+  });
+
+  test("every piece's target is its rendered path with the default instance name", () => {
+    expect(at("preact-app")).toBe("apps/web");
+    expect(at("hono-worker")).toBe("apps/api");
+    expect(at("ui-storybook")).toBe("packages/ui");
+    expect(at("rust-tool")).toBe("crates/tool");
+    expect(at("docs")).toBeUndefined();
+    const rust = facts.pieces.find(
+      (p) => p.template === "template-rust" && p.id === "rust-service",
+    );
+    expect(rust?.target).toBe("crates/server");
+    for (const p of facts.pieces) expect(p.target ?? "").not.toContain("{{");
   });
 
   test("source URLs name the monorepo, never an archived repo", () => {

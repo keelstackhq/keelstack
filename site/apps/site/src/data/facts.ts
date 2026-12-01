@@ -35,6 +35,8 @@ export interface PieceFact {
   /** Default instance name: the `name` var's default, else the last part of `target`, else the id. */
   instance: string;
   multiple: boolean;
+  /** Where the piece renders, each `{{ var }}` set to its default (`apps/web`); none for root-only pieces. */
+  target?: string;
 }
 
 export interface Facts {
@@ -196,14 +198,21 @@ function readPiece(template: string, dir: string): PieceFact {
   const id = tomlString(src, "", "id");
   const description = tomlString(src, "", "description");
   if (!id || !description) throw new Error(`facts: ${dir}/piece.toml needs id and description`);
-  const target = tomlString(src, "", "target");
+  // `target` with each `{{ var }}` set to that var's default (`crates/{{ service }}` -> `crates/server`).
+  const target = tomlString(src, "", "target")?.replace(
+    /\{\{\s*([a-z_][a-z0-9_]*)\s*\}\}/g,
+    (whole, v: string) =>
+      new RegExp(`^${v}\\s*=\\s*\\{[^}]*default\\s*=\\s*"([^"]+)"`, "m").exec(src)?.[1] ?? whole,
+  );
   const nameVar = /^name\s*=\s*\{[^}]*default\s*=\s*"([^"]+)"/m.exec(src);
+  const instance = nameVar ? nameVar[1]! : target ? basename(target) : id;
   return {
     template,
     id,
     description,
-    instance: nameVar ? nameVar[1]! : target ? basename(target) : id,
+    instance,
     multiple: /^multiple\s*=\s*true/m.test(src),
+    ...(target && { target }),
   };
 }
 

@@ -3,6 +3,8 @@
 export interface Piece {
   piece: string;
   name: string;
+  /** The `--piece` value: `id:name` for a `multiple` piece, else the bare id (splice exits 2 on a name). */
+  arg: string;
 }
 
 export interface PickerData {
@@ -19,7 +21,7 @@ export const caption = (d: PickerData): string =>
 
 // Selected pieces, in `pieces` order regardless of insertion order.
 function selectedArgs(d: PickerData, on: ReadonlySet<string>): string[] {
-  return d.pieces.filter((p) => on.has(p.name)).map((p) => `--piece ${p.piece}:${p.name}`);
+  return d.pieces.filter((p) => on.has(p.name)).map((p) => `--piece ${p.arg}`);
 }
 
 export function buildCommand(d: PickerData, on: ReadonlySet<string>): string {
