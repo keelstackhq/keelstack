@@ -988,7 +988,7 @@ fn repoint_legacy(repo: &Path) -> Result<Vec<String>> {
                     .commit
                     .get(..7)
                     .unwrap_or(&lock.template.commit),
-                &commit[..7],
+                commit.get(..7).unwrap_or(&commit),
                 lock.template.version
             );
         }

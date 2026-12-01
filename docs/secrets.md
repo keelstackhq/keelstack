@@ -30,7 +30,7 @@ only the default branch deploy (`hoist.toml`, hoist spec §5). The full list is 
 | `ANTHROPIC_API_KEY` | `review` | `review.yml` | Optional CI review. |
 | none | `release` | `release.yml` job `publish`, `cargo-deny-npm.yml` | The owner is the required reviewer and taps once per release. No token: see below. |
 
-`cargo-deny-npm.yml` also runs in `release` (manual, default branch only, no reviewer, OIDC, no token).
+`cargo-deny-npm.yml` also runs in `release` (manual, default branch only, OIDC, no token). It needs the owner's tap whenever the reviewer is set on `release`, and runs unreviewed otherwise (`docs/releasing.md`).
 
 Consumer repos made from `hull/template` also use `splice-bot` (template updates), with
 deployment branches limited to `main` (`splice/docs/reference.md`).
@@ -92,7 +92,7 @@ Consumer side: hull piece `secrets` renders `secrets.toml` (the needs per enviro
 `keelstackhq/keelstack/hoist/secrets`), which uses `SOPS_AGE_KEY` and refuses agents, pull
 requests, forks and non-default branches.
 
-Gap: D-010 names `gh:keelstackhq/hull//template-secrets`. It does not exist in the monorepo
+Gap: D-010 names `gh:keelstackhq/hull//template-secrets` (`hoist secrets repo init` prints `gh:keelstackhq/keelstack//hull/template-secrets`). Neither exists in the monorepo
 (`hull/` has `template`, `template-rust` and the `secrets` piece only), although
 `hoist secrets repo init` still prints its `splice new` command. Until it lands: run `hoist
 secrets repo init`, then write `access.toml` and the README by hand from spec §15.1 and run
@@ -108,8 +108,10 @@ On a private repo on the Free plan GitHub enforces no rulesets, no environment p
   a branch policy (`bosun-app`, `bosun-signer`, `release-tags`, `site`, `hoard-r2`, `review`) do not
   hold. No gate App and no signer are made; `bosun owner setup`, `bosun migrate --to autonomous`
   and `gate-app advance` skip and say why. `keel preflight` says so before anything is made.
-- Put no secret in a GitHub environment or repo secret of such a repo. Keep values on the
-  owner's computer or in a sops secrets repo (above) that is itself on a plan that enforces its ruleset.
+- Put no secret in a GitHub environment or repo secret of such a repo. That includes
+  `hoist secrets grant` and `hoist secrets exec`: `SOPS_AGE_KEY` in an unprotected environment lets
+  any branch's workflow decrypt everything granted to it. Keep values on the owner's computer and
+  decrypt only there (`hoist secrets edit`); the secrets repo itself needs a plan that enforces its ruleset.
 - What replaces the gates: bosun judges risk, verdict and owner approval itself and the
   orchestrator merges with `bosun merge` (`[ci] enforcement = "local"`). CI still runs on GitHub
   but is advice, not a required check. Registries still need no token (OIDC).
