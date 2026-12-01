@@ -36,7 +36,7 @@ fn render_mode(
         ("ci_provider", ""),
         ("ci_pin_checked", ""),
         ("bosun_app", bosun_app),
-        ("bosun_app_checks", checks),
+        ("bosun_app_dual", checks),
     ]
     .into_iter()
     .map(|(k, v)| (k, v.to_string()))
@@ -114,16 +114,17 @@ fn without_bosun_app_the_workflows_never_name_the_app() {
     }
 }
 
+/// A lock with `bosun_app=1` and no `bosun_app_dual` (every repo already in checks mode) keeps
+/// `pull-requests: write` after a channel update; only `bosun_app_dual=1` (dual) drops it.
 #[test]
-fn the_verdict_token_asks_for_pull_requests_write_only_in_checks_mode() {
+fn the_verdict_token_asks_for_pull_requests_write_unless_dual() {
     let path = ".github/workflows/verdict.yml";
     let pr = "permission-pull-requests: write";
-    let dual = render_mode(&["core", "rust"], "", "1", "");
+    let checks = render_mode(&["core", "rust"], "", "1", "");
+    assert!(file(&checks, path).contains(pr), "absent dual keeps it");
+    let dual = render_mode(&["core", "rust"], "", "1", "1");
     assert!(!file(&dual, path).contains(pr), "dual asks checks only");
     assert!(file(&dual, path).contains("permission-checks: write"));
-    let checks = render_mode(&["core", "rust"], "", "1", "1");
-    assert!(
-        file(&checks, path).contains(pr),
-        "checks mode writes the record"
-    );
+    let none = render_mode(&["core", "rust"], "", "", "");
+    assert!(!file(&none, path).contains(pr), "no App, no token step");
 }

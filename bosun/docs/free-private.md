@@ -24,3 +24,9 @@ the caller commits the file. A config write works too: `[ci]` `enforcement = "lo
 `environment-secrets`, `rulesets`. `owner setup` creates no environment, variable or secret: an
 unprotected environment would hand its secrets to any branch's workflow. No gate App and no CI
 signer exist in this mode; the owner approves with `bosun approve`, the orchestrator merges.
+
+## Merging with CI
+
+With a CI provider other than `none`, `bosun merge <pr>` refuses (exit 1) unless every required
+check CI posts (`ci-ok` plus the `hoist.toml` additions) is `success` on the PR's exact head: red,
+pending or missing blocks. bosun's own gates (risk, verdict, main-open) are judged locally.

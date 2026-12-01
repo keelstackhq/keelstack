@@ -113,7 +113,7 @@ pub(crate) fn not_green(
 }
 
 /// The contexts bosun's gate writer posts (spec §15).
-const GATE_CONTEXTS: [&str; 3] = ["risk-check", "review-verdict", "main-open"];
+pub(crate) const GATE_CONTEXTS: [&str; 3] = ["risk-check", "review-verdict", "main-open"];
 
 /// `(context, state)` of every required check on `sha`, `missing` when it has none.
 pub(crate) fn check_states(

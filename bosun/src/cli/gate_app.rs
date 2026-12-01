@@ -199,6 +199,7 @@ fn advance(dir: Option<&Path>, a: &AdvanceArgs) -> CmdResult {
         let edit = |root: &Path| -> Result<Vec<String>> {
             let mut notes = Vec::new();
             splice_set(root, "bosun_app=1", &mut notes)?;
+            splice_set(root, "bosun_app_dual=1", &mut notes)?;
             edit_file(root, CONFIG, |t| {
                 let t = set_key(t, "checks", "mode", "\"dual\"");
                 let t = set_key(&t, "checks", "app_id", &id.to_string());
@@ -275,7 +276,8 @@ fn advance(dir: Option<&Path>, a: &AdvanceArgs) -> CmdResult {
     );
     let edit = |root: &Path| -> Result<Vec<String>> {
         let mut notes = Vec::new();
-        splice_set(root, "bosun_app_checks=1", &mut notes)?;
+        // Checks mode: clear the dual var, so the verdict token asks pull-requests write.
+        splice_set(root, "bosun_app_dual=", &mut notes)?;
         edit_file(root, CONFIG, |t| {
             let t = set_key(t, "checks", "mode", "\"checks\"");
             set_key(&t, "approvals", "signer", "true")

@@ -211,8 +211,9 @@ fn pr_a_is_made_on_a_branch_and_never_merged() {
         e.splice_calls()
     );
     assert!(
-        !e.splice_calls().contains("bosun_app_checks"),
-        "dual leaves it unset: {}",
+        e.splice_calls()
+            .contains("set --channel bosun bosun_app_dual=1"),
+        "PR A sets dual: {}",
         e.splice_calls()
     );
     e.clean_on_main();
@@ -332,7 +333,7 @@ fn pinned_ruleset_opens_pr_b_with_checks_mode_and_the_signer() {
     assert_eq!(t["approvals"]["owner_delegation"].as_str(), Some("all"));
     assert!(
         e.splice_calls()
-            .contains("set --channel bosun bosun_app_checks=1"),
+            .contains("set --channel bosun bosun_app_dual=\n"),
         "{}",
         e.splice_calls()
     );

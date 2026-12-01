@@ -76,6 +76,10 @@ pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
     let local = super::pr_no_ci::local_default(gh)?;
     let head = pull.head_sha.clone();
     if local {
+        // Free-private with a CI provider: no ruleset enforces the checks, so merge does.
+        if provider != CiProvider::None {
+            check_local_ci(gh, &pull, &base)?;
+        }
         check_no_ci(&app, &pull)?;
     } else {
         check_ci(gh, &pull, &base)?;
@@ -193,6 +197,30 @@ fn check_no_ci(app: &App, pull: &Pull) -> Result<(), BosunError> {
         ));
     }
     Ok(())
+}
+
+/// Free-private with CI (`[ci] enforcement = "local"`): GitHub enforces nothing, so every required
+/// check that CI posts (the same list as the github path, without bosun's own gates, which
+/// `check_no_ci` judges locally) must be `success` on the exact head: red, pending or missing
+/// refuses the merge (exit 1).
+fn check_local_ci(gh: &dyn Github, pull: &Pull, base: &str) -> Result<(), BosunError> {
+    let (pr, head) = (pull.number, pull.head_sha.as_str());
+    let mut states = super::pr::check_states(gh, base, head)?;
+    states.retain(|(ctx, state)| {
+        state != "success" && !super::pr::GATE_CONTEXTS.contains(&ctx.as_str())
+    });
+    if states.is_empty() {
+        return Ok(());
+    }
+    let list: Vec<String> = states.iter().map(|(c, s)| format!("{c} {s}")).collect();
+    Err(BosunError::error(
+        format!(
+            "PR #{pr} head {head} has no green CI (enforcement is local): {}; nothing was merged",
+            list.join(", ")
+        ),
+        format!("wait for CI on head {head} (`bosun wait --pr {pr}`) or fix the failing checks, then rerun `bosun merge {pr}`"),
+    )
+    .with_data(json!({"pr": pr, "head_sha": head, "pending_checks": list})))
 }
 
 /// With CI: every required check green on the head, `risk-check` and `review-verdict` posted

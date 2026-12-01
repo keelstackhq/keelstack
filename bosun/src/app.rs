@@ -347,16 +347,34 @@ impl IntakeTrust {
 }
 
 /// Whether the text of an unparsable config assigns `trusted_authors` something other than
-/// `"any"` (a line `trusted_authors = ...`).
+/// `"any"`: a line `trusted_authors = ...`, a dotted key (`intake.trusted_authors = ...`) or a
+/// key of an inline table (`intake = { trusted_authors = ... }`).
 fn names_restrictive_policy(text: &str) -> bool {
     text.lines().any(|l| {
-        let l = l.trim_start();
-        l.strip_prefix("trusted_authors")
-            .and_then(|r| r.trim_start().strip_prefix('='))
-            .is_some_and(|v| {
-                let v = v.split('#').next().unwrap_or("").trim();
-                v != "\"any\"" && v != "'any'"
-            })
+        let mut rest = l;
+        while let Some(at) = rest.find("trusted_authors") {
+            let before = rest[..at].trim_end();
+            let after = &rest[at + "trusted_authors".len()..];
+            rest = after;
+            // A key of its own: line start, `a.`, `{` or `,` before it.
+            if !(before.is_empty() || before.ends_with(['.', '{', ','])) {
+                continue;
+            }
+            let Some(v) = after.trim_start().strip_prefix('=') else {
+                continue;
+            };
+            let v = v.trim_start();
+            let is_any = ["\"any\"", "'any'"].iter().any(|q| {
+                v.strip_prefix(q).is_some_and(|r| {
+                    let r = r.trim_start();
+                    r.is_empty() || r.starts_with(['#', '}', ','])
+                })
+            });
+            if !is_any {
+                return true;
+            }
+        }
+        false
     })
 }
 

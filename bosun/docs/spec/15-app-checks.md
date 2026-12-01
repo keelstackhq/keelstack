@@ -321,14 +321,14 @@ rerun only waits and applies. A failing hoist is exit 1 with the command to run 
 the Transition only and prints it (`data.step`: `pr-a`, `probe`, `hoist-apply`, `pr-b`, `done`;
 `data.status`; `steps`; `left`). No `.bosun/gate-app.toml` on main or on `bosun/gate-app` is
 exit 1 (fix: `bosun owner setup`). PR A (branch `bosun/gate-app`, built on the owner-setup
-commit when the branch exists, else on main): `splice set --channel bosun bosun_app=1`
+commit when the branch exists, else on main): `splice set --channel bosun bosun_app=1` and `bosun_app_dual=1`
 (`BOSUN_SPLICE`), `[checks] mode = "dual"` with the App's id and slug, and `hoist.toml`'s
 `required_checks` pinned (`ci-ok` to 15368, the three gates to the App's slug). After PR A is on
 main it waits until a check run of the App is on a recent PR or the default branch (`probe`), then
 names the owner's `hoist apply --area github --yes` in `next` until `GET /rules/branches/<default>`
 pins risk-check, review-verdict and main-open to the App, then opens PR B (branch
-`bosun/gate-app-checks`: `splice set --channel bosun bosun_app_checks=1` (skipped with a note
-without a channel lock; PR A and `dual` leave it unset), `mode = "checks"`, `[approvals] signer = true`); under
+`bosun/gate-app-checks`: `splice set --channel bosun bosun_app_dual=` (clears the var, skipped with a note
+without a channel lock; PR A sets `bosun_app_dual=1` with `bosun_app=1`, so only `dual` drops the verdict token's `pull-requests: write`, and a lock without the var keeps it; `bosun adopt` derives both from a kept `[checks] mode`: `dual` and `checks` set `bosun_app`, only `dual` sets `bosun_app_dual`), `mode = "checks"`, `[approvals] signer = true`); under
 `owner_delegation = "all"` the CI signer signs it, no owner touch. Both PRs are drafts: `bosun pr
 --pr N --ready` turns on auto-merge. It needs a clean tree, never merges and never forces a push;
 `--dry-run` makes no branch, commit, push, splice run or PR.
