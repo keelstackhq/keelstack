@@ -11,6 +11,7 @@ pub mod deploy;
 pub mod dns;
 pub mod doctor;
 pub mod drift;
+pub mod enforcement;
 pub mod governance;
 pub mod merge;
 pub mod preflight;
@@ -178,8 +179,8 @@ mod tests {
         ] {
             let r = FakeRunner::new()
                 .on(
-                    &["gh", "repo", "view"],
-                    Out::ok(r#"{"defaultBranchRef":{"name":"main"}}"#),
+                    &["gh", "api", "repos/owner/name"],
+                    Out::ok(r#"{"default_branch":"main"}"#),
                 )
                 .on(&["git", "rev-parse", "--abbrev-ref", "HEAD"], Out::ok(head));
             let cx = ctx(

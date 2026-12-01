@@ -1970,7 +1970,7 @@ pub(crate) fn autonomous_inputs(
     repo: &str,
 ) -> Result<Option<(Vec<Comment>, Vec<String>)>> {
     // Without CI a `github-actions[bot]` record is any writer's push workflow (spec section 8).
-    if super::pr_no_ci::provider_default(gh)? == crate::config::CiProvider::None {
+    if super::pr_no_ci::local_default(gh)? {
         return Ok(None);
     }
     // A bundle: every open task the PR closes is covered. A task is covered by the author's

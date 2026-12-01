@@ -374,7 +374,22 @@ fn consumer_workflows_keep_bosuns_triggers_permissions_and_env_only_scripts() {
         .lines()
         .find_map(|l| l.strip_prefix("SPLICE_VERSION="))
         .expect("the setup script pins SPLICE_VERSION");
-    assert_eq!(pinned, "0.25.0");
+    // E13: the pin is a release no newer than the workspace version (a release PR raises the
+    // workspace version before that release exists; the pin follows after the release).
+    let workspace: toml::Value = toml::from_str(
+        &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml")).unwrap(),
+    )
+    .unwrap();
+    let semver = |v: &str| -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap()).collect() };
+    assert!(
+        semver(pinned)
+            <= semver(
+                workspace["workspace"]["package"]["version"]
+                    .as_str()
+                    .unwrap()
+            ),
+        "SPLICE_VERSION={pinned} is newer than the workspace version"
+    );
     // Every splice pin (both setup scripts, both splice.yml) is at least the channel's min_splice.
     let ver = |v: &str| -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap()).collect() };
     let m = toml_at(&channel().join("splice.toml"));
@@ -625,6 +640,17 @@ fn setup_scripts_install_the_keelstackhq_tools_checked_against_their_pinned_inte
 
 /// The splice update action runs with a write token: pinned by commit, never by a movable tag.
 /// The monorepo root's workflows that run the splice update action, with their paths.
+/// The lockstep release: `[workspace.package] version` of the root Cargo.toml.
+fn workspace_version() -> String {
+    let text =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml")).unwrap();
+    let doc: toml::Value = toml::from_str(&text).unwrap();
+    doc["workspace"]["package"]["version"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
 fn root_splice_bots() -> Vec<(std::path::PathBuf, String)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../.github/workflows");
     let mut out: Vec<(std::path::PathBuf, String)> = fs::read_dir(&dir)
@@ -659,7 +685,18 @@ fn the_splice_action_is_pinned_by_commit() {
                 sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
                 "{r}"
             );
-            assert_eq!(tag, "v0.25.0", "{r}");
+            // A released tag no newer than the workspace version (see E13 above).
+            let t: Vec<u64> = tag
+                .strip_prefix('v')
+                .unwrap_or_else(|| panic!("{r}"))
+                .split('.')
+                .map(|n| n.parse().unwrap())
+                .collect();
+            let w: Vec<u64> = workspace_version()
+                .split('.')
+                .map(|n| n.parse().unwrap())
+                .collect();
+            assert!(t <= w, "{r}");
         }
     }
 }

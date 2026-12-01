@@ -1,6 +1,9 @@
 //! `keel up|plan` end to end against stub tools: shell scripts in a temp dir that is the only
 //! non-system entry of PATH. Every tool keel can call is stubbed, so no real `gh`, `git`, `npm`,
 //! `node` or `cargo` from /usr/bin is ever reached.
+
+mod common;
+
 use assert_cmd::Command;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::PathBuf;
@@ -28,10 +31,19 @@ case "$name $*" in
   "gh api repos/owner/name/environments/"*)
     [ "$KEEL_SCENARIO" = deploy ] && exit 0;
     [ "$KEEL_SCENARIO" = done ] || [ -f "$KEEL_LOG/secret_set" ] || exit 1;;
-  "gh repo view"*) echo '{"defaultBranchRef":{"name":"main"}}';;
-  "gh pr view"*)
-    st=OPEN; { [ "$KEEL_SCENARIO" = done ] || [ -f "$KEEL_LOG/merged" ]; } && st=MERGED
-    echo '{"number":7,"url":"https://github.com/owner/name/pull/7","state":"'$st'","headRefOid":"abc123","mergeCommit":{"oid":"c0ffee1"}}';;
+  "gh api repos/owner/name")
+    if [ "$KEEL_SCENARIO" = freeprivate ]; then
+      echo '{"default_branch":"main","full_name":"owner/name","private":true,"owner":{"login":"owner","type":"Organization"},"permissions":{"admin":true}}'
+    else echo '{"default_branch":"main","full_name":"owner/name"}'; fi;;
+  "gh api orgs/owner") echo '{"plan":{"name":"free"}}';;
+  "bosun --json enforcement"*)
+    if [ -f "$KEEL_LOG/enforcement_local" ] || echo "$*" | grep -q -- "--set local"; then
+      : > "$KEEL_LOG/enforcement_local"
+      env '{"enforcement":"local","changed":true,"file":".bosun/bosun.toml"}'
+    else env '{"enforcement":"github","changed":false,"file":".bosun/bosun.toml"}'; fi;;
+  "gh api repos/owner/name/pulls?"*)
+    st=open; ma=null; { [ "$KEEL_SCENARIO" = done ] || [ -f "$KEEL_LOG/merged" ]; } && { st=closed; ma='"2026-01-01T00:00:00Z"'; }
+    echo '[{"number":7,"html_url":"https://github.com/owner/name/pull/7","state":"'$st'","merged_at":'$ma',"head":{"sha":"abc123"},"merge_commit_sha":"c0ffee1"}]';;
   "git ls-remote"*) printf '3f4a65fda568cdd20c76168ed156d25a28ba5630\trefs/tags/v0.13.0\n';;
   "splice --version") echo "splice 0.6.0";;
   "splice --json pieces"*) echo "error: unrecognized subcommand 'pieces'" >&2; exit 2;;
@@ -123,7 +135,7 @@ impl Env {
     fn keel(&self, scenario: &str, args: &[&str]) -> Command {
         let mut c = Command::cargo_bin("keel").unwrap();
         c.env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", self.stubs.display()))
+            .env("PATH", common::hermetic_path(&self.stubs))
             .env("HOME", &self.home)
             .env("TMPDIR", &self.home)
             .env("KEEL_LOG", &self.log)
@@ -251,7 +263,7 @@ fn plan_never_writes() {
     assert!(calls.contains("gh auth status"), "{calls}");
     for write in [
         "gh secret set",
-        "gh pr create",
+        "gh api -X POST repos/owner/name/pulls",
         "gh label create",
         "git push",
         "git add",
@@ -513,7 +525,12 @@ fn pat_and_cloudflare_token_never_leak_through_deploy_dns_backup_merge_verify() 
         "the PAT goes to gh stdin"
     );
     let calls = env.read("calls.log");
-    for want in ["fly-setup.sh", "--area cloudflare", "gh pr view", "curl "] {
+    for want in [
+        "fly-setup.sh",
+        "--area cloudflare",
+        "gh api repos/owner/name/pulls",
+        "curl ",
+    ] {
         assert!(calls.contains(want), "{want}: {calls}");
     }
     let mut texts = vec![
@@ -596,7 +613,7 @@ fn signal_during_token_read(sig: &str, want: i32) {
     let a = up("up", &["--token-stdin"]);
     let mut c = std::process::Command::new(assert_cmd::cargo::cargo_bin("keel"));
     c.env_clear()
-        .env("PATH", format!("{}:/usr/bin:/bin", env.stubs.display()))
+        .env("PATH", common::hermetic_path(&env.stubs))
         .env("HOME", &env.home)
         .env("TMPDIR", &env.home)
         .env("KEEL_LOG", &env.log)
@@ -646,4 +663,38 @@ fn sigterm_during_token_read_exits_143() {
 #[test]
 fn sigint_during_token_read_exits_130() {
     signal_during_token_read("INT", 130);
+}
+
+/// D-032: a private repo on a Free plan. `plan` reports (and never writes) the free-private
+/// path: bosun enforcement is set local and the steps that need GitHub-side protection or an
+/// environment secret are skipped with a reason, not failed.
+#[test]
+fn free_private_repo_sets_local_enforcement_and_skips_env_secret_steps() {
+    let env = Env::new();
+    let (_, out, err) = run(&env, "freeprivate", &up("plan", &[]), "");
+    let v = one_json(&out);
+    let steps = v["steps"].as_array().unwrap();
+    let get = |id: &str| {
+        steps
+            .iter()
+            .find(|s| s["id"] == id)
+            .unwrap_or_else(|| panic!("no {id}: {out} {err}"))
+    };
+    assert!(
+        steps.iter().position(|s| s["id"] == "enforcement")
+            == steps
+                .iter()
+                .position(|s| s["id"] == "governance")
+                .map(|i| i + 1),
+        "{out}"
+    );
+    for id in ["token", "deploy"] {
+        let d = get(id)["detail"].as_str().unwrap();
+        assert!(d.contains("skipped") && d.contains("sops"), "{id}: {d}");
+        assert_ne!(get(id)["action"], "failed", "{out}");
+    }
+    let calls = env.read("calls.log");
+    assert!(!calls.contains("gh secret set"), "{calls}");
+    assert!(!calls.contains("gate-app"), "{calls}");
+    assert!(!env.repo.join("keel.toml").exists(), "plan never writes");
 }

@@ -14,9 +14,10 @@ wave plan = {epic: int, shape: str, warnings: [str], run: [{issue: int, plan_id:
 msg = {session: str, chars: int};
 owner manifest = {app_id: int, client_id: str, slug: str, source: str};
 owner setup = {dry_run: bool, app_id: int | null, slug: str | null, client_id?: str, branch: str,
-    pushed: bool, signer_id?: str, signer_public_key?: str, steps: [{step: str, device: str, status: str,
+    skipped?: [{step: str, reason: str}], pushed: bool, signer_id?: str, signer_public_key?: str, steps: [{step: str, device: str, status: str,
     detail: str}]};
-gate-app advance = {dry_run: bool, app_id: int, slug: str, step: str, status: str, branch?: str,
+gate-app advance = {dry_run: bool, skipped: [{step: str, reason: str}], steps: [{step: str, device: str,
+    status: str, detail: str}], left: [str]} | {dry_run: bool, app_id: int, slug: str, step: str, status: str, branch?: str,
     pr?: {number: int, head_sha?: str}, steps: [{step: str, device: str, status: str, detail: str}],
     left: [str]};
 keygen = {id: str, role: str, path: str, public_key: str, enrolled: bool, toml: str, steps: [str]};
@@ -118,7 +119,8 @@ migrate = {from: str, to: str, step: str, direct: bool, lighter: bool, dry_run: 
     changed: bool, reused: bool, survey: {version: str | null, binary: str, registry: {pinned: int | null,
     live: int | null}, epics_unmarked: [int], plans: [str], hull: {lock: bool, version: str | null},
     bosun_channel: bool, baseline: any, notes: [str]}, files: [str], pr: {number: int,
-    head_sha: str} | null, branch: str | null, owner: {approval: str, steps: [str]}, then: [str], ready?: any, finish?: any}
+    head_sha: str} | null, branch: str | null, owner: {approval: str, steps: [str]}, then: [str], ready?: any, finish?: any,
+    skipped?: [{step: str, reason: str}]}
     | {joined: bool, amended: [{plan: str, ok: bool, exit_code: int, error: {..} | null}],
     epics_unmarked: [int], mode: str, notes: [str]};
 setup-snippet = {script: str, short: str, paste_into: str, repo_script: str, client_message: str,
@@ -225,7 +227,7 @@ pr = {pr: int, created: bool, draft: bool, head_sha: str, auto_merge: bool,
     | {pr: null, task: null, mode: str, created: bool, branch: str, draft: bool,
     ready: bool | "pending", auto_merge: bool, note: str};
 merge = {pr: int, head_sha: str, merged: bool, already_merged?: bool, method?: str,
-    ci_provider?: str, tasks: [int]};
+    ci_provider?: str, enforcement?: str, tasks: [int]};
 status = {repo: str, session: str, origin: str, halted: bool, integrity: str,
     integrity_reason?: str, main_red: int | null, process_red: int | null,
     issues_by_state: {[str]: int}, leases: [{issue: int, expires: str, session: str,
@@ -234,6 +236,7 @@ status = {repo: str, session: str, origin: str, halted: bool, integrity: str,
     budget_feature?: [{epic: int, spent_usd: num, budget_usd: num, level: str,
     raise_room_usd?: int}], budget_skipped?: [{epic: int | null, error: str}],
     archive_error?: str};
+enforcement = {enforcement: str, changed: bool, file: str};
 mode = {mode: str, mode_source: str, knobs: {[str]: {value: str | int, source: str}}, brake: any,
     brake_note: str};
 rules = {file: str, changed: bool, written: bool, block: str};

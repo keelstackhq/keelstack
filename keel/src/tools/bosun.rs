@@ -1,4 +1,4 @@
-use super::{failure, json, not_json};
+use super::{failure, json, not_found, not_json};
 use crate::exec::{Cmd, Out, Runner};
 use serde_json::Value;
 use std::path::Path;
@@ -183,6 +183,59 @@ pub fn prereqs_fixed(data: &Value) -> usize {
         .map(Vec::len)
         .or_else(|| v.as_u64().map(|n| n as usize))
         .unwrap_or(0)
+}
+
+/// What `bosun enforcement` says: `mode` is `local` or `github`, `changed` that `--set` wrote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Enforcement {
+    pub mode: String,
+    pub changed: bool,
+}
+
+/// `bosun --json enforcement [--set local]`: read (or set) `[ci] enforcement` of
+/// `.bosun/bosun.toml` in `dir`. Offline; never commits.
+pub fn enforcement(r: &dyn Runner, dir: &Path, set_local: bool) -> Result<Enforcement, String> {
+    let mut a = vec!["--json", "enforcement"];
+    if set_local {
+        a.extend(["--set", "local"]);
+    }
+    let c = Cmd::new("bosun", &a).dir(dir);
+    let o = r.run(&c);
+    if o.code != 0 {
+        let why = failure(&c, &o);
+        return Err(if o.code == 2 || not_found(&o) {
+            format!(
+                "{why}; this bosun has no `enforcement` command: update it (`keel up --to` a newer release)"
+            )
+        } else {
+            why
+        });
+    }
+    let v = json(&o).ok_or_else(|| not_json(&c))?;
+    let d = v.get("data").unwrap_or(&v);
+    let mode = d["enforcement"].as_str().ok_or_else(|| not_json(&c))?;
+    Ok(Enforcement {
+        mode: mode.into(),
+        changed: d["changed"].as_bool().unwrap_or(false),
+    })
+}
+
+/// The `data.skipped` list of a bosun answer (`[{step, reason}]`) as `step (reason)` strings.
+pub fn skipped(data: &Value) -> Vec<String> {
+    data["skipped"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|s| {
+                    format!(
+                        "{} ({})",
+                        s["step"].as_str().unwrap_or("?"),
+                        s["reason"].as_str().unwrap_or("skipped")
+                    )
+                })
+                .collect()
+        })
+        .unwrap_or_default()
 }
 
 /// `bosun --json pr --single --ready`: open the PR for the current branch. Assumed until upstream

@@ -123,7 +123,14 @@ impl Step for Doctor {
                 bosun::Pr::Opened(_) => {}
                 bosun::Pr::Failed(e) => return Ok(Check::Failed(e)),
                 bosun::Pr::Unsupported => {
-                    let c = gh::pr_create_cmd(&cx.dir, &repo, &branch, "keel: bootstrap", &body());
+                    let c = gh::pr_create_cmd(
+                        &cx.dir,
+                        &repo,
+                        &branch,
+                        &default,
+                        "keel: bootstrap",
+                        &body(),
+                    );
                     let o = r.run(&c);
                     if o.code != 0 {
                         return Ok(Check::Failed(failure(&c, &o)));
@@ -156,13 +163,13 @@ mod tests {
     use crate::exec::{FakeRunner, Out};
 
     const CLEAN: &str = r#"{"version":1,"command":"doctor","ok":true,"exit_code":0,"data":{"items":[{"id":"a","status":"ok"}],"missing":0},"error":null,"next":[]}"#;
-    const PR: &str = r#"{"number":7,"url":"https://github.com/owner/name/pull/7","state":"OPEN","headRefOid":"abc123"}"#;
+    const PR: &str = r#"[{"number":7,"html_url":"https://github.com/owner/name/pull/7","state":"open","merged_at":null,"head":{"sha":"abc123"}}]"#;
 
     fn fake() -> FakeRunner {
         FakeRunner::new()
             .on(
-                &["gh", "repo", "view"],
-                Out::ok(r#"{"defaultBranchRef":{"name":"main"}}"#),
+                &["gh", "api", "repos/owner/name"],
+                Out::ok(r#"{"default_branch":"main"}"#),
             )
             .on(
                 &["git", "rev-parse", "--abbrev-ref", "HEAD"],
@@ -175,7 +182,10 @@ mod tests {
             .on(&["git", "rev-parse", "--verify"], Out::with(1, "", ""))
             .on(&["git", "commit"], Out::ok(""))
             .on(&["git", "push"], Out::ok(""))
-            .on(&["gh", "pr", "create"], Out::ok("https://x/pull/7\n"))
+            .on(
+                &["gh", "api", "-X", "POST", "repos/owner/name/pulls"],
+                Out::ok("https://x/pull/7\n"),
+            )
             .on(
                 &["bosun", "--json", "pr", "--single", "--ready"],
                 Out::ok(r#"{"ok":true,"data":{"pr":{"url":"https://x/pull/7","number":7}}}"#),
@@ -192,16 +202,30 @@ mod tests {
 
     #[test]
     fn bosun_opens_the_pr_after_the_push_and_gh_is_not_used() {
-        let r = fake().on(&["gh", "pr", "view"], Out::with(1, "", "none"));
+        let r = fake().on(
+            &[
+                "gh",
+                "api",
+                "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+            ],
+            Out::with(1, "", "none"),
+        );
         let _ = go(&r, true);
         let l = lines(&r);
         let pos = |p: &str| l.iter().position(|x| x.starts_with(p)).unwrap();
         assert!(pos("git push") < pos("bosun --json pr --single --ready"));
-        assert!(!l.iter().any(|x| x.starts_with("gh pr create")), "{l:?}");
+        assert!(!l.iter().any(|x| x.starts_with("gh api -X POST")), "{l:?}");
         assert!(!l.iter().any(|x| x.starts_with("gh pr merge")), "{l:?}");
         // A bosun failure other than exit 2 fails the step.
         let r = fake()
-            .on(&["gh", "pr", "view"], Out::with(1, "", "none"))
+            .on(
+                &[
+                    "gh",
+                    "api",
+                    "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+                ],
+                Out::with(1, "", "none"),
+            )
             .on(
                 &["bosun", "--json", "pr", "--single", "--ready"],
                 Out::with(3, "", "no commits"),
@@ -241,16 +265,30 @@ mod tests {
 
     #[test]
     fn clean_with_pr_is_done_without_pr_is_todo() {
-        let r = fake().on(&["gh", "pr", "view"], Out::ok(PR));
+        let r = fake().on(
+            &[
+                "gh",
+                "api",
+                "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+            ],
+            Out::ok(PR),
+        );
         assert!(matches!(go(&r, false), Check::Done(m) if m.contains("#7")));
-        let r = fake().on(&["gh", "pr", "view"], Out::with(1, "", "no pull requests"));
+        let r = fake().on(
+            &[
+                "gh",
+                "api",
+                "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+            ],
+            Out::with(1, "", "no pull requests"),
+        );
         assert!(matches!(go(&r, false), Check::Todo(_)));
     }
 
     #[test]
     fn missing_item_without_pr_fails_and_apply_never_pushes_or_opens_a_pr() {
         let r = fake()
-            .on(&["gh", "pr", "view"], Out::with(1, "", "none"))
+            .on(&["gh", "api", "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all"], Out::with(1, "", "none"))
             .on(
                 &["bosun", "--json", "doctor"],
                 Out::with(1, r#"{"ok":false,"data":{"items":[{"id":"ruleset","status":"missing"}],"missing":1}}"#, ""),
@@ -260,7 +298,7 @@ mod tests {
         let l = lines(&r);
         assert!(
             !l.iter()
-                .any(|x| x.starts_with("git push") || x.starts_with("gh pr create")),
+                .any(|x| x.starts_with("git push") || x.starts_with("gh api -X POST")),
             "{l:?}"
         );
     }
@@ -285,7 +323,7 @@ mod tests {
     #[test]
     fn missing_item_with_pr_fails_and_all_retries_without_all_on_exit_2() {
         let r = fake()
-            .on(&["gh", "pr", "view"], Out::ok(PR))
+            .on(&["gh", "api", "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all"], Out::ok(PR))
             .on(&["bosun", "--json", "doctor", "--remote", "--all"], Out::with(2, "", "unexpected argument '--all'"))
             .on(
                 &["bosun", "--json", "doctor", "--remote"],
@@ -305,7 +343,14 @@ mod tests {
     #[test]
     fn apply_commits_pushes_without_force_and_opens_the_pr() {
         // No PR before the push, a PR after the create.
-        let r = old_bosun().on(&["gh", "pr", "view"], Out::with(1, "", "none"));
+        let r = old_bosun().on(
+            &[
+                "gh",
+                "api",
+                "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+            ],
+            Out::with(1, "", "none"),
+        );
         let _ = go(&r, true);
         let l = lines(&r);
         let pos = |p: &str| {
@@ -320,7 +365,7 @@ mod tests {
             "{l:?}"
         );
         assert!(pos("git commit") < pos("git push -u origin keel/bootstrap"));
-        assert!(pos("git push") < pos("gh pr create"));
+        assert!(pos("git push") < pos("gh api -X POST"));
         assert!(
             !l.iter()
                 .any(|x| x.contains("--force") && x.starts_with("git")),
@@ -329,16 +374,19 @@ mod tests {
         let c = r
             .calls()
             .into_iter()
-            .find(|c| c.args.first().is_some_and(|a| a == "pr") && c.args[1] == "create")
+            .find(|c| c.args.first().is_some_and(|a| a == "api") && c.args.contains(&"POST".into()))
             .unwrap();
-        let i = c.args.iter().position(|a| a == "--title").unwrap();
-        assert_eq!(c.args[i + 1], "keel: bootstrap");
-        let b = c.args.iter().position(|a| a == "--body").unwrap();
-        assert!(
-            c.args[b + 1]
-                .ends_with("\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_")
-        );
-        assert!(c.args.contains(&"--head".to_string()));
+        for want in [
+            "title=keel: bootstrap",
+            "head=keel/bootstrap",
+            "base=main",
+            "repos/owner/name/pulls",
+        ] {
+            assert!(c.args.contains(&want.to_string()), "{want}: {:?}", c.args);
+        }
+        assert!(c.args.contains(&"body=@-".to_string()));
+        let body = String::from_utf8(c.stdin.as_ref().unwrap().to_vec()).unwrap();
+        assert!(body.ends_with("\n\n---\n_Generated by [Claude Code](https://claude.ai/code)_"));
     }
 
     /// An apply run in a checkout that has `hoist.toml` with `text`; `tracked` says whether git
@@ -353,7 +401,14 @@ mod tests {
             retention_days: 14,
             account_id: Some("0123456789abcdef0123456789abcdef".into()),
         });
-        let mut r = fake().on(&["gh", "pr", "view"], Out::ok(PR));
+        let mut r = fake().on(
+            &[
+                "gh",
+                "api",
+                "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+            ],
+            Out::ok(PR),
+        );
         if tracked {
             r = r.on(&["git", "ls-files"], Out::ok("hoist.toml\n"));
         }
@@ -432,7 +487,14 @@ mod tests {
     fn nothing_keel_owned_to_commit_commits_nothing() {
         let r = fake()
             .on(&["git", "status", "--porcelain"], Out::ok(""))
-            .on(&["gh", "pr", "view"], Out::ok(PR));
+            .on(
+                &[
+                    "gh",
+                    "api",
+                    "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+                ],
+                Out::ok(PR),
+            );
         let _ = go(&r, true);
         let l = lines(&r);
         assert!(
@@ -445,14 +507,18 @@ mod tests {
 
     #[test]
     fn pr_view_gets_repo() {
-        let r = fake().on(&["gh", "pr", "view"], Out::ok(PR));
-        let _ = go(&r, false);
-        assert!(
-            lines(&r).contains(
-                &"gh pr view keel/bootstrap --repo owner/name --json number,url,state,headRefOid,mergeCommit"
-                    .to_string()
-            )
+        let r = fake().on(
+            &[
+                "gh",
+                "api",
+                "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+            ],
+            Out::ok(PR),
         );
+        let _ = go(&r, false);
+        assert!(lines(&r).contains(
+            &"gh api repos/owner/name/pulls?head=owner:keel/bootstrap&state=all".to_string()
+        ));
     }
 
     #[test]
@@ -463,7 +529,14 @@ mod tests {
                 Out::ok("main\n"),
             )
             .on(&["git", "fetch"], Out::ok(""))
-            .on(&["gh", "pr", "view"], Out::with(1, "", "none"));
+            .on(
+                &[
+                    "gh",
+                    "api",
+                    "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+                ],
+                Out::with(1, "", "none"),
+            );
         let _ = go(&r, true);
         let l = lines(&r);
         let pos = |p: &str| l.iter().position(|x| x.starts_with(p)).unwrap();
@@ -480,7 +553,14 @@ mod tests {
                 &["git", "rev-parse", "--abbrev-ref", "HEAD"],
                 Out::ok("main\n"),
             )
-            .on(&["gh", "pr", "view"], Out::with(1, "", "none"));
+            .on(
+                &[
+                    "gh",
+                    "api",
+                    "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+                ],
+                Out::with(1, "", "none"),
+            );
         let mut m = manifest("rust");
         m.branch = Some("main".into());
         let mut cx = ctx(
@@ -504,9 +584,16 @@ mod tests {
 
     #[test]
     fn an_open_pr_is_reused() {
-        let r = fake().on(&["gh", "pr", "view"], Out::ok(PR));
+        let r = fake().on(
+            &[
+                "gh",
+                "api",
+                "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+            ],
+            Out::ok(PR),
+        );
         assert!(matches!(go(&r, true), Check::Done(_)));
-        assert!(!lines(&r).iter().any(|x| x.starts_with("gh pr create")));
+        assert!(!lines(&r).iter().any(|x| x.starts_with("gh api -X POST")));
         assert!(
             lines(&r)
                 .iter()
@@ -517,9 +604,16 @@ mod tests {
     #[test]
     fn push_failure_is_failed() {
         let r = fake()
-            .on(&["gh", "pr", "view"], Out::with(1, "", ""))
+            .on(
+                &[
+                    "gh",
+                    "api",
+                    "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+                ],
+                Out::with(1, "", ""),
+            )
             .on(&["git", "push"], Out::with(1, "", "rejected"));
         assert!(matches!(go(&r, true), Check::Failed(m) if m.contains("rejected")));
-        assert!(!lines(&r).iter().any(|x| x.starts_with("gh pr create")));
+        assert!(!lines(&r).iter().any(|x| x.starts_with("gh api -X POST")));
     }
 }

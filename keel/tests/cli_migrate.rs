@@ -1,6 +1,9 @@
 //! `keel migrate` end to end: a real git repo and bare remote, with stub `npm`, `splice`, `bosun`,
 //! `hoist` and `gh` scripts first on PATH (no real tool, no network). The stubs keep their state in
 //! `$KEEL_LOG`, so a second run sees what the first one did.
+
+mod common;
+
 use assert_cmd::Command;
 use base64::Engine;
 use sha2::{Digest, Sha512};
@@ -12,6 +15,10 @@ name=$(basename "$0")
 echo "$name $*" >> "$KEEL_LOG/calls.log"
 ver() { cat "$KEEL_LOG/ver_$1" 2>/dev/null || echo 0.22.0; }
 env() { printf '{"version":1,"command":"x","ok":true,"exit_code":0,"data":%s,"error":null,"next":[]}\n' "$1"; }
+case "$name $*" in
+  "gh auth status"*|"gh pr "*|"gh repo view"*|"gh api graphql"*)
+    [ "$KEEL_SCENARIO" = cloud ] && { echo "blocked in the cloud session" >&2; exit 1; };;
+esac
 case "$name $*" in
   "npm view "*) printf 'sha512-%s\n' "$KEEL_INTEGRITY";;
   "npm pack "*)
@@ -74,11 +81,12 @@ case "$name $*" in
     [ "$KEEL_SCENARIO" = hoistdrift ] && { echo '{"ok":false,"exit_code":1,"items":[{"area":"github","kind":"environment","key":"release-tags","action":"create","reason":"missing"}],"human_steps":[]}'; exit 1; }
     echo '{"ok":true,"exit_code":0,"items":[],"human_steps":[]}';;
   "gh auth status"*) ;;
-  "gh repo view"*) echo '{"nameWithOwner":"owner/name","defaultBranchRef":{"name":"main"}}';;
-  "gh pr view"*)
-    [ -f "$KEEL_LOG/pr_merged" ] && { printf '{"number":9,"url":"https://github.com/owner/name/pull/9","state":"MERGED","headRefOid":"%s","mergeCommit":{"oid":"c0"}}\n' "$(cat "$KEEL_LOG/pr_merged")"; exit 0; }
-    [ -f "$KEEL_LOG/pr_open" ] && echo '{"number":9,"url":"https://github.com/owner/name/pull/9","state":"OPEN","headRefOid":"abc","mergeCommit":null}' || exit 1;;
-  "gh pr create"*) : > "$KEEL_LOG/pr_open"; echo "https://github.com/owner/name/pull/9";;
+  "gh api repos/owner/name") echo '{"default_branch":"main","full_name":"owner/name"}';;
+  "gh api repos/{owner}/{repo}") echo '{"default_branch":"main","full_name":"owner/name"}';;
+  "gh api repos/owner/name/pulls?"*)
+    [ -f "$KEEL_LOG/pr_merged" ] && { printf '[{"number":9,"html_url":"https://github.com/owner/name/pull/9","state":"closed","merged_at":"2026-01-01T00:00:00Z","head":{"sha":"%s"},"merge_commit_sha":"c0"}]\n' "$(cat "$KEEL_LOG/pr_merged")"; exit 0; }
+    [ -f "$KEEL_LOG/pr_open" ] && echo '[{"number":9,"html_url":"https://github.com/owner/name/pull/9","state":"open","merged_at":null,"head":{"sha":"abc"},"merge_commit_sha":null}]' || echo '[]';;
+  "gh api -X POST repos/owner/name/pulls"*) { cat; echo; } >> "$KEEL_LOG/calls.log"; : > "$KEEL_LOG/pr_open"; echo '{"html_url":"https://github.com/owner/name/pull/9"}';;
 esac
 exit 0
 "#;
@@ -177,7 +185,7 @@ impl Env {
             base64::engine::general_purpose::STANDARD.encode(Sha512::digest(b"TARBALL"));
         let mut c = Command::cargo_bin("keel").unwrap();
         c.env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", self.stubs.display()))
+            .env("PATH", common::hermetic_path(&self.stubs))
             .env("HOME", &self.home)
             .env("TMPDIR", &self.home)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -403,6 +411,30 @@ fn full_repo_moves_every_piece_on_one_branch_and_never_touches_the_users_checkou
     );
 }
 
+/// Claude cloud session: GraphQL, `gh pr`, `gh repo view` and `gh auth status` are refused, `gh api`
+/// REST works. `--pr` still opens its PR, over REST only.
+#[test]
+fn pr_flag_works_when_only_gh_api_rest_is_allowed() {
+    let env = Env::new(&ALL);
+    let (code, v) = env.run_untouched("cloud", &["--to", "0.23.0", "--pr"]);
+    assert_eq!(code, 5, "{v}");
+    assert_eq!(v["pr"]["action"], "opened", "{v}");
+    assert_eq!(v["pr"]["url"], "https://github.com/owner/name/pull/9");
+    let calls = env.calls();
+    assert!(calls.contains(&"gh api user".to_string()), "{calls:?}");
+    for bad in ["gh pr ", "gh repo view", "gh api graphql"] {
+        assert!(
+            !calls.iter().any(|c| c.starts_with(bad)),
+            "{bad}: {calls:?}"
+        );
+    }
+    assert!(
+        calls
+            .iter()
+            .any(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
+    );
+}
+
 #[test]
 fn pr_flag_pushes_from_the_worktree_and_opens_one_pr_with_gh() {
     let env = Env::new(&ALL);
@@ -416,15 +448,18 @@ fn pr_flag_pushes_from_the_worktree_and_opens_one_pr_with_gh() {
     assert!(calls.contains(&"gh auth status".to_string()));
     let create: Vec<_> = calls
         .iter()
-        .filter(|c| c.starts_with("gh pr create"))
+        .filter(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
         .collect();
     assert_eq!(create.len(), 1, "{calls:?}");
-    assert!(create[0].contains("--repo owner/name"), "{}", create[0]);
-    assert!(create[0].contains(&format!("--head {BR}")), "{}", create[0]);
-    let log = std::fs::read_to_string(env.log.join("calls.log")).unwrap();
-    assert!(log.contains("--base main"), "{log}");
     assert!(
-        create[0].contains("--title chore: migrate to keelstack v0.23.0"),
+        create[0].contains(&format!("-f head={BR}")),
+        "{}",
+        create[0]
+    );
+    assert!(create[0].contains("-f base=main"), "{}", create[0]);
+    assert!(create[0].contains("-F body=@-"), "{}", create[0]);
+    assert!(
+        create[0].contains("-f title=chore: migrate to keelstack v0.23.0"),
         "{}",
         create[0]
     );
@@ -442,7 +477,7 @@ fn pr_flag_pushes_from_the_worktree_and_opens_one_pr_with_gh() {
     assert_eq!(
         env.calls()
             .iter()
-            .filter(|c| c.starts_with("gh pr create"))
+            .filter(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
             .count(),
         1
     );
@@ -591,7 +626,7 @@ fn dry_run_writes_nothing_installs_nothing_and_reports_the_work() {
         "npm install",
         "npm pack",
         "splice --json --yes update",
-        "gh pr create",
+        "gh api -X POST repos/owner/name/pulls",
     ] {
         assert!(
             !calls.iter().any(|c| c.starts_with(banned)),
@@ -890,7 +925,11 @@ fn a_step_that_unignores_a_file_it_created_fails_without_committing_it() {
             .is_empty()
     );
     assert!(no_keel_branch(&env));
-    assert!(!env.calls().iter().any(|c| c.starts_with("gh pr create")));
+    assert!(
+        !env.calls()
+            .iter()
+            .any(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
+    );
 }
 
 #[test]
@@ -937,7 +976,7 @@ fn a_feature_branch_ahead_of_origin_with_nothing_to_migrate_opens_no_pr() {
     let before = env
         .calls()
         .iter()
-        .filter(|c| c.starts_with("gh pr create"))
+        .filter(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
         .count();
     let (code, v) = env.run_untouched("ok", &["--to", "0.23.0", "--pr"]);
     assert_eq!(code, 0, "{v}");
@@ -946,7 +985,7 @@ fn a_feature_branch_ahead_of_origin_with_nothing_to_migrate_opens_no_pr() {
     assert_eq!(
         env.calls()
             .iter()
-            .filter(|c| c.starts_with("gh pr create"))
+            .filter(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
             .count(),
         before
     );
@@ -1138,7 +1177,11 @@ fn no_commits_but_drift_exits_5_with_the_checklist_and_no_pr() {
     assert_eq!(action(&v, "pr"), "skipped");
     assert_eq!(ids(&v), vec!["splice-drift"]);
     assert!(no_keel_branch(&env));
-    assert!(!env.calls().iter().any(|c| c.starts_with("gh pr create")));
+    assert!(
+        !env.calls()
+            .iter()
+            .any(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
+    );
 }
 
 #[test]
@@ -1162,7 +1205,11 @@ fn no_commits_but_a_changed_setup_snippet_exits_5_with_no_pr() {
     assert_eq!(v["changed"], false);
     assert_eq!(v["pr"], serde_json::Value::Null);
     assert_eq!(ids(&v), vec!["setup-snippet"]);
-    assert!(!env.calls().iter().any(|c| c.starts_with("gh pr create")));
+    assert!(
+        !env.calls()
+            .iter()
+            .any(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
+    );
 }
 
 #[test]

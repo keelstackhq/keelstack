@@ -346,6 +346,38 @@ impl IntakeTrust {
     }
 }
 
+/// Whether the text of an unparsable config assigns `trusted_authors` something other than
+/// `"any"`: a line `trusted_authors = ...`, a dotted key (`intake.trusted_authors = ...`) or a
+/// key of an inline table (`intake = { trusted_authors = ... }`).
+fn names_restrictive_policy(text: &str) -> bool {
+    text.lines().any(|l| {
+        let mut rest = l;
+        while let Some(at) = rest.find("trusted_authors") {
+            let before = rest[..at].trim_end();
+            let after = &rest[at + "trusted_authors".len()..];
+            rest = after;
+            // A key of its own: line start, `a.`, `{` or `,` before it.
+            if !(before.is_empty() || before.ends_with(['.', '{', ','])) {
+                continue;
+            }
+            let Some(v) = after.trim_start().strip_prefix('=') else {
+                continue;
+            };
+            let v = v.trim_start();
+            let is_any = ["\"any\"", "'any'"].iter().any(|q| {
+                v.strip_prefix(q).is_some_and(|r| {
+                    let r = r.trim_start();
+                    r.is_empty() || r.starts_with(['#', '}', ','])
+                })
+            });
+            if !is_any {
+                return true;
+            }
+        }
+        false
+    })
+}
+
 /// The [`IntakeTrust`] of this repo; fails closed on a config that cannot be read.
 pub fn intake_trust(gh: &dyn Github) -> Result<IntakeTrust> {
     static CACHE: OnceLock<IntakeTrust> = OnceLock::new();
@@ -356,7 +388,19 @@ pub fn intake_trust(gh: &dyn Github) -> Result<IntakeTrust> {
     let policy = match gh.file_at(CONFIG_FILE, &branch)? {
         // A file that is no TOML at all is the config loaders' error to report (a mainfix claim
         // must still go through); a bad `[intake]` table fails closed here.
-        Some(t) if toml::from_str::<toml::Value>(&t).is_err() => TrustedAuthors::Any,
+        // The policy cannot be read from it, but when its text names one other than "any" the
+        // repo meant to restrict authors: fail closed rather than open.
+        Some(t) if toml::from_str::<toml::Value>(&t).is_err() => {
+            if names_restrictive_policy(&t) {
+                return Err(BosunError::error(
+                    format!(
+                        "{CONFIG_FILE} on {branch} is not valid TOML and names an [intake] trusted_authors policy: it cannot be applied"
+                    ),
+                    format!("fix the TOML syntax of {CONFIG_FILE} on {branch}, then rerun"),
+                ));
+            }
+            TrustedAuthors::Any
+        }
         Some(t) => crate::config::parse_intake_table(&t, &format!("{CONFIG_FILE} on {branch}"))?,
         None => TrustedAuthors::Any,
     };

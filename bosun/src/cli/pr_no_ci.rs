@@ -30,6 +30,20 @@ pub fn provider_default(gh: &dyn Github) -> Result<CiProvider> {
     provider_at(gh, &crate::app::default_ref(gh)?)
 }
 
+/// Whether bosun judges and merges itself at `git_ref` (`[ci] provider = "none"` or `[ci]
+/// enforcement = "local"`, the free-private mode); false if the config is unreadable.
+pub fn local_at(gh: &dyn Github, git_ref: &str) -> Result<bool> {
+    let text = gh.file_at(CONFIG_FILE, git_ref)?;
+    Ok(text
+        .and_then(|t| Config::parse(&t, CONFIG_FILE).ok())
+        .is_some_and(|c| c.local_enforcement()))
+}
+
+/// `local_at` on the default branch, never the PR's base or head.
+pub fn local_default(gh: &dyn Github) -> Result<bool> {
+    local_at(gh, &crate::app::default_ref(gh)?)
+}
+
 /// The id of the enrolled reviewer key (never an owner key: the orchestrator holds one) whose valid signature `body` carries for exactly
 /// this repo, PR and head, with the text it signs. Delegate and signer keys never sign verdicts.
 fn signed_by_enrolled<'b>(
@@ -64,7 +78,7 @@ pub fn clean_by_other(app: &App, pull: &Pull) -> Result<Vec<String>> {
     let head = &pull.head_sha;
     let flow = crate::cli::risk_check::flow_at(gh, &pull.base_sha)?;
     let found = autonomous_clean(&comments, head, &excluded, models.as_deref(), flow);
-    if provider_default(gh)? != CiProvider::None {
+    if !local_default(gh)? {
         return Ok(found);
     }
     // Without CI only an enrolled key's signature counts (D-019), never an App record (any

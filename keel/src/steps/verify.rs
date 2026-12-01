@@ -167,19 +167,26 @@ mod tests {
     use crate::exec::{FakeRunner, Out};
     use std::cell::Cell;
 
-    const MAIN: &str = r#"{"defaultBranchRef":{"name":"main"}}"#;
+    const MAIN: &str = r#"{"default_branch":"main"}"#;
 
     const SHA: &str = "deadbeef1234567890";
-    const MERGED: &str = r#"{"number":7,"url":"https://gh/pull/7","state":"MERGED","headRefOid":"abc123","mergeCommit":{"oid":"deadbeef1234567890"}}"#;
+    const MERGED: &str = r#"[{"number":7,"html_url":"https://gh/pull/7","state":"closed","merged_at":"2026-01-01T00:00:00Z","head":{"sha":"abc123"},"merge_commit_sha":"deadbeef1234567890"}]"#;
 
     fn base() -> FakeRunner {
         FakeRunner::new()
-            .on(&["gh", "repo", "view"], Out::ok(MAIN))
+            .on(&["gh", "api", "repos/owner/name"], Out::ok(MAIN))
             .on(
                 &["git", "rev-parse", "--abbrev-ref", "HEAD"],
                 Out::ok("keel/bootstrap\n"),
             )
-            .on(&["gh", "pr", "view"], Out::ok(MERGED))
+            .on(
+                &[
+                    "gh",
+                    "api",
+                    "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+                ],
+                Out::ok(MERGED),
+            )
     }
 
     fn runs(json: &str) -> Out {
@@ -241,7 +248,9 @@ mod tests {
         );
         let lines: Vec<String> = r.calls().iter().map(|c| c.line()).collect();
         assert!(lines.contains(&"gh run list --repo owner/name --workflow deploy.yml --branch main --limit 20 --json status,conclusion,url,headSha".to_string()));
-        assert!(lines.contains(&"gh pr view keel/bootstrap --repo owner/name --json number,url,state,headRefOid,mergeCommit".to_string()));
+        assert!(lines.contains(
+            &"gh api repos/owner/name/pulls?head=owner:keel/bootstrap&state=all".to_string()
+        ));
         assert!(
             lines
                 .last()
@@ -370,7 +379,11 @@ mod tests {
     fn an_unreadable_merge_commit_fails_without_listing_runs() {
         let d = tempfile::tempdir().unwrap();
         let r = base().on(
-            &["gh", "pr", "view"],
+            &[
+                "gh",
+                "api",
+                "repos/owner/name/pulls?head=owner:keel/bootstrap&state=all",
+            ],
             Out::ok(r#"{"number":7,"url":"u","state":"OPEN","headRefOid":"a","mergeCommit":null}"#),
         );
         let (c, _, _) = go(&r, d.path(), 0);

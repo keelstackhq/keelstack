@@ -2,6 +2,9 @@
 //! `splice update` repoints it first (its own commit); keel reports that as the `repoint` step,
 //! before the `splice` step, and the run ends changed at the target instead of "up to date".
 //! A stub `splice` on PATH scripts the repoint (no network, no real tool).
+
+mod common;
+
 use assert_cmd::Command;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -71,7 +74,7 @@ fn run(source: &str) -> (i32, serde_json::Value) {
     let o = Command::cargo_bin("keel")
         .unwrap()
         .env_clear()
-        .env("PATH", format!("{}:/usr/bin:/bin", stubs.display()))
+        .env("PATH", common::hermetic_path(&stubs))
         .env("HOME", root.path())
         .env("TMPDIR", root.path())
         .env("KEEL_TARGET", target)

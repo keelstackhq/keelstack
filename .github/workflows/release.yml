@@ -582,7 +582,7 @@ jobs:
           # The notes: the CHANGELOG section of each folder that has one, then GitHub's generated
           # notes (appended by `gh release create --generate-notes`).
           : >notes.md
-          for f in bosun hull hoist hoard; do
+          for f in bosun hull hoist hoard keel splice; do
             [ -f "$f/CHANGELOG.md" ] || continue
             sec=$(awk -v v="$VERSION" '
               /^## / { if (on) exit; h = substr($0, 4); gsub(/^\[/, "", h); gsub(/^v/, "", h)

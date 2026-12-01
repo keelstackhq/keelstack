@@ -11,7 +11,6 @@ use super::PrArgs;
 use super::reap::{EpicScope, close_done_epics};
 use super::stamps;
 use crate::app::{App, default_branch, kill_switch, set_state, sync_merged, trusted_notes};
-use crate::config::CiProvider;
 use crate::core::approve::TRUSTED_CREATOR;
 use crate::core::checks;
 use crate::core::lease::{leases_of, orchestrator_of};
@@ -34,7 +33,7 @@ use crate::output::{BosunError, CmdResult, Next, Outcome};
 pub const REQUIRED: [&str; 4] = checks::DEFAULT_REQUIRED;
 
 /// Read from the default branch, so a PR cannot change the checks that judge it.
-fn required(gh: &dyn Github, base: &str) -> Result<Vec<String>, BosunError> {
+pub(crate) fn required(gh: &dyn Github, base: &str) -> Result<Vec<String>, BosunError> {
     let hoist = gh.file_at("hoist.toml", base)?;
     if let Some(t) = hoist.as_deref()
         && t.contains("required_checks")
@@ -88,7 +87,7 @@ pub(crate) fn head_subject(dir: &Path) -> Option<String> {
 }
 
 /// The state of check `ctx` on a head: a commit status, else a check run, else `missing`.
-fn check_state(statuses: &[Status], runs: &[CheckRun], ctx: &str) -> String {
+pub(crate) fn check_state(statuses: &[Status], runs: &[CheckRun], ctx: &str) -> String {
     let status = statuses.iter().find(|s| s.context == ctx);
     let run = runs.iter().find(|r| r.name == ctx);
     if status.is_some_and(|s| s.state == "success")
@@ -114,7 +113,7 @@ pub(crate) fn not_green(
 }
 
 /// The contexts bosun's gate writer posts (spec §15).
-const GATE_CONTEXTS: [&str; 3] = ["risk-check", "review-verdict", "main-open"];
+pub(crate) const GATE_CONTEXTS: [&str; 3] = ["risk-check", "review-verdict", "main-open"];
 
 /// `(context, state)` of every required check on `sha`, `missing` when it has none.
 pub(crate) fn check_states(
@@ -629,7 +628,7 @@ pub fn run(dir: Option<&Path>, args: &PrArgs) -> CmdResult {
                 ));
             }
         }
-        if super::pr_no_ci::provider_default(gh)? == CiProvider::None {
+        if super::pr_no_ci::local_default(gh)? {
             if pull.base_ref != base {
                 return Err(BosunError::conflict(
                     format!(

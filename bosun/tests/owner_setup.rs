@@ -774,3 +774,55 @@ impl SpawnStd for assert_cmd::Command {
             .unwrap()
     }
 }
+
+/// E6: the App is recorded (committed on the branch) only after its secrets are sealed, so a
+/// failed secret write leaves no record and the rerun with the same key still works.
+#[test]
+fn a_failed_secret_write_records_no_app_and_loses_no_key() {
+    let e = Env::new();
+    e.fake
+        .state
+        .lock()
+        .unwrap()
+        .fail_paths
+        .push(("/secrets/public-key".into(), 403));
+    let (out, v) = e.run(&MANUAL, KEY);
+    assert!(!out.status.success(), "{v}");
+    assert!(
+        !git_ok(
+            e.repo.path(),
+            &["rev-parse", "--verify", "-q", "refs/heads/bosun/gate-app"]
+        ),
+        "the App was recorded before its key was sealed"
+    );
+    e.fake.state.lock().unwrap().fail_paths.clear();
+    let (out, v) = e.run(&MANUAL, KEY);
+    assert!(out.status.success(), "{v}");
+    assert!(e.sealed(APP_KEY).is_some());
+}
+
+/// free-private: environment secrets would sit in an unprotected environment, so `owner setup`
+/// creates and seals nothing, says why in `data.skipped`, and exits 0.
+#[test]
+fn free_private_creates_no_environment_and_seals_no_secret() {
+    let e = Env::new();
+    e.fake.content(
+        ".bosun/bosun.toml",
+        "refs/heads/main",
+        "project = \"widget\"\n[ci]\nenforcement = \"local\"\n",
+    );
+    for args in [&MANUAL[..], &["owner", "setup"][..]] {
+        let (out, v) = e.run(args, KEY);
+        assert!(out.status.success(), "{v}");
+        let skipped = v["data"]["skipped"].as_array().expect("data.skipped");
+        let text = skipped.iter().map(|s| s.to_string()).collect::<String>();
+        assert!(text.contains("environment"), "{text}");
+        assert_eq!(v["data"]["pushed"], false);
+    }
+    assert!(e.fake.state.lock().unwrap().env_secrets.is_empty());
+    assert_eq!(e.mutations(), Vec::<String>::new());
+    assert!(!git_ok(
+        e.repo.path(),
+        &["rev-parse", "--verify", "-q", "refs/heads/bosun/gate-app"]
+    ));
+}

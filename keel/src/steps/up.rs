@@ -117,7 +117,12 @@ fn owner_line(target: &str) -> String {
 }
 
 /// What the PR body says: each step after this PR, and the one owner line.
-fn body_note(target: &str, mode: &str) -> String {
+fn body_note(target: &str, mode: &str, free_private: bool) -> String {
+    if free_private {
+        return format!(
+            "## keel up\n\nA private repo on GitHub Free (D-032). One command moved this repo; the steps, in order:\n\n1. preflight (read-only, before any write)\n2. repoint and migrate: this PR\n3. `bosun enforcement --set local`: bosun judges and merges locally\n4. mode preset: `bosun migrate --to {mode}` (no gate App, signer, environments or environment secrets)\n\nNOT enforced by GitHub here: required checks and rulesets, environment branch policies, auto-merge. Instead: bosun local gates, the orchestrator guard (it merges only with `bosun merge`) and the owner's approval (a GitHub review or `/bosun approve <sha>`).\n"
+        );
+    }
     let mut s = String::from(
         "## keel up\n\nOne command moved this repo; the steps, in order:\n\n1. preflight (read-only, before any write)\n2. repoint and migrate: this PR\n",
     );
@@ -151,18 +156,23 @@ fn mode_step(r: &dyn Runner, dir: &Path, mode: &str) -> StepResult {
     let c = bosun(dir, &["--json", "migrate", "--to", mode]);
     let o = r.run(&c);
     if o.code == 0 {
-        step(
-            "mode-preset",
-            Action::Done,
-            format!("bosun migrate --to {mode}"),
-        )
+        let data = json(&o)
+            .map(|v| v.get("data").cloned().unwrap_or(v))
+            .unwrap_or(Value::Null);
+        let skipped = crate::tools::bosun::skipped(&data);
+        let mut detail = format!("bosun migrate --to {mode}");
+        if !skipped.is_empty() {
+            detail.push_str(&format!("; bosun skipped: {}", skipped.join(", ")));
+        }
+        step("mode-preset", Action::Done, detail)
     } else {
         step("mode-preset", Action::Failed, failure(&c, &o))
     }
 }
 
-/// `bosun gate-app advance`: Ok(step, owner_done). An old bosun without it is `pending`.
-fn gate_step(r: &dyn Runner, dir: &Path) -> (StepResult, bool) {
+/// `bosun gate-app advance`: the step, whether the owner's run is finished, and the human item
+/// while PR B waits for its approval. An old bosun without it is `pending`.
+fn gate_step(r: &dyn Runner, dir: &Path) -> (StepResult, bool, Option<HumanStep>) {
     let c = bosun(dir, &["--json", "gate-app", "advance"]);
     let o = r.run(&c);
     if not_found(&o) || o.code == 2 {
@@ -173,6 +183,7 @@ fn gate_step(r: &dyn Runner, dir: &Path) -> (StepResult, bool) {
                 "this bosun has no `gate-app advance`; update bosun (keel up --to a newer release) and rerun",
             ),
             false,
+            None,
         );
     }
     let v = json(&o);
@@ -183,18 +194,89 @@ fn gate_step(r: &dyn Runner, dir: &Path) -> (StepResult, bool) {
     let phase = data["step"].as_str().unwrap_or("advanced");
     let owner_done = matches!(phase, "pr-b" | "done");
     if o.code != 0 && o.code != 5 {
-        return (step("gate-app", Action::Failed, failure(&c, &o)), false);
+        return (
+            step("gate-app", Action::Failed, failure(&c, &o)),
+            false,
+            None,
+        );
     }
-    let detail = match data["pr"]["number"].as_u64() {
+    let number = data["pr"]["number"].as_u64();
+    let detail = match number {
         Some(n) => format!("{phase}: PR #{n}"),
         None => phase.to_string(),
     };
-    let action = if o.code == 5 {
+    // PR B open and waiting is not "done": the setup finishes when a human approves and merges it.
+    let waiting = phase == "pr-b";
+    let action = if o.code == 5 || waiting {
         Action::Pending
     } else {
         Action::Done
     };
-    (step("gate-app", action, detail), owner_done)
+    let human = waiting.then(|| HumanStep {
+        id: "approve-pr-b".into(),
+        title: match number {
+            Some(n) => format!("Approve PR B #{n}: the gate App setup finishes when it is merged"),
+            None => "Approve PR B: the gate App setup finishes when it is merged".into(),
+        },
+        url: data["pr"]["url"].as_str().unwrap_or("").to_string(),
+        command: String::new(),
+    });
+    let detail = if waiting {
+        format!("{detail} waits for approval")
+    } else {
+        detail
+    };
+    (step("gate-app", action, detail), owner_done, human)
+}
+
+/// A step the free-private path does not run (D-032), reported with why.
+fn free_private_skip(id: &str) -> StepResult {
+    let what = match id {
+        "gate-app" => "no gate App and no CI signer",
+        _ => "no owner run: it would create no App, signer or environment",
+    };
+    step(
+        id,
+        Action::Ok,
+        format!(
+            "skipped on a free private repo (D-032): {what}; the owner approves (a review or `/bosun approve <sha>`) and the orchestrator merges with `bosun merge`"
+        ),
+    )
+}
+
+/// `bosun enforcement --set local`, in the checkout (bosun never commits): when it changed the
+/// file the human item asks for the commit.
+fn enforcement_step(r: &dyn Runner, dir: &Path, dry: bool) -> (StepResult, Option<HumanStep>) {
+    if dry {
+        return (
+            step(
+                "enforcement",
+                Action::WouldRun,
+                "would run: bosun enforcement --set local",
+            ),
+            None,
+        );
+    }
+    match crate::tools::bosun::enforcement(r, dir, true) {
+        Err(e) => (step("enforcement", Action::Failed, e), None),
+        Ok(e) if e.changed => (
+            step(
+                "enforcement",
+                Action::Done,
+                "bosun enforcement is local (.bosun/bosun.toml changed in the checkout)",
+            ),
+            Some(HumanStep {
+                id: "commit-enforcement".into(),
+                title: "Commit .bosun/bosun.toml (bosun enforcement = local) and push it with the migration PR".into(),
+                url: String::new(),
+                command: "git add .bosun/bosun.toml && git commit -m 'chore: bosun enforcement = local (D-032)'".into(),
+            }),
+        ),
+        Ok(_) => (
+            step("enforcement", Action::Ok, "bosun enforcement is already local"),
+            None,
+        ),
+    }
 }
 
 fn checklist_human(e: &ChecklistEntry) -> HumanStep {
@@ -216,6 +298,10 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
     let target =
         a.to.clone()
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
+    // D-032: a private repo on GitHub Free has no GitHub-side gates; the run takes the
+    // free-private path (bosun enforcement local, no gate App, signer or owner run).
+    let free_private = crate::steps::preflight::repo_of_up(r, cli)
+        .is_some_and(|repo| crate::steps::preflight::free_private(r, &repo));
     let margs = MigrateArgs {
         to: Some(target.clone()),
         dry_run: a.dry_run,
@@ -223,7 +309,7 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
         pr: a.branch.is_none() && !a.dry_run,
         branch: a.branch.clone(),
         drift: "seed".into(),
-        body_note: Some(body_note(&target, &mode)),
+        body_note: Some(body_note(&target, &mode, free_private)),
         ..MigrateArgs::default()
     };
     let m = migrate::run(dir, &margs, r)?;
@@ -237,17 +323,26 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
         action: action_of(s.action),
         detail: s.detail.clone(),
     }));
-    let autonomous = mode == DEFAULT_MODE;
+    // The gate App and the owner run exist only where GitHub enforces the gates.
+    let autonomous = mode == DEFAULT_MODE && !free_private;
     let mut failed = m.exit_code != 0 && m.exit_code != 5 && !a.dry_run;
     let mut owner_done = false;
-    let rest: Vec<&str> = if autonomous {
-        vec!["mode-preset", "gate-app"]
-    } else {
-        vec!["mode-preset"]
-    };
+    let mut extra: Vec<HumanStep> = Vec::new();
+    let mut rest: Vec<&str> = Vec::new();
+    if free_private {
+        rest.push("enforcement");
+    }
+    rest.push("mode-preset");
+    if autonomous {
+        rest.push("gate-app");
+    }
     for id in rest {
         let s = if failed {
             step(id, Action::NotReached, "")
+        } else if id == "enforcement" {
+            let (s, h) = enforcement_step(r, dir, a.dry_run);
+            extra.extend(h);
+            s
         } else if a.dry_run {
             let what = match id {
                 "mode-preset" => format!("would run: bosun migrate --to {mode}"),
@@ -257,12 +352,17 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
         } else if id == "mode-preset" {
             mode_step(r, dir, &mode)
         } else {
-            let (s, done) = gate_step(r, dir);
+            let (s, done, h) = gate_step(r, dir);
             owner_done = done;
+            extra.extend(h);
             s
         };
         failed |= s.action == Action::Failed;
         steps.push(s);
+    }
+    if free_private && mode == DEFAULT_MODE {
+        steps.push(free_private_skip("gate-app"));
+        steps.push(free_private_skip("owner"));
     }
     if autonomous {
         steps.push(step(
@@ -282,6 +382,9 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
         ));
     }
     let mut checklist: Vec<ChecklistEntry> = m.checklist.clone();
+    if !failed && !a.dry_run && !extra.is_empty() {
+        checklist.extend(crate::report::build_checklist(&extra, &[]));
+    }
     if autonomous && !failed && !a.dry_run && !owner_done {
         let h = HumanStep {
             id: "owner".into(),
@@ -418,7 +521,7 @@ mod tests {
         assert!(e.to_string().contains("--dry-run"), "{e}");
     }
 
-    fn gate(code: i32, data: &str) -> (StepResult, bool) {
+    fn gate3(code: i32, data: &str) -> (StepResult, bool, Option<HumanStep>) {
         use crate::exec::{FakeRunner, Out};
         let body = format!(r#"{{"ok":true,"data":{data}}}"#);
         let r = FakeRunner::new().on(
@@ -426,6 +529,108 @@ mod tests {
             Out::with(code, &body, ""),
         );
         gate_step(&r, Path::new("."))
+    }
+
+    fn gate(code: i32, data: &str) -> (StepResult, bool) {
+        let (s, done, _) = gate3(code, data);
+        (s, done)
+    }
+
+    #[test]
+    fn pr_b_waiting_is_pending_with_an_approve_pr_b_item_not_done() {
+        let (s, owner_done, h) = gate3(
+            0,
+            r#"{"step":"pr-b","pr":{"number":11,"url":"https://github.com/o/n/pull/11"}}"#,
+        );
+        assert_eq!(s.action, Action::Pending, "{s:?}");
+        assert!(s.detail.contains("#11"), "{}", s.detail);
+        assert!(
+            owner_done,
+            "the owner's run is finished; PR B is what waits"
+        );
+        let h = h.expect("a human item");
+        assert_eq!(h.id, "approve-pr-b");
+        assert!(
+            h.title.contains("PR B") && h.title.contains("#11"),
+            "{}",
+            h.title
+        );
+        assert_eq!(h.url, "https://github.com/o/n/pull/11");
+        let e = &crate::report::build_checklist(&[h], &[])[0];
+        assert_eq!(e.device, "phone");
+        // Done is done: no item.
+        let (s, _, h) = gate3(0, r#"{"step":"done"}"#);
+        assert_eq!(s.action, Action::Done);
+        assert!(h.is_none());
+    }
+
+    #[test]
+    fn mode_preset_reports_what_bosun_skipped_on_a_free_private_repo() {
+        use crate::exec::{FakeRunner, Out};
+        let body = r#"{"ok":true,"data":{"skipped":[{"step":"gate-app","reason":"local enforcement"},{"step":"rulesets","reason":"GitHub Free"}]}}"#;
+        let r = FakeRunner::new().on(
+            &["bosun", "--json", "migrate", "--to", "autonomous"],
+            Out::ok(body),
+        );
+        let s = mode_step(&r, Path::new("."), "autonomous");
+        assert_eq!(s.action, Action::Done);
+        for w in ["gate-app (local enforcement)", "rulesets (GitHub Free)"] {
+            assert!(s.detail.contains(w), "{w}: {}", s.detail);
+        }
+    }
+
+    #[test]
+    fn free_private_steps_are_reported_skipped_with_the_reason_and_the_pr_body_has_no_owner_line() {
+        for id in ["gate-app", "owner"] {
+            let s = free_private_skip(id);
+            assert_eq!((s.action, s.id.as_str()), (Action::Ok, id));
+            assert!(
+                s.detail.contains("skipped") && s.detail.contains("bosun merge"),
+                "{}",
+                s.detail
+            );
+        }
+        let n = body_note("0.25.0", "autonomous", true);
+        assert!(n.contains("bosun enforcement --set local"), "{n}");
+        assert!(
+            n.contains("bosun merge") && n.contains("NOT enforced"),
+            "{n}"
+        );
+        assert!(
+            !n.contains("owner`") && !n.contains("keel@0.25.0 owner"),
+            "{n}"
+        );
+    }
+
+    #[test]
+    fn enforcement_step_sets_local_and_asks_for_the_commit_only_when_it_changed() {
+        use crate::exec::{FakeRunner, Out};
+        let env = |changed: bool| {
+            Out::ok(&format!(
+                r#"{{"ok":true,"data":{{"enforcement":"local","changed":{changed},"file":".bosun/bosun.toml"}}}}"#
+            ))
+        };
+        let r = FakeRunner::new().on(
+            &["bosun", "--json", "enforcement", "--set", "local"],
+            env(true),
+        );
+        let (s, h) = enforcement_step(&r, Path::new("."), false);
+        assert_eq!(s.action, Action::Done, "{s:?}");
+        assert_eq!(h.unwrap().id, "commit-enforcement");
+        let r = FakeRunner::new().on(
+            &["bosun", "--json", "enforcement", "--set", "local"],
+            env(false),
+        );
+        let (s, h) = enforcement_step(&r, Path::new("."), false);
+        assert_eq!(s.action, Action::Ok);
+        assert!(h.is_none());
+        let (s, _) = enforcement_step(&r, Path::new("."), true);
+        assert_eq!(s.action, Action::WouldRun);
+        let r = FakeRunner::new();
+        assert_eq!(
+            enforcement_step(&r, Path::new("."), false).0.action,
+            Action::Failed
+        );
     }
 
     #[test]
@@ -454,7 +659,7 @@ mod tests {
 
     #[test]
     fn the_pr_body_names_every_step_and_the_owner_line() {
-        let n = body_note("0.25.0", "autonomous");
+        let n = body_note("0.25.0", "autonomous", false);
         for s in [
             "preflight",
             "bosun migrate --to autonomous",
@@ -463,7 +668,7 @@ mod tests {
         ] {
             assert!(n.contains(s), "{s}: {n}");
         }
-        assert!(!body_note("0.25.0", "steady").contains("owner"));
+        assert!(!body_note("0.25.0", "steady", false).contains("owner"));
     }
 
     #[test]

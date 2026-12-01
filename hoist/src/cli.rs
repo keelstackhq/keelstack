@@ -278,6 +278,9 @@ pub enum SecretsCommand {
         /// Use the public key (age1…) the environment already holds
         #[arg(long, value_name = "AGE1")]
         public: Option<String>,
+        /// Grant on a private repo whose owner's GitHub plan cannot be read (confirm it is not Free)
+        #[arg(long)]
+        allow_unknown_plan: bool,
     },
     /// In a secrets repo: remove a recipient, re-key every file, list the values to rotate
     Revoke {

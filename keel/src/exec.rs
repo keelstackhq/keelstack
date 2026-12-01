@@ -241,6 +241,23 @@ pub fn prepend_path(dir: PathBuf) {
     }
 }
 
+/// Give a std `Command` (one keel starts itself, with inherited stdio) the same `PATH` the
+/// [`SystemRunner`] children get: the dirs `prepend_path` registered come first.
+pub fn apply_path(c: &mut std::process::Command) {
+    if let Some(p) = child_path(&Cmd::new("", &[])) {
+        c.env("PATH", p);
+    }
+}
+
+/// Forget every dir `prepend_path` registered, so a test that activated a tool does not leak its
+/// directory into the other tests of the same process.
+#[cfg(test)]
+pub(crate) fn reset_extra_path() {
+    if let Ok(mut v) = EXTRA_PATH.lock() {
+        v.clear();
+    }
+}
+
 /// The `PATH` for a child: the registered dirs, then the call's own `PATH` (or keel's).
 fn child_path(cmd: &Cmd) -> Option<std::ffi::OsString> {
     let extra = EXTRA_PATH.lock().ok()?.clone();
@@ -447,6 +464,15 @@ impl FakeRunner {
     pub fn calls(&self) -> Vec<Cmd> {
         self.calls.lock().unwrap().clone()
     }
+
+    /// The same rules with an empty call log (to ask the same fake twice and read only the
+    /// second round's calls).
+    pub fn on_clone(&self) -> FakeRunner {
+        FakeRunner {
+            rules: self.rules.clone(),
+            calls: Mutex::new(Vec::new()),
+        }
+    }
 }
 
 impl Runner for FakeRunner {
@@ -463,8 +489,23 @@ impl Runner for FakeRunner {
 }
 
 #[cfg(test)]
+pub(crate) static EXTRA_TEST_LOCK: Mutex<()> = Mutex::new(());
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_extra_path_isolates_tests() {
+        let probe = Cmd::new("x", &[]);
+        let _g = EXTRA_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        reset_extra_path();
+        assert!(child_path(&probe).is_none());
+        prepend_path(PathBuf::from("/keel-test-extra"));
+        assert!(child_path(&probe).is_some());
+        reset_extra_path();
+        assert!(child_path(&probe).is_none());
+    }
 
     #[test]
     fn fake_longest_prefix_wins_and_records() {

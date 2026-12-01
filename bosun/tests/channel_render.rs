@@ -251,6 +251,7 @@ fn every_variant_renders_to_files_that_parse() {
                     ("policy_pin_checked", ""),
                     // Both renders of the App switch, without more variants.
                     ("bosun_app", if owner.is_empty() { "" } else { "1" }),
+                    ("bosun_app_dual", ""),
                     ("ci_provider", ""),
                     ("ci_pin_checked", ""),
                 ]
@@ -351,6 +352,7 @@ fn variant_at(stack: &[&str], own_ci: &str, ts_path: &str) -> Vec<(String, Strin
         ("policy", ""),
         ("policy_pin_checked", ""),
         ("bosun_app", ""),
+        ("bosun_app_dual", ""),
         ("ci_provider", ""),
         ("ci_pin_checked", ""),
     ]
@@ -2037,6 +2039,7 @@ fn bootstrap_until_renders_only_for_the_channel_version() {
             ("policy", ""),
             ("policy_pin_checked", ""),
             ("bosun_app", ""),
+            ("bosun_app_dual", ""),
             ("ci_provider", ""),
             ("ci_pin_checked", ""),
         ]
@@ -2075,6 +2078,7 @@ fn an_explicit_pin_writes_ci_only_when_checked() {
             ("ci_provider", "none"),
             ("ci_pin_checked", checked),
             ("bosun_app", ""),
+            ("bosun_app_dual", ""),
         ]
         .into_iter()
         .map(|(k, v)| (k, v.to_string()))
@@ -2122,6 +2126,7 @@ fn an_explicit_pin_writes_the_policy_only_when_checked() {
             ("ci_provider", ""),
             ("ci_pin_checked", ""),
             ("bosun_app", ""),
+            ("bosun_app_dual", ""),
         ]
         .into_iter()
         .map(|(k, v)| (k, v.to_string()))
@@ -2171,6 +2176,7 @@ fn the_quorum_policy_renders_only_for_a_checked_pin_and_the_comment_names_its_re
             ("ci_provider", ""),
             ("ci_pin_checked", ""),
             ("bosun_app", ""),
+            ("bosun_app_dual", ""),
         ]
         .into_iter()
         .map(|(k, v)| (k, v.to_string()))

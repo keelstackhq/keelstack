@@ -3,6 +3,9 @@
 //! keep their state in `$KEEL_LOG`. UC-K5-1: a 0.13.0 base to 0.25.0 autonomous with one agent
 //! command, one owner command and one owner approval. UC-K5-2: a private Free-org repo stops at
 //! preflight before any write.
+
+mod common;
+
 use assert_cmd::Command;
 use base64::Engine;
 use sha2::{Digest, Sha512};
@@ -63,6 +66,11 @@ case "$name $*" in
   "bosun --json migrate --to"*)
     [ "$KEEL_SCENARIO" = modefail ] && { echo "bosun: boom" >&2; exit 3; }
     env '{"planned":[]}';;
+  "hoist --json system init"*)
+    echo '{"ok":true,"exit_code":0,"items":[],"human_steps":[]}';;
+  "bosun --json enforcement"*)
+    : > "$KEEL_LOG/enforcement_set"
+    env '{"enforcement":"local","changed":true,"file":".bosun/bosun.toml"}';;
   "hoist --json init"*)
     [ "$KEEL_SCENARIO" = nopublish ] && { echo '{"version":1,"command":"init","ok":false,"exit_code":3,"items":[],"human_steps":[],"error":{"message":"no publishable package found; nothing to write (see `hoist explain`)","fix":"the message says what to change","kind":"nothing-to-publish"}}'; exit 3; }
     [ "$KEEL_SCENARIO" = hoistfail ] && { echo '{"version":1,"command":"init","ok":false,"exit_code":3,"items":[],"human_steps":[],"error":{"message":"GitHub API unreachable","fix":"set GH_TOKEN and retry"}}'; exit 3; }
@@ -73,7 +81,7 @@ case "$name $*" in
   "gh auth status"*) echo "  - Token scopes: 'repo', 'workflow'";;
   "gh api user --jq .login") echo octo;;
   "gh api repos/owner/name")
-    echo "{\"private\":${KEEL_PRIVATE:-false},\"owner\":{\"login\":\"owner\",\"type\":\"Organization\"},\"permissions\":{\"admin\":true}}";;
+    echo "{\"default_branch\":\"main\",\"full_name\":\"owner/name\",\"private\":${KEEL_PRIVATE:-false},\"owner\":{\"login\":\"owner\",\"type\":\"Organization\"},\"permissions\":{\"admin\":true}}";;
   "gh api orgs/owner") echo "{\"plan\":{\"name\":\"${KEEL_PLAN:-team}\"}}";;
   "bosun --json gate-app advance")
     [ "$KEEL_SCENARIO" = old-bosun ] && { echo "unknown command" >&2; exit 2; }
@@ -81,11 +89,12 @@ case "$name $*" in
       echo '{"version":1,"command":"gate-app advance","ok":false,"exit_code":5,"data":{"step":"owner-setup","status":"needs-human"},"error":{"message":"gate-app.toml is not on main","fix":"the owner runs `keel owner`"},"next":[]}'; exit 5
     fi
     env '{"dry_run":false,"app_id":42,"slug":"gate","step":"pr-b","status":"advanced","steps":[],"left":[],"branch":"bosun/gate-app","pr":{"number":11,"head_sha":"abc"}}';;
-  "gh repo view"*) echo '{"nameWithOwner":"owner/name","defaultBranchRef":{"name":"main"}}';;
-  "gh pr view"*)
-    [ -f "$KEEL_LOG/pr_merged" ] && { printf '{"number":9,"url":"https://github.com/owner/name/pull/9","state":"MERGED","headRefOid":"%s","mergeCommit":{"oid":"c0"}}\n' "$(cat "$KEEL_LOG/pr_merged")"; exit 0; }
-    [ -f "$KEEL_LOG/pr_open" ] && echo '{"number":9,"url":"https://github.com/owner/name/pull/9","state":"OPEN","headRefOid":"abc","mergeCommit":null}' || exit 1;;
-  "gh pr create"*) : > "$KEEL_LOG/pr_open"; echo "https://github.com/owner/name/pull/9";;
+  "gh api repos/owner/name") echo '{"default_branch":"main","full_name":"owner/name"}';;
+  "gh api repos/{owner}/{repo}") echo '{"default_branch":"main","full_name":"owner/name"}';;
+  "gh api repos/owner/name/pulls?"*)
+    [ -f "$KEEL_LOG/pr_merged" ] && { printf '[{"number":9,"html_url":"https://github.com/owner/name/pull/9","state":"closed","merged_at":"2026-01-01T00:00:00Z","head":{"sha":"%s"},"merge_commit_sha":"c0"}]\n' "$(cat "$KEEL_LOG/pr_merged")"; exit 0; }
+    [ -f "$KEEL_LOG/pr_open" ] && echo '[{"number":9,"html_url":"https://github.com/owner/name/pull/9","state":"open","merged_at":null,"head":{"sha":"abc"},"merge_commit_sha":null}]' || echo '[]';;
+  "gh api -X POST repos/owner/name/pulls"*) { cat; echo; } >> "$KEEL_LOG/calls.log"; : > "$KEEL_LOG/pr_open"; echo '{"html_url":"https://github.com/owner/name/pull/9"}';;
 esac
 exit 0
 "#;
@@ -178,7 +187,7 @@ impl Env {
             base64::engine::general_purpose::STANDARD.encode(Sha512::digest(b"TARBALL"));
         let mut c = Command::cargo_bin("keel").unwrap();
         c.env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", self.stubs.display()))
+            .env("PATH", common::hermetic_path(&self.stubs))
             .env("HOME", &self.home)
             .env("TMPDIR", &self.home)
             .env("GIT_CONFIG_GLOBAL", "/dev/null")
@@ -276,6 +285,16 @@ fn uc_k5_1_a_013_base_reaches_025_autonomous_with_one_agent_command_one_owner_co
     assert_eq!(v["data"]["target"], "0.25.0");
     assert_eq!(step(&v, "pr")["action"], "done");
     assert_eq!(step(&v, "mode-preset")["action"], "done");
+    // main's `hoist --json system init` ran (D-031) and changed nothing.
+    assert_eq!(step(&v, "system")["action"], "ok", "{v}");
+    assert!(
+        step(&v, "system")["detail"]
+            .as_str()
+            .unwrap()
+            .contains("system init"),
+        "{v}"
+    );
+    assert!(env.called("hoist --json system init") >= 1);
     assert_eq!(step(&v, "gate-app")["action"], "pending");
     assert_eq!(step(&v, "gate-app")["detail"], "owner-setup", "{v}");
     // Exactly one owner command and one owner approval (PR A) are left.
@@ -291,14 +310,16 @@ fn uc_k5_1_a_013_base_reaches_025_autonomous_with_one_agent_command_one_owner_co
             .position(|c| c.starts_with(n))
             .unwrap_or_else(|| panic!("{n}: {calls:?}"))
     };
-    assert!(at("gh pr create") < at("bosun --json migrate --to autonomous"));
+    assert!(
+        at("gh api -X POST repos/owner/name/pulls") < at("bosun --json migrate --to autonomous")
+    );
     assert!(at("bosun --json migrate --to autonomous") < at("bosun --json gate-app advance"));
     // The PR body lists each step and the owner line.
     let log = std::fs::read_to_string(env.log.join("calls.log")).unwrap();
     assert!(log.contains("## keel up"), "{log}");
     assert!(log.contains(OWNER_LINE), "{log}");
     assert!(log.contains("gate-app advance"), "{log}");
-    assert_eq!(env.called("gh pr create"), 1);
+    assert_eq!(env.called("gh api -X POST repos/owner/name/pulls"), 1);
     // Never merges, never forces.
     assert!(
         !calls
@@ -310,7 +331,8 @@ fn uc_k5_1_a_013_base_reaches_025_autonomous_with_one_agent_command_one_owner_co
     std::fs::write(env.log.join("owner_done"), "").unwrap();
     let (_, v) = env.run(&[], &["up", "--to", "0.25.0", "--mode", "autonomous"]);
     assert_eq!(v["data"]["path"], "upgrade");
-    assert_eq!(step(&v, "gate-app")["action"], "done");
+    // PR B waits for its approval: pending with an "approve PR B #11" item, not done.
+    assert_eq!(step(&v, "gate-app")["action"], "pending", "{v}");
     assert!(
         step(&v, "gate-app")["detail"]
             .as_str()
@@ -318,50 +340,73 @@ fn uc_k5_1_a_013_base_reaches_025_autonomous_with_one_agent_command_one_owner_co
             .contains("#11"),
         "{v}"
     );
+    assert!(ids(&v).contains(&"approve-pr-b".to_string()), "{v}");
+    let b = v["checklist"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "approve-pr-b")
+        .unwrap();
+    assert!(b["title"].as_str().unwrap().contains("PR B #11"), "{b}");
+    assert_eq!(b["device"], "phone");
     assert!(!ids(&v).contains(&"owner".to_string()), "{v}");
-    assert_eq!(env.called("gh pr create"), 1, "no second migration PR");
+    assert_eq!(
+        env.called("gh api -X POST repos/owner/name/pulls"),
+        1,
+        "no second migration PR"
+    );
 }
 
+/// D-032: a private repo on a Free plan takes the free-private path: no preflight block, bosun
+/// enforcement set local, no gate App / signer / owner run, a reported reason for each skip.
 #[test]
-fn uc_k5_2_a_private_free_org_repo_stops_at_preflight_before_any_write() {
+fn uc_k5_2_a_private_free_org_repo_takes_the_free_private_path() {
     let env = Env::new(true, Some("repo = \"owner/name\"\n"));
     let (code, v) = env.run(
         &[("KEEL_PRIVATE", "true"), ("KEEL_PLAN", "free")],
         &["up", "--to", "0.25.0"],
     );
     assert_eq!(code, 5, "{v}");
-    assert_eq!(v["status"], "block");
-    assert_eq!(v["findings"][0]["id"], "plan-free-private");
+    assert_eq!(v["data"]["path"], "upgrade", "{v}");
+    assert_eq!(step(&v, "enforcement")["action"], "done", "{v}");
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    for id in ["gate-app", "owner"] {
+        let s = step(&v, id);
+        assert_eq!(s["action"], "ok", "{v}");
+        assert!(
+            s["detail"]
+                .as_str()
+                .unwrap()
+                .contains("skipped on a free private repo"),
+            "{s}"
+        );
+    }
+    // The owner run does not exist here; what is left is the commit of the enforcement file and
+    // the approval of the migration PR.
+    assert_eq!(ids(&v), ["commit-enforcement", "approve-pr"], "{v}");
     let calls = env.calls();
-    for bad in [
-        "git fetch",
-        "npm ",
-        "splice ",
-        "gh pr create",
-        "bosun --json migrate",
-        "bosun --json gate-app",
-        "bosun --json pin",
-    ] {
+    assert!(
+        calls
+            .iter()
+            .any(|c| c == "bosun --json enforcement --set local"),
+        "{calls:?}"
+    );
+    for bad in ["bosun --json gate-app", "gh secret", "gh pr merge"] {
         assert!(
             !calls.iter().any(|c| c.starts_with(bad)),
             "{bad}: {calls:?}"
         );
     }
+    let log = std::fs::read_to_string(env.log.join("calls.log")).unwrap();
+    assert!(log.contains("NOT enforced by GitHub here"), "{log}");
     assert!(
-        git(&env.repo, &["branch", "--list", "keel/*"])
-            .trim()
-            .is_empty()
-    );
-    assert!(
-        git(&env.repo, &["ls-remote", "--heads", "origin"])
-            .lines()
-            .count()
-            == 1
+        !log.contains(OWNER_LINE),
+        "no owner line in the PR body: {log}"
     );
 }
 
 #[test]
-fn ci_provider_none_lifts_the_free_private_block_and_the_upgrade_goes_on() {
+fn ci_provider_none_on_a_free_private_repo_goes_on_the_same_path() {
     let env = Env::new(
         true,
         Some("repo = \"owner/name\"\n[ci]\nprovider = \"none\"\n"),
@@ -373,7 +418,8 @@ fn ci_provider_none_lifts_the_free_private_block_and_the_upgrade_goes_on() {
     assert_eq!(code, 5, "{v}");
     assert_eq!(v["data"]["path"], "upgrade", "{v}");
     assert_eq!(v["command"], "up");
-    assert_eq!(env.called("gh pr create"), 1);
+    assert_eq!(step(&v, "enforcement")["action"], "done", "{v}");
+    assert_eq!(env.called("gh api -X POST repos/owner/name/pulls"), 1);
 }
 
 #[test]
@@ -386,7 +432,7 @@ fn no_lock_file_is_the_bootstrap_path_and_new_forces_it() {
         v["error"]["message"].as_str().unwrap().contains("no repo"),
         "{v}"
     );
-    assert_eq!(env.called("gh pr create"), 0);
+    assert_eq!(env.called("gh api -X POST repos/owner/name/pulls"), 0);
     // `--new` forces the same bootstrap although the lock file exists.
     let env = Env::new(true, None);
     let (code, v) = env.run(&[], &["up", "--new"]);
@@ -460,7 +506,11 @@ fn mode_other_than_autonomous_runs_the_preset_only() {
 fn branch_pushes_to_that_branch_and_opens_no_pr() {
     let env = Env::new(true, None);
     let (_, v) = env.run(&[], &["up", "--to", "0.25.0", "--branch", "claude/up-x"]);
-    assert_eq!(env.called("gh pr create"), 0, "{v}");
+    assert_eq!(
+        env.called("gh api -X POST repos/owner/name/pulls"),
+        0,
+        "{v}"
+    );
     assert!(git(&env.repo, &["ls-remote", "--heads", "origin"]).contains("refs/heads/claude/up-x"));
     assert!(env.called("git push origin HEAD:refs/heads/claude/up-x") <= 1);
     assert_eq!(step(&v, "gate-app")["action"], "pending");
@@ -473,7 +523,7 @@ fn dry_run_writes_pushes_and_advances_nothing() {
     assert_eq!(v["data"]["path"], "upgrade", "{v}");
     assert_eq!(v["data"]["dry_run"], true);
     assert!(code == 0 || code == 1, "{code} {v}");
-    assert_eq!(env.called("gh pr create"), 0);
+    assert_eq!(env.called("gh api -X POST repos/owner/name/pulls"), 0);
     assert_eq!(env.called("bosun --json migrate --to"), 0);
     assert_eq!(env.called("bosun --json gate-app"), 0);
     assert_eq!(step(&v, "mode-preset")["action"], "would-run");

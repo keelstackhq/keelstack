@@ -202,3 +202,90 @@ fn the_config_reads_the_table_and_keeps_the_flag() {
         assert!(!e.fix.is_empty(), "{bad}");
     }
 }
+
+/// E8: a bosun.toml that is no TOML at all cannot say its policy. When its text names a
+/// `trusted_authors` other than "any", the policy is unknown and claim fails closed.
+#[test]
+fn an_unparsable_config_with_a_non_any_policy_fails_closed() {
+    for text in [
+        "project = \"widget\"\n[intake\ntrusted_authors = \"members\"\n",
+        "project = \"widget\"\n[intake]\ntrusted_authors = [\"octocat\"\n",
+    ] {
+        let fake = start();
+        fake.content(".bosun/bosun.toml", "main", text);
+        task(&fake, 11, "src/a/**", "mallory", Some("NONE"));
+        let (code, v) = claim(&fake, 11);
+        assert_ne!(code, 0, "{v}");
+        assert_eq!(v["ok"], false);
+        assert!(!v["error"]["fix"].as_str().unwrap().is_empty());
+        assert_eq!(state_of(&fake, 11), ["bosun:state/ready"], "{text}");
+    }
+}
+
+/// The same fail-closed rule when the policy is written as an inline table or a dotted key.
+#[test]
+fn an_unparsable_config_with_an_inline_or_dotted_policy_fails_closed() {
+    for text in [
+        "project = \"widget\"\nintake = { trusted_authors = \"members\" }\n[broken\n",
+        "project = \"widget\"\nintake = { other = 1, trusted_authors = [\"octocat\"] }\n[broken\n",
+        "project = \"widget\"\nintake.trusted_authors = \"members\"\n[broken\n",
+        "project = \"widget\"\nintake . trusted_authors = [\"octocat\"]\n[broken\n",
+    ] {
+        let fake = start();
+        fake.content(".bosun/bosun.toml", "main", text);
+        task(&fake, 11, "src/a/**", "mallory", Some("NONE"));
+        let (code, v) = claim(&fake, 11);
+        assert_ne!(code, 0, "{v}");
+        assert_eq!(v["ok"], false);
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("trusted_authors policy"),
+            "{text}: {v}"
+        );
+        assert!(!v["error"]["fix"].as_str().unwrap().is_empty());
+        assert_eq!(state_of(&fake, 11), ["bosun:state/ready"], "{text}");
+    }
+}
+
+/// An explicit "any" in those forms stays open when the file is otherwise unparsable.
+#[test]
+fn an_unparsable_config_with_an_inline_or_dotted_any_stays_open() {
+    for text in [
+        "intake = { trusted_authors = \"any\" }\n[broken\n",
+        "intake.trusted_authors = \"any\"\n[broken\n",
+    ] {
+        let fake = start();
+        fake.content(".bosun/bosun.toml", "main", text);
+        task(&fake, 11, "src/a/**", "mallory", Some("NONE"));
+        let (_, v) = claim(&fake, 11);
+        assert!(
+            v["error"]["message"]
+                .as_str()
+                .is_none_or(|m| !m.contains("trusted_authors policy")),
+            "{text}: {v}"
+        );
+    }
+}
+
+/// An App bot (`<slug>[bot]`) has association NONE: `members` does not trust it, a login list
+/// that names it does (case-insensitively).
+#[test]
+fn an_app_bot_author_is_trusted_only_when_listed() {
+    let fake = start();
+    config(&fake, "[intake]\ntrusted_authors = \"members\"\n");
+    task(&fake, 11, "src/a/**", "acme-bosun-gate[bot]", Some("NONE"));
+    let (code, v) = claim(&fake, 11);
+    assert_eq!(code, 5, "{v}");
+    assert_eq!(v["data"]["reason"], "untrusted_author", "{v}");
+
+    let fake = start();
+    config(
+        &fake,
+        "[intake]\ntrusted_authors = [\"Acme-Bosun-Gate[bot]\"]\n",
+    );
+    task(&fake, 11, "src/a/**", "acme-bosun-gate[bot]", Some("NONE"));
+    let (code, v) = claim(&fake, 11);
+    assert_eq!(code, 0, "{v}");
+}

@@ -560,3 +560,29 @@ fn adopt_writes_signer_workflow_and_deny_toml_only_for_rust() {
     assert!(!old.path().join(".bosun/bosun.toml").exists());
     assert!(!none.path().join(".github/workflows/signer.yml").exists());
 }
+
+/// A repo already in `[checks] mode = "checks"` keeps the verdict token's `pull-requests: write`
+/// when adopt renders the channel again; `dual` and `statuses` never get it.
+#[test]
+fn the_verdict_token_follows_the_checks_mode_of_the_kept_config() {
+    for (mode, app, perm) in [
+        ("checks", true, true),
+        ("dual", true, false),
+        ("statuses", false, false),
+    ] {
+        let t = common::git_tempdir();
+        write(
+            t.path(),
+            ".bosun/bosun.toml",
+            &format!("[checks]\nmode = \"{mode}\"\napp_id = 1\napp_slug = \"x\"\n"),
+        );
+        no_remote(t.path(), &[]);
+        let verdict = read(t.path(), ".github/workflows/verdict.yml");
+        assert_eq!(verdict.contains("name: bosun-app"), app, "{mode}");
+        assert_eq!(
+            verdict.contains("permission-pull-requests: write"),
+            perm,
+            "{mode}"
+        );
+    }
+}

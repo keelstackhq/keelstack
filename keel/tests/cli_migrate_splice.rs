@@ -1,6 +1,9 @@
 //! `keel migrate` against the REAL `splice` binary built from this workspace, on small template
 //! and channel repos that live on disk (`git` sources, no network). Only the target version is
 //! shared with the tool: no npm, bosun, hoist or gh is involved (the repo uses splice only).
+
+mod common;
+
 use assert_cmd::Command;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -212,7 +215,10 @@ impl World {
         let o = Command::cargo_bin("keel")
             .unwrap()
             .env_clear()
-            .env("PATH", format!("{}:/usr/bin:/bin", bin_dir.display()))
+            .env(
+                "PATH",
+                common::hermetic_path_in(&bin_dir, &self.root.path().join("sys")),
+            )
             .env("HOME", self.root.path())
             .env("TMPDIR", self.root.path())
             .env("GIT_CONFIG_GLOBAL", "/dev/null")

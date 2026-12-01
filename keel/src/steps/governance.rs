@@ -140,8 +140,8 @@ mod tests {
         FakeRunner::new()
             .on(&["gh", "api", "user"], Out::ok("octo\n"))
             .on(
-                &["gh", "repo", "view"],
-                Out::ok(r#"{"defaultBranchRef":{"name":"main"}}"#),
+                &["gh", "api", "repos/owner/name"],
+                Out::ok(r#"{"default_branch":"main"}"#),
             )
             .on(
                 &["git", "rev-parse", "--abbrev-ref", "HEAD"],

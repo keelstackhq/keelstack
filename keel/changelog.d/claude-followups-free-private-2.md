@@ -1,0 +1,1 @@
+- keel: the free-plan check reads the plan of a user owner from `gh api user` when that is the logged-in user (`users/OWNER` hides it); `pr_view` percent-encodes the branch. hoist: `secrets grant` on a private repo with an unreadable plan is refused unless `--allow-unknown-plan`.

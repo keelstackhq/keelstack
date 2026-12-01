@@ -488,20 +488,21 @@ fn repo_findings(r: &dyn Runner, repo: &str, gate: Gate, ci_none: bool, out: &mu
         ));
     }
     if info.private == Some(true) {
-        let org = info.owner.as_deref().filter(|_| info.owner_is_org);
-        match gh::plan_name(r, org).as_deref() {
-            Some("free") if ci_none => out.push(finding(
-                "plan-free-private",
-                "warn",
-                format!("{repo} is private on a GitHub Free plan: no rulesets, no auto-merge and no environment secrets; `[ci] provider = \"none\"` in keel.toml accepts running without GitHub-side gates"),
-                "upgrade the plan or make the repo public to get the gates; remove `[ci] provider = \"none\"` then",
-            )),
-            Some("free") => out.push(finding(
-                "plan-free-private",
-                "block",
-                format!("{repo} is private on a GitHub Free plan: no rulesets, no auto-merge and no environment secrets"),
-                "choose one: upgrade the plan; make the repo public; or set `[ci] provider = \"none\"` and run without GitHub-side gates",
-            )),
+        let owner = info.owner.as_deref().unwrap_or("");
+        match gh::plan_name(r, owner, info.owner_is_org).as_deref() {
+            Some("free") => {
+                let ci = if ci_none {
+                    " (`[ci] provider = \"none\"` is also set: no CI runs either)"
+                } else {
+                    ""
+                };
+                out.push(finding(
+                    "plan-free-private",
+                    "warn",
+                    format!("{repo} is private on a GitHub Free plan: keel takes the free-private path (D-032){ci}. {FREE_PRIVATE_NOT_ENFORCED}; {FREE_PRIVATE_REPLACED_BY}. No secrets go in GitHub environments there (they are unprotected): keep them in sops (D-010) or local"),
+                    "nothing to do: `keel up` sets `bosun enforcement --set local` and skips the gate App, signer, environments and environment secrets; upgrade the plan or make the repo public to get the GitHub gates",
+                ));
+            }
             Some(_) => {}
             None => out.push(finding(
                 "plan-unknown",
@@ -512,6 +513,23 @@ fn repo_findings(r: &dyn Runner, repo: &str, gate: Gate, ci_none: bool, out: &mu
         }
     }
 }
+
+/// Whether `repo` takes the free-private path (D-032): private, on a Free plan of its owner.
+/// Read only; `false` when GitHub does not say.
+pub fn free_private(r: &dyn Runner, repo: &str) -> bool {
+    let Some(info) = gh::repo_info(r, repo) else {
+        return false;
+    };
+    info.private == Some(true)
+        && info
+            .owner
+            .as_deref()
+            .is_some_and(|o| gh::plan_name(r, o, info.owner_is_org).as_deref() == Some("free"))
+}
+
+/// What a private Free-plan repo does not get from GitHub, and what stands in for it (D-032).
+pub const FREE_PRIVATE_NOT_ENFORCED: &str = "NOT enforced there: required checks and rulesets, environment branch policies and protection rules, auto-merge";
+pub const FREE_PRIVATE_REPLACED_BY: &str = "instead: bosun local gates (`[ci] enforcement = \"local\"`), the orchestrator guard (it merges only with `bosun merge`) and the owner's approval (a GitHub review or `/bosun approve <sha>`)";
 
 /// The result of preflight, as printed.
 #[derive(Debug, Clone, Serialize)]
@@ -590,6 +608,27 @@ pub fn render_text(r: &PreflightReport) -> String {
     s
 }
 
+/// The repo a command works on: `--repo`, else `keel.toml`, else the `origin` remote.
+fn resolve_repo(
+    r: &dyn Runner,
+    cli: &crate::cli::Cli,
+    flag: Option<String>,
+    manifest: Option<&crate::manifest::Manifest>,
+) -> Option<String> {
+    flag.or_else(|| manifest.and_then(|m| m.repo.clone()))
+        .or_else(|| git::origin(r, &cli.dir).and_then(|u| repo_of_url(&u)))
+}
+
+/// The repo of an `up` run (same rule as the preflight gate).
+pub fn repo_of_up(r: &dyn Runner, cli: &crate::cli::Cli) -> Option<String> {
+    let flag = match &cli.command {
+        crate::cli::Command::Up(a) => a.repo.clone(),
+        _ => None,
+    };
+    let manifest = crate::manifest::Manifest::load(&cli.dir).ok();
+    resolve_repo(r, cli, flag, manifest.as_ref())
+}
+
 /// Run preflight for `keel preflight` (always reports) and as the first thing of `up`, `plan` and
 /// `migrate` (reports only on a block). `None`: carry on with the command.
 pub fn gate(r: &dyn Runner, cli: &crate::cli::Cli) -> Option<PreflightReport> {
@@ -604,9 +643,7 @@ pub fn gate(r: &dyn Runner, cli: &crate::cli::Cli) -> Option<PreflightReport> {
     };
     let manifest = Manifest::load(&cli.dir).ok();
     let ci_none = manifest.as_ref().is_some_and(|m| m.ci_none());
-    let repo = flag_repo
-        .or_else(|| manifest.as_ref().and_then(|m| m.repo.clone()))
-        .or_else(|| git::origin(r, &cli.dir).and_then(|u| repo_of_url(&u)));
+    let repo = resolve_repo(r, cli, flag_repo, manifest.as_ref());
     let pins = (gate == Gate::Full)
         .then(|| Pins::load(&cli.dir).ok())
         .flatten();
@@ -653,8 +690,8 @@ mod tests {
             .on(&["gh", "api", "user"], Out::ok("octo\n"))
             .on(&["git", "--version"], Out::ok("git version 2.47.0\n"))
             .on(
-                &["gh", "repo", "view"],
-                Out::ok(r#"{"defaultBranchRef":{"name":"main"}}"#),
+                &["gh", "api", "repos/owner/name"],
+                Out::ok(r#"{"default_branch":"main"}"#),
             )
             .on(
                 &["git", "rev-parse", "--is-inside-work-tree"],
@@ -668,6 +705,102 @@ mod tests {
             .on(&["bosun", "--version"], Out::ok("bosun 0.21.0\n"))
             .on(&["hoist", "--version"], Out::ok("hoist 0.5.1\n"))
             .on(&["berth", "--version"], Out::ok("berth 0.2.1\n"))
+    }
+
+    fn repo_json(private: bool, owner_type: &str) -> String {
+        format!(
+            r#"{{"private":{private},"owner":{{"login":"octo","type":"{owner_type}"}},"permissions":{{"admin":true}}}}"#
+        )
+    }
+
+    fn fp_findings(r: &FakeRunner, gate: Gate, ci_none: bool) -> Vec<Finding> {
+        let r = r.on_clone();
+        findings(
+            &r,
+            &Inputs {
+                dir: Path::new("/nonexistent-keel-test"),
+                repo: Some("octo/name"),
+                gate,
+                cloud: false,
+                pins: None,
+                ci_none,
+            },
+        )
+    }
+
+    #[test]
+    fn a_free_private_repo_selects_the_free_private_path_and_says_what_is_not_enforced() {
+        let r = FakeRunner::new()
+            .on(&["gh", "auth", "status"], Out::ok(""))
+            .on(
+                &["gh", "api", "repos/octo/name"],
+                Out::ok(&repo_json(true, "Organization")),
+            )
+            .on(
+                &["gh", "api", "orgs/octo"],
+                Out::ok(r#"{"plan":{"name":"free"}}"#),
+            );
+        for gate in [Gate::Full, Gate::Up, Gate::Plan, Gate::Migrate] {
+            let f = fp_findings(&r, gate, false);
+            let f = f.iter().find(|f| f.id == "plan-free-private").unwrap();
+            assert_eq!(f.severity, "warn", "{gate:?} no longer blocks");
+            for want in [
+                "free-private path",
+                "NOT enforced",
+                "required checks",
+                "environment branch policies",
+                "auto-merge",
+                "bosun local gates",
+                "bosun merge",
+                "approval",
+                "sops",
+            ] {
+                assert!(f.message.contains(want), "{want}: {}", f.message);
+            }
+            assert!(f.fix.contains("bosun enforcement --set local"), "{}", f.fix);
+        }
+        assert!(free_private(&r.on_clone(), "octo/name"));
+    }
+
+    #[test]
+    fn a_user_owned_repo_reads_the_owners_plan_not_another_users() {
+        // The logged-in user (`gh api user`) is on Team; the repo's owner is a Free user.
+        let r = FakeRunner::new()
+            .on(&["gh", "auth", "status"], Out::ok(""))
+            .on(
+                &["gh", "api", "user"],
+                Out::ok(r#"{"login":"me","plan":{"name":"team"}}"#),
+            )
+            .on(
+                &["gh", "api", "repos/octo/name"],
+                Out::ok(&repo_json(true, "User")),
+            )
+            .on(
+                &["gh", "api", "users/octo"],
+                Out::ok(r#"{"plan":{"name":"free"}}"#),
+            );
+        let f = fp_findings(&r, Gate::Up, false);
+        assert!(f.iter().any(|f| f.id == "plan-free-private"), "{f:?}");
+        let r2 = r.on_clone();
+        assert!(free_private(&r2, "octo/name"));
+        // `gh api user` is read only to see whether the owner is the logged-in user (`me` is not).
+        // A paid owner is clean even when the logged-in user is on Free.
+        let paid = FakeRunner::new()
+            .on(&["gh", "auth", "status"], Out::ok(""))
+            .on(
+                &["gh", "api", "user"],
+                Out::ok(r#"{"plan":{"name":"free"}}"#),
+            )
+            .on(
+                &["gh", "api", "repos/octo/name"],
+                Out::ok(&repo_json(true, "User")),
+            )
+            .on(
+                &["gh", "api", "users/octo"],
+                Out::ok(r#"{"plan":{"name":"pro"}}"#),
+            );
+        assert!(fp_findings(&paid, Gate::Up, false).is_empty());
+        assert!(!free_private(&paid.on_clone(), "octo/name"));
     }
 
     fn run_check(r: &FakeRunner, pins: &str) -> Check {
@@ -702,7 +835,9 @@ mod tests {
 
     #[test]
     fn gh_not_logged_in_is_human() {
-        let r = healthy().on(&["gh", "auth", "status"], Out::with(1, "", "not logged in"));
+        let r = healthy()
+            .on(&["gh", "auth", "status"], Out::with(1, "", "not logged in"))
+            .on(&["gh", "api", "user"], Out::with(1, "", "401"));
         let Check::Human(h) = run_check(&r, PINS) else {
             panic!()
         };
@@ -711,7 +846,10 @@ mod tests {
 
     #[test]
     fn missing_repo_is_a_human_step_to_ask_the_provisioner_never_gh_repo_create() {
-        let r = healthy().on(&["gh", "repo", "view"], Out::with(1, "", "Not Found"));
+        let r = healthy().on(
+            &["gh", "api", "repos/owner/name"],
+            Out::with(1, "", "Not Found"),
+        );
         let Check::Human(h) = run_check(&r, PINS) else {
             panic!()
         };

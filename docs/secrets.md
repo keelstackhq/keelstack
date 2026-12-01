@@ -28,7 +28,9 @@ only the default branch deploy (`hoist.toml`, hoist spec §5). The full list is 
 | `CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID` | `site` | `deploy-site.yml` | Token can only write Pages. |
 | `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`, `R2_ACCOUNT_ID`, `R2_BUCKET` | `hoard-r2` | `hoard-self-test.yml` | Cache self-test bucket only. |
 | `ANTHROPIC_API_KEY` | `review` | `review.yml` | Optional CI review. |
-| none | `release` | `release.yml` job `publish` | The owner is the required reviewer and taps once per release. No token: see below. |
+| none | `release` | `release.yml` job `publish`, `cargo-deny-npm.yml` | The owner is the required reviewer and taps once per release. No token: see below. |
+
+`cargo-deny-npm.yml` also runs in `release` (manual, default branch only, OIDC, no token). It needs the owner's tap whenever the reviewer is set on `release`, and runs unreviewed otherwise (`docs/releasing.md`).
 
 Consumer repos made from `hull/template` also use `splice-bot` (template updates), with
 deployment branches limited to `main` (`splice/docs/reference.md`).
@@ -68,6 +70,51 @@ key lives in memory only, is wiped on drop and never goes into argv, a child's e
 repo. It deletes `--key-file` only with `--delete-key-file`. It makes the environments
 `bosun-app` and `bosun-signer` with the branch policy `main` and no reviewers. Source:
 `bosun/src/cli/owner/setup.rs`, `bosun/src/github/environments.rs`.
+
+## Secrets repos (sops + age, D-010)
+
+For app secrets that are not the stack's own credentials above. Values live encrypted
+(sops, age) in a private secrets repo; consumer repos list what they need and CI decrypts only
+in the job that needs it. Commands: `hoist/docs/SECRETS.md`, spec `hoist/docs/superpowers/specs/2026-10-16-hoist-secrets-repos.md`.
+
+| Step | Command (owner's computer, never an agent) |
+| --- | --- |
+| Make the repo, private, with its ruleset | `hoist secrets repo init OWNER/NAME [--require-check ci-ok]` |
+| Give a consumer environment its key | `hoist secrets grant OWNER/REPO --env E` (key goes sealed into the environment secret `SOPS_AGE_KEY`; one key per consumer environment) |
+| Edit a file | `hoist secrets edit FILE` (your own age key; then the printed git commands and a PR) |
+| Regenerate `.sops.yaml` from `access.toml` | `hoist secrets sync` (`--rotate`: new data keys, then rotate the values) |
+| Remove a consumer | `hoist secrets revoke NAME [--delete-secret]` (lists the values to rotate) |
+| Routine key rotation | `hoist secrets rotate-key NAME` |
+| Check, never decrypts | `hoist secrets check [--remote]` |
+
+Consumer side: hull piece `secrets` renders `secrets.toml` (the needs per environment) and
+`docs/agents/secrets.md`. CI runs `hoist secrets exec --env E --keys A,B -- cmd` (action
+`keelstackhq/keelstack/hoist/secrets`), which uses `SOPS_AGE_KEY` and refuses agents, pull
+requests, forks and non-default branches.
+
+Gap: D-010 names `gh:keelstackhq/hull//template-secrets` (`hoist secrets repo init` prints `gh:keelstackhq/keelstack//hull/template-secrets`). Neither exists in the monorepo
+(`hull/` has `template`, `template-rust` and the `secrets` piece only), although
+`hoist secrets repo init` still prints its `splice new` command. Until it lands: run `hoist
+secrets repo init`, then write `access.toml` and the README by hand from spec §15.1 and run
+`hoist secrets sync`.
+
+## Free private repos (no GitHub Team): no protected environments
+
+On a private repo on the Free plan GitHub enforces no rulesets, no environment protection rules
+(branch policies, reviewers) and no auto-merge. See `decisions/decisions/032-free-private-repos.md`
+(proposed) and `bosun/docs/free-private.md`.
+
+- An environment secret there is readable by a job on any branch, so the rows above that rely on
+  a branch policy (`bosun-app`, `bosun-signer`, `release-tags`, `site`, `hoard-r2`, `review`) do not
+  hold. No gate App and no signer are made; `bosun owner setup`, `bosun migrate --to autonomous`
+  and `gate-app advance` skip and say why. `keel preflight` says so before anything is made.
+- Put no secret in a GitHub environment or repo secret of such a repo. That includes
+  `hoist secrets grant` and `hoist secrets exec`: `SOPS_AGE_KEY` in an unprotected environment lets
+  any branch's workflow decrypt everything granted to it. Keep values on the owner's computer and
+  decrypt only there (`hoist secrets edit`); the secrets repo itself needs a plan that enforces its ruleset.
+- What replaces the gates: bosun judges risk, verdict and owner approval itself and the
+  orchestrator merges with `bosun merge` (`[ci] enforcement = "local"`). CI still runs on GitHub
+  but is advice, not a required check. Registries still need no token (OIDC).
 
 ## What an agent may and may not do
 

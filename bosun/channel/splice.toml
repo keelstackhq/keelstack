@@ -26,6 +26,9 @@ intake = { prompt = "require a valid .bosun/intake.toml before spawn (1 or empty
 # verdict, main-open and main-health run in the `bosun-app` environment with an App token step.
 # Default empty: the workflows are unchanged (statuses mode).
 bosun_app = { prompt = "the gate jobs use the bosun App token from the bosun-app environment (1 or empty)", default = "", pattern = "^1?$" }
+# With bosun_app: 1 only in `[checks] mode = "dual"` (spec section 15): the verdict token then skips pull-requests
+# write. Empty (every lock written before this var, and checks mode) keeps the permission.
+bosun_app_dual = { prompt = "bosun_app in dual mode (1 or empty)", default = "", pattern = "^1?$" }
 # Non-empty to render `[approvals] policy` in .bosun/bosun.toml (spec section 8): owner,
 # owner-gated, orchestrator (release 0.5.0 on) or autonomous (0.8.0 on). With an explicit
 # bosun_version, the template cannot compare versions, so the policy is written only with

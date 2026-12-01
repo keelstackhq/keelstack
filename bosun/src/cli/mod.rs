@@ -16,7 +16,9 @@ pub mod ci_log;
 pub mod claim;
 pub mod digest;
 pub mod doctor;
+pub mod enforcement;
 pub mod followups;
+pub mod free_private;
 pub mod handoff;
 pub mod handoff_pr;
 pub mod heal;
@@ -161,6 +163,8 @@ pub enum Command {
     Keygen(KeygenArgs),
     /// Orchestrator only: re-check every gate on the PR's head and merge it (spec D13, D-019).
     Merge(MergeArgs),
+    /// Read or set `[ci] enforcement` (free-private repos: `local`) in .bosun/bosun.toml; offline, never commits.
+    Enforcement(EnforcementArgs),
     /// Judge a PR with the risk rules of its base branch.
     RiskCheck(RiskCheckArgs),
     /// Refuse deleted tests, new skips and fewer assertions.
@@ -343,6 +347,7 @@ impl Command {
             Command::Approve(_) => "approve",
             Command::Keygen(_) => "keygen",
             Command::Merge(_) => "merge",
+            Command::Enforcement(_) => "enforcement",
             Command::RiskCheck(_) => "risk-check",
             Command::TestIntegrity(_) => "test-integrity",
             Command::ReviewPack(_) => "review-pack",
@@ -760,6 +765,13 @@ pub struct ManifestArgs {
     /// With --manual: read the key from stdin (echo off on a terminal), never from argv.
     #[arg(long, requires = "manual", conflicts_with = "key_file")]
     pub key_stdin: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct EnforcementArgs {
+    /// Write `[ci] enforcement`: `local` (free private repo: bosun judges and merges itself) or `github`.
+    #[arg(long, value_parser = ["local", "github"])]
+    pub set: Option<String>,
 }
 
 #[derive(Debug, Args)]

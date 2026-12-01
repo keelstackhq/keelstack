@@ -266,7 +266,7 @@ const byId = (results) => Object.fromEntries(results.map((r) => [r.id, r.status]
 
 test("a ready repo: every item passes or is skipped as chosen, exit 0", async () => {
   const root = await readyRepo();
-  const results = runChecks({ root, run: fakeRun(GOOD_GH), node: "24.21.0" });
+  const results = runChecks({ root, run: fakeRun(GOOD_GH), node: "24.21.0", today: "2026-11-15" });
   const s = byId(results);
   for (const i of ITEMS) {
     assert.equal(s[i.id], ["secrets", "bosun"].includes(i.id) ? "skipped" : "pass", i.id);

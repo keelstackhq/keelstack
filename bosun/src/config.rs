@@ -459,7 +459,15 @@ pub struct Trailers {
 pub struct Ci {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub provider: Option<String>,
+    /// `[ci] enforcement`: `github` (default) or `local` (free-private repos: no rulesets, no
+    /// gate App, no environment protection; bosun judges risk, verdict and approval itself and
+    /// `bosun merge` merges, while CI still runs on GitHub).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub enforcement: Option<String>,
 }
+
+/// The values of `[ci] enforcement`.
+pub const ENFORCEMENTS: [&str; 2] = ["github", "local"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum CiProvider {
@@ -813,6 +821,26 @@ impl Config {
                 ),
             ));
         }
+        if let Some(e) = &c.ci.enforcement
+            && !ENFORCEMENTS.contains(&e.as_str())
+        {
+            return Err(BosunError::error(
+                format!("{file}: ci.enforcement {e:?} is not \"github\" or \"local\""),
+                format!("edit {file}: set ci.enforcement to \"github\" or \"local\", or remove it"),
+            ));
+        }
+        if c.ci.enforcement.as_deref() == Some("local")
+            && c.checks.mode != CheckMode::Statuses
+            && c.ci_provider() != CiProvider::None
+        {
+            return Err(BosunError::error(
+                format!(
+                    "{file}: ci.enforcement = \"local\" cannot go with checks.mode = {:?} (no gate App without environments)",
+                    c.checks.mode.as_str()
+                ),
+                format!("edit {file}: set checks.mode = \"statuses\" or remove ci.enforcement"),
+            ));
+        }
         // `none` runs no CI, so no App check runs could ever post: refuse the pair.
         if c.ci_provider() == CiProvider::None && c.checks.mode != CheckMode::Statuses {
             return Err(BosunError::error(
@@ -874,6 +902,19 @@ impl Config {
             .as_deref()
             .and_then(CiProvider::parse)
             .unwrap_or_default()
+    }
+
+    /// The free-private mode: `[ci] enforcement = "local"` explicitly. No gate App, CI signer,
+    /// environment secrets or auto-merge; `owner setup`, `gate-app advance` and the App steps of
+    /// `migrate` skip themselves and say why.
+    pub fn free_private(&self) -> bool {
+        self.ci.enforcement.as_deref() == Some("local")
+    }
+
+    /// Whether bosun judges and merges itself: `[ci] enforcement = "local"` (free-private) or
+    /// `[ci] provider = "none"`. Only the second also turns off CI-bound jobs (main-health, ci-minutes).
+    pub fn local_enforcement(&self) -> bool {
+        self.ci.enforcement.as_deref() == Some("local") || self.ci_provider() == CiProvider::None
     }
 
     /// Read `<root>/.bosun/bosun.toml`; a missing file gives the defaults.

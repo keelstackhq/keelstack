@@ -266,6 +266,10 @@ mod shadow_tests {
 
     #[test]
     fn installed_copy_wins_over_an_older_one_earlier_on_path() {
+        let _g = crate::exec::EXTRA_TEST_LOCK
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        crate::exec::reset_extra_path();
         let root = tempfile::tempdir().unwrap();
         let (old, prefix) = (root.path().join("old"), root.path().join("global"));
         std::fs::create_dir_all(&old).unwrap();
@@ -299,6 +303,8 @@ mod shadow_tests {
         assert!(ask().contains("0.26.0"), "{}", ask());
         let e = activate(&npm, "keeltest", "0.27.0").unwrap_err();
         assert!(e.contains("fix:") && e.contains("0.26.0"), "{e}");
+        // Leave nothing behind for the other tests of this process.
+        crate::exec::reset_extra_path();
     }
 }
 

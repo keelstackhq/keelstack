@@ -501,6 +501,51 @@ mod tests {
     }
 
     #[test]
+    fn install_cmd_detection_incl_chains() {
+        for yes in [
+            "pnpm install",
+            "pnpm i",
+            "npm ci",
+            "yarn add x",
+            "pnpm install && npm ci",
+            "pnpm install; yarn add x",
+            "pnpm install\nnpm ci",
+        ] {
+            assert!(is_install_cmd(yes), "{yes}");
+        }
+        for no in [
+            "",
+            "   ",
+            "pnpm install && node x",
+            "node x && pnpm install",
+            "pnpm install | tee log",
+            "pnpm install || true",
+            "pnpm run build",
+            "pnpm",
+            "cd apps && pnpm install",
+            "node scripts/agents-index.mjs",
+        ] {
+            assert!(!is_install_cmd(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn install_in_a_missing_root_is_skipped_but_other_commands_run() {
+        let dir = tempfile::tempdir().unwrap();
+        let only = vec!["apps/site/**".to_string()];
+        let cmds = [cmd("pnpm install", &[When::New])];
+        // Not skipped, this would fail: the working directory does not exist.
+        run_post_in(dir.path(), &only, &cmds, When::New).unwrap();
+        assert!(!dir.path().join("apps").exists());
+        let cmds = [
+            cmd("pnpm install", &[When::New]),
+            cmd("touch ran", &[When::New]),
+        ];
+        run_post_in(dir.path(), &only, &cmds, When::New).unwrap();
+        assert!(dir.path().join("ran").exists());
+    }
+
+    #[test]
     fn failure_names_the_command_and_stops() {
         let dir = tempfile::tempdir().unwrap();
         let cmds = [

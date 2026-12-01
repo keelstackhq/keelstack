@@ -64,8 +64,9 @@ jobs:
           client-id: ${{ vars.BOSUN_APP_CLIENT_ID }}
           private-key: ${{ secrets.BOSUN_APP_KEY }}
           permission-checks: write
+{% endraw %}{% if bosun_app_dual %}{% else %}{% raw %}          # checks mode (spec §15 step 7): the App writes the verdict record comment.
           permission-pull-requests: write
-{% endraw %}{% endif %}{% raw %}      - name: bosun verdict check
+{% endraw %}{% endif %}{% endif %}{% raw %}      - name: bosun verdict check
         id: check
         env:
           GITHUB_TOKEN: ${{ github.token }}

@@ -6,7 +6,7 @@
 # On a clean checkout of main (or any base) it:
 #   1. creates the branch release/vX.Y.Z,
 #   2. folds every folder's changelog and progress fragments (<folder>/changelog.d,
-#      <folder>/docs/progress.d) with the folder's fold-fragments.sh,
+#      <folder>/docs/progress.d) and the root changelog.d with fold-fragments.sh,
 #   3. runs scripts/bump-version.sh X.Y.Z (Cargo.toml, path deps, Cargo.lock, npm launchers and
 #      platform packages, pnpm lock specifiers, the splice Action default, every CHANGELOG),
 #   4. commits it as `chore: release X.Y.Z`,
@@ -61,16 +61,22 @@ if [ "${RELEASE_PR_NO_BRANCH:-}" != 1 ]; then
   trap cleanup EXIT
 fi
 
-# Fold fragments of every folder that has them (only bosun does today).
+# Fold fragments of every folder that has them, and of the root (changelog.d -> CHANGELOG.md). A
+# folder without its own scripts/fold-fragments.sh (keel, splice, the root) uses bosun's copy.
+fold() {
+  local d=$1 script="$1/scripts/fold-fragments.sh"
+  [ -f "$script" ] || script=bosun/scripts/fold-fragments.sh
+  [ -f "$script" ] || die "$d has fragments but no fold-fragments.sh"
+  echo "folding fragments of $d"
+  bash "$script" "$root/$d"
+}
 for d in */; do
   d=${d%/}
   if [ -d "$d/changelog.d" ] || [ -d "$d/docs/progress.d" ]; then
-    script="$d/scripts/fold-fragments.sh"
-    [ -f "$script" ] || die "$d has fragments but no $script"
-    echo "folding fragments of $d"
-    bash "$script" "$root/$d"
+    fold "$d"
   fi
 done
+if [ -d changelog.d ]; then fold .; fi
 
 bash scripts/bump-version.sh "$ver"
 

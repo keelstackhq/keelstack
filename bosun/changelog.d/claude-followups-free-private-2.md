@@ -1,0 +1,1 @@
+- bosun: in local enforcement `bosun merge` counts a required check only from GitHub Actions (check run of app 15368 or a status by `github-actions[bot]`), or from the App a hoist.toml `required_checks` entry pins; a forged status or another App's run is `missing`.

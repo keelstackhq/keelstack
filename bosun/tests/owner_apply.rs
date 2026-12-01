@@ -200,3 +200,46 @@ fn dry_run_lists_both_steps_and_runs_nothing() {
         .collect();
     assert!(muts.is_empty(), "{muts:?}");
 }
+
+fn merged_pr_a(e: &Env) {
+    e.fake.pull(5, "gate app", "bosun/gate-app", "");
+    e.fake.pull_merged(5, "mergesha");
+    e.fake
+        .pull_set(5, "merged_at", serde_json::json!("2026-11-27T10:00:00Z"));
+}
+
+/// E5: `hoist apply` changes the repo's settings from the checkout's hoist.toml, so it only runs
+/// from a clean main that is exactly origin/main.
+#[test]
+fn a_dirty_checkout_never_runs_hoist_apply() {
+    let e = Env::new(0);
+    merged_pr_a(&e);
+    std::fs::write(e.repo.path().join("README.md"), "edited\n").unwrap();
+    let (out, v) = e.run(&MANUAL, "5");
+    assert_eq!(out.status.code(), Some(5), "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains("clean"));
+    assert_eq!(e.hoist_calls(), "");
+}
+
+#[test]
+fn a_main_with_local_commits_never_runs_hoist_apply() {
+    let e = Env::new(0);
+    merged_pr_a(&e);
+    std::fs::write(e.repo.path().join("hoist.toml"), "x = 1\n").unwrap();
+    git(e.repo.path(), &["add", "-A"]);
+    git(e.repo.path(), &["commit", "-q", "-m", "local"]);
+    let (out, v) = e.run(&MANUAL, "5");
+    assert_eq!(out.status.code(), Some(5), "{v}");
+    assert!(v["error"]["message"].as_str().unwrap().contains("origin"));
+    assert_eq!(e.hoist_calls(), "");
+}
+
+#[test]
+fn another_branch_never_runs_hoist_apply() {
+    let e = Env::new(0);
+    merged_pr_a(&e);
+    git(e.repo.path(), &["switch", "-q", "-c", "side"]);
+    let (out, v) = e.run(&MANUAL, "5");
+    assert_eq!(out.status.code(), Some(5), "{v}");
+    assert_eq!(e.hoist_calls(), "");
+}

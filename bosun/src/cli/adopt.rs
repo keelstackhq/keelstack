@@ -170,6 +170,7 @@ pub fn vars_for(
     v.set("policy", "");
     v.set("policy_pin_checked", "");
     v.set("bosun_app", "");
+    v.set("bosun_app_dual", "");
     v.set("ci_provider", "");
     v.set("ci_pin_checked", "");
     v
@@ -477,6 +478,18 @@ pub fn run(dir: Option<&Path>, a: &AdoptArgs) -> CmdResult {
         vars.set("policy", p.as_str());
         // The policy_min check above refused a pin that cannot parse it.
         vars.set("policy_pin_checked", "1");
+    }
+    // A rerun keeps the gate App an earlier run set up (spec §15): `dual` and `checks` run the gate
+    // jobs on the App token; only `dual` skips the verdict record comment permission
+    // (`pull-requests: write`; absent `bosun_app_dual` keeps it). The same rule `gate-app advance` applies with `splice set`.
+    let checks_mode = read_opt(&root.join(".bosun/bosun.toml"))?
+        .and_then(|b| String::from_utf8_lossy(&b).parse::<toml::Table>().ok())
+        .and_then(|t| t.get("checks")?.get("mode")?.as_str().map(str::to_string));
+    if matches!(checks_mode.as_deref(), Some("dual" | "checks")) {
+        vars.set("bosun_app", "1");
+    }
+    if checks_mode.as_deref() == Some("dual") {
+        vars.set("bosun_app_dual", "1");
     }
     // A rerun keeps the provider an earlier run wrote: adopt's own workflows would flip detection.
     let cfg = ".bosun/bosun.toml";

@@ -58,6 +58,8 @@ pub struct GrantArgs<'a> {
     pub name: Option<&'a str>,
     pub replace: bool,
     pub public: Option<&'a str>,
+    /// Grant on a private repo whose owner's plan cannot be read.
+    pub allow_unknown_plan: bool,
 }
 
 /// `secrets grant` runs age-keygen and sops, which hoist drives on unix only.
