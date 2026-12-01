@@ -89,7 +89,7 @@ pub fn secrets_grant(dir: &Path, a: &GrantArgs, verbose: bool) -> Result<Report,
     let updated = add_ci_recipient(&text, now, &new)?;
     let http = Http::new(Service::Github, github_token()?).verbose(verbose);
     let (repo, env) = (a.repo, a.env);
-    refuse_free_private(&http, repo)?;
+    refuse_free_private(&http, repo, a.allow_unknown_plan)?;
     let (secret, held) = store_key(&http, repo, env, key.as_ref(), a.replace)?;
     let mut items = vec![secret];
     // Built before the write: the other secrets repos must hear of a replaced key either way.

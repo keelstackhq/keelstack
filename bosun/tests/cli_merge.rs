@@ -278,6 +278,47 @@ fn merge_local_enforcement_ci_on_another_head_blocks() {
     assert!(!fake.merged(20));
 }
 
+/// Local mode pins no source: a green `ci-ok` posted by another creator (status) or another App
+/// (check run) must not pass; the genuine Actions run does.
+#[test]
+fn merge_local_enforcement_forged_ci_blocks() {
+    for forge in ["status", "run"] {
+        let (fake, dir) = setup(false, Some(LOCAL_CI));
+        verdict(&fake);
+        assert_eq!(ready(&fake, dir.path()).0, 0);
+        let head = fake.pull_head(20);
+        if forge == "status" {
+            fake.status_by(&head, "ci-ok", "success", "x", "mallory");
+        } else {
+            fake.check_run_app(&head, "ci-ok", "completed", Some("success"), "evil", 99);
+        }
+        let (code, v) = merge(&fake, dir.path());
+        assert_eq!(code, 1, "{forge}: {v}");
+        assert!(v["error"]["fix"].as_str().unwrap().contains("15368"), "{v}");
+        assert!(!fake.merged(20));
+    }
+}
+
+/// A check hoist.toml pins to another App needs that App's run.
+#[test]
+fn merge_local_enforcement_pinned_app_required() {
+    let hoist =
+        "[github]\nrequired_checks = [\"ci-ok\", { context = \"scan\", integration_id = 77 }]\n";
+    for (id, ok) in [(15368, false), (77, true)] {
+        let (fake, dir) = setup_files(false, Some(LOCAL_CI), &[("hoist.toml", hoist)]);
+        fake.content("hoist.toml", BASE, hoist);
+        fake.content("hoist.toml", "refs/heads/main", hoist);
+        fake.content("hoist.toml", "main", hoist);
+        verdict(&fake);
+        assert_eq!(ready(&fake, dir.path()).0, 0);
+        let head = fake.pull_head(20);
+        fake.check_run(&head, "ci-ok", "completed", Some("success"));
+        fake.check_run_app(&head, "scan", "completed", Some("success"), "scanner", id);
+        let (code, v) = merge(&fake, dir.path());
+        assert_eq!(code == 0, ok, "{id}: {v}");
+    }
+}
+
 /// The head moved after the ready summary: exit 3, nothing merged.
 #[test]
 fn merge_head_moved_refused() {

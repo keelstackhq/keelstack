@@ -220,6 +220,7 @@ pub fn run(cli: Cli) -> Result<Report, HoistError> {
                     ref name,
                     replace,
                     ref public,
+                    allow_unknown_plan,
                 },
         } => ops::secrets::secrets_grant(
             &dir,
@@ -230,6 +231,7 @@ pub fn run(cli: Cli) -> Result<Report, HoistError> {
                 name: name.as_deref(),
                 replace,
                 public: public.as_deref(),
+                allow_unknown_plan,
             },
             cli.verbose,
         ),

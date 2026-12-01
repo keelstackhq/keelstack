@@ -33,7 +33,7 @@ use crate::output::{BosunError, CmdResult, Next, Outcome};
 pub const REQUIRED: [&str; 4] = checks::DEFAULT_REQUIRED;
 
 /// Read from the default branch, so a PR cannot change the checks that judge it.
-fn required(gh: &dyn Github, base: &str) -> Result<Vec<String>, BosunError> {
+pub(crate) fn required(gh: &dyn Github, base: &str) -> Result<Vec<String>, BosunError> {
     let hoist = gh.file_at("hoist.toml", base)?;
     if let Some(t) = hoist.as_deref()
         && t.contains("required_checks")
@@ -87,7 +87,7 @@ pub(crate) fn head_subject(dir: &Path) -> Option<String> {
 }
 
 /// The state of check `ctx` on a head: a commit status, else a check run, else `missing`.
-fn check_state(statuses: &[Status], runs: &[CheckRun], ctx: &str) -> String {
+pub(crate) fn check_state(statuses: &[Status], runs: &[CheckRun], ctx: &str) -> String {
     let status = statuses.iter().find(|s| s.context == ctx);
     let run = runs.iter().find(|r| r.name == ctx);
     if status.is_some_and(|s| s.state == "success")

@@ -763,7 +763,7 @@ mod tests {
     }
 
     #[test]
-    fn a_user_owned_repo_reads_the_owners_plan_not_the_logged_in_users() {
+    fn a_user_owned_repo_reads_the_owners_plan_not_another_users() {
         // The logged-in user (`gh api user`) is on Team; the repo's owner is a Free user.
         let r = FakeRunner::new()
             .on(&["gh", "auth", "status"], Out::ok(""))
@@ -783,7 +783,7 @@ mod tests {
         assert!(f.iter().any(|f| f.id == "plan-free-private"), "{f:?}");
         let r2 = r.on_clone();
         assert!(free_private(&r2, "octo/name"));
-        assert!(r2.calls().iter().all(|c| c.line() != "gh api user"));
+        // `gh api user` is read only to see whether the owner is the logged-in user (`me` is not).
         // A paid owner is clean even when the logged-in user is on Free.
         let paid = FakeRunner::new()
             .on(&["gh", "auth", "status"], Out::ok(""))

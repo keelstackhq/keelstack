@@ -205,7 +205,7 @@ fn check_no_ci(app: &App, pull: &Pull) -> Result<(), BosunError> {
 /// refuses the merge (exit 1).
 fn check_local_ci(gh: &dyn Github, pull: &Pull, base: &str) -> Result<(), BosunError> {
     let (pr, head) = (pull.number, pull.head_sha.as_str());
-    let mut states = super::pr::check_states(gh, base, head)?;
+    let mut states = trusted_check_states(gh, base, head)?;
     states.retain(|(ctx, state)| {
         state != "success" && !super::pr::GATE_CONTEXTS.contains(&ctx.as_str())
     });
@@ -218,9 +218,55 @@ fn check_local_ci(gh: &dyn Github, pull: &Pull, base: &str) -> Result<(), BosunE
             "PR #{pr} head {head} has no green CI (enforcement is local): {}; nothing was merged",
             list.join(", ")
         ),
-        format!("wait for CI on head {head} (`bosun wait --pr {pr}`) or fix the failing checks, then rerun `bosun merge {pr}`"),
+        format!("wait for CI on head {head} (`bosun wait --pr {pr}`) or fix the failing checks, then rerun `bosun merge {pr}`; only a check run of the GitHub Actions App (id 15368) or of the App hoist.toml pins, or a status by github-actions[bot], counts (`missing` may be a check from another creator)"),
     )
     .with_data(json!({"pr": pr, "head_sha": head, "pending_checks": list})))
+}
+
+/// `(context, state)` of every required check on `head` as `check_states` reads them, except that
+/// nothing pins the source in local mode, so a check counts only when it comes from GitHub
+/// Actions (check run of app 15368, or a status by `github-actions[bot]`) or, for an entry of
+/// hoist.toml `required_checks` that pins an `app` / `integration_id`, from that App's check run.
+/// Anything else (a status or run another creator posted under the name) is `missing`.
+fn trusted_check_states(
+    gh: &dyn Github,
+    base: &str,
+    head: &str,
+) -> Result<Vec<(String, String)>, BosunError> {
+    use crate::core::checks::{CheckSource, hoist_required_sources};
+    let pins = gh
+        .file_at("hoist.toml", base)?
+        .and_then(|t| hoist_required_sources(&t))
+        .unwrap_or_default();
+    let statuses = gh.statuses(head)?;
+    let runs = gh.check_runs(head)?;
+    Ok(super::pr::required(gh, base)?
+        .into_iter()
+        .map(|ctx| {
+            let source = pins
+                .iter()
+                .find(|c| c.context == ctx)
+                .map_or(CheckSource::Any, |c| c.source.clone());
+            let st: Vec<_> = statuses
+                .iter()
+                .filter(|s| {
+                    source == CheckSource::Any && s.creator == crate::core::approve::TRUSTED_CREATOR
+                })
+                .cloned()
+                .collect();
+            let rs: Vec<_> = runs
+                .iter()
+                .filter(|r| match &source {
+                    CheckSource::Any => r.app_id == 15368,
+                    CheckSource::App(slug) => &r.app == slug,
+                    CheckSource::Integration(id) => r.app_id == *id,
+                })
+                .cloned()
+                .collect();
+            let state = super::pr::check_state(&st, &rs, &ctx);
+            (ctx, state)
+        })
+        .collect())
 }
 
 /// With CI: every required check green on the head, `risk-check` and `review-verdict` posted

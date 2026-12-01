@@ -507,11 +507,10 @@ fn grant_refuses_a_free_private_consumer_before_touching_the_environment() {
             before
         );
     }
-    // A paid plan, a public repo or an unreadable plan do not block.
+    // A paid plan or a public repo does not block.
     for (repo_body, plan) in [
         (private, r#"{"plan":{"name":"team"}}"#),
         (r#"{"private":false}"#, r#"{"plan":{"name":"free"}}"#),
-        (private, r#"{}"#),
     ] {
         let api = FakeApi::start(&[
             (REPO_GET, 200, repo_body, &[]),
@@ -527,4 +526,61 @@ fn grant_refuses_a_free_private_consumer_before_touching_the_environment() {
         let (code, _, err) = grant(&fresh, &api, &["acme/site", "--env", "prod"], &[]);
         assert_eq!(code, 0, "{repo_body} {plan}: {err}");
     }
+}
+
+/// A private repo whose plan GitHub does not show: refused unless `--allow-unknown-plan`; a user
+/// owner that is the logged-in user is read from `/user`.
+#[test]
+fn grant_refuses_a_private_repo_with_an_unreadable_plan() {
+    let Some(repo) = repo() else { return };
+    let (_, key) = env_key();
+    let private = r#"{"private":true,"owner":{"type":"Organization"}}"#;
+    let api = FakeApi::start(&[
+        (REPO_GET, 200, private, &[]),
+        ("GET /orgs/acme", 200, "{}", &[]),
+        (ENV, 200, LIMITED, &[]),
+        (POLICIES, 200, MAIN, &[]),
+        (KEY, 200, &key, &[]),
+        (PUT, 201, "{}", &[]),
+    ]);
+    let (code, _, err) = grant(&repo, &api, &["acme/site", "--env", "prod"], &[]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("--allow-unknown-plan"), "{err}");
+    assert_eq!(sent(&api), [REPO_GET, "GET /orgs/acme"]);
+    let api = FakeApi::start(&[
+        (REPO_GET, 200, private, &[]),
+        ("GET /orgs/acme", 200, "{}", &[]),
+        (ENV, 200, LIMITED, &[]),
+        (POLICIES, 200, MAIN, &[]),
+        (HELD, 404, "{}", &[]),
+        (KEY, 200, &key, &[]),
+        (PUT, 201, "{}", &[]),
+    ]);
+    let Some(fresh) = crate::repo() else { return };
+    let args = ["acme/site", "--env", "prod", "--allow-unknown-plan"];
+    let (code, _, err) = grant(&fresh, &api, &args, &[]);
+    assert_eq!(code, 0, "{err}");
+}
+
+#[test]
+fn grant_reads_the_plan_of_the_logged_in_user_owner_from_user() {
+    let Some(repo) = repo() else { return };
+    let (_, key) = env_key();
+    let body = r#"{"private":true,"owner":{"type":"User"}}"#;
+    let api = FakeApi::start(&[
+        (REPO_GET, 200, body, &[]),
+        (
+            "GET /user",
+            200,
+            r#"{"login":"Acme","plan":{"name":"free"}}"#,
+            &[],
+        ),
+        ("GET /users/acme", 200, "{}", &[]),
+        (ENV, 200, LIMITED, &[]),
+        (KEY, 200, &key, &[]),
+    ]);
+    let (code, _, err) = grant(&repo, &api, &["acme/site", "--env", "prod"], &[]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("D-032") && err.contains("Free plan"), "{err}");
+    assert_eq!(sent(&api), [REPO_GET, "GET /user"]);
 }

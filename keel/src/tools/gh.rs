@@ -63,9 +63,25 @@ pub fn repo_info(r: &dyn Runner, repo: &str) -> Option<RepoInfo> {
 }
 
 /// The lowercase plan name (`free`, `team`, `pro`, `enterprise`) of the owner of a repo:
-/// `gh api orgs/OWNER` for an organization, `gh api users/OWNER` for a user (never the
-/// logged-in user's own plan). `None` when GitHub does not say.
+/// `gh api orgs/OWNER` for an organization, `gh api users/OWNER` for a user. GitHub shows `plan`
+/// there only to the user themselves or org owners, so when the owner is the logged-in user
+/// (`gh api user`) that answer is read instead. `None` when GitHub does not say.
 pub fn plan_name(r: &dyn Runner, owner: &str, is_org: bool) -> Option<String> {
+    let plan = |o: &Out| {
+        json(o)?["plan"]["name"]
+            .as_str()
+            .map(|p| p.trim().to_lowercase())
+    };
+    if !is_org {
+        let me = r.run(&Cmd::new("gh", &["api", "user"]));
+        if me.code == 0
+            && json(&me)
+                .and_then(|v| v["login"].as_str().map(|l| l.eq_ignore_ascii_case(owner)))
+                .unwrap_or(false)
+        {
+            return plan(&me);
+        }
+    }
     let path = if is_org {
         format!("orgs/{owner}")
     } else {
@@ -75,9 +91,7 @@ pub fn plan_name(r: &dyn Runner, owner: &str, is_org: bool) -> Option<String> {
     if o.code != 0 {
         return None;
     }
-    json(&o)?["plan"]["name"]
-        .as_str()
-        .map(|p| p.trim().to_lowercase())
+    plan(&o)
 }
 
 /// The scopes of the token `gh` uses, from the `Token scopes:` line of `gh auth status`.
@@ -280,6 +294,19 @@ pub struct Pr {
     pub merge_commit: String,
 }
 
+/// Percent-encode everything but unreserved characters and `:` (the owner/branch separator).
+fn encode(s: &str) -> String {
+    let mut out = String::new();
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~:/".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
 /// The PR of `branch`, if any, over REST: `gh api repos/R/pulls?head=OWNER:BRANCH&state=all`
 /// (an open one wins over a closed one). `state` is `OPEN`, `MERGED` or `CLOSED`.
 pub fn pr_view(r: &dyn Runner, dir: &std::path::Path, repo: &str, branch: &str) -> Option<Pr> {
@@ -289,7 +316,10 @@ pub fn pr_view(r: &dyn Runner, dir: &std::path::Path, repo: &str, branch: &str) 
             "gh",
             &[
                 "api",
-                &format!("repos/{repo}/pulls?head={owner}:{branch}&state=all"),
+                &format!(
+                    "repos/{repo}/pulls?head={}&state=all",
+                    encode(&format!("{owner}:{branch}"))
+                ),
             ],
         )
         .dir(dir),
@@ -402,6 +432,39 @@ mod tests {
         );
         assert_eq!(default_branch(&r, "o/n").unwrap(), "trunk");
         assert!(r.calls().iter().all(|c| c.args[0] == "api"));
+    }
+
+    #[test]
+    fn plan_of_the_logged_in_user_owner_is_read_from_user() {
+        let r = FakeRunner::new()
+            .on(
+                &["gh", "api", "user"],
+                Out::ok(r#"{"login":"Ada","plan":{"name":"Free"}}"#),
+            )
+            .on(&["gh", "api", "users/ada"], Out::ok("{}"));
+        assert_eq!(plan_name(&r, "ada", false).as_deref(), Some("free"));
+        // Another owner: users/OWNER is read.
+        let r = FakeRunner::new()
+            .on(&["gh", "api", "user"], Out::ok(r#"{"login":"bob"}"#))
+            .on(
+                &["gh", "api", "users/ada"],
+                Out::ok(r#"{"plan":{"name":"pro"}}"#),
+            );
+        assert_eq!(plan_name(&r, "ada", false).as_deref(), Some("pro"));
+    }
+
+    #[test]
+    fn pr_view_encodes_the_branch() {
+        let r = FakeRunner::new().on(
+            &[
+                "gh",
+                "api",
+                "repos/o/n/pulls?head=o:a%26b%23c%2Bd&state=all",
+            ],
+            Out::ok(r#"[{"number":1,"html_url":"u","state":"open","head":{"sha":"abc"}}]"#),
+        );
+        let pr = pr_view(&r, std::path::Path::new("."), "o/n", "a&b#c+d").unwrap();
+        assert_eq!(pr.number, 1);
     }
 
     #[test]
