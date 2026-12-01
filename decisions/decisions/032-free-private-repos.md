@@ -2,7 +2,7 @@
 
 - Date: 2026-12-01
 - Scope: all
-- Status: proposed
+- Status: accepted (owner, 2026-12-01: private repos on GitHub Free, no Team account)
 - Supersedes: —
 
 ## Context
