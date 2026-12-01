@@ -1,1 +1,0 @@
-- `splice update` warns when a legacy lock's commit differs from the legacy tag's commit it repoints to; tests for `is_install_cmd` chains and the missing-directory post skip.

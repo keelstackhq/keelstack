@@ -7,6 +7,8 @@ Releases are automatic: merging a change to `main` whose top heading is a new da
 `v<version>` and publishes the GitHub release after the owner approves the `release` environment.
 Keep `unreleased` while changes accumulate.
 
+## v0.27.0 — 2026-12-01
+
 ## v0.26.1 — 2026-11-30
 
 - The AGENTS.md seed line names no template version, so it cannot go stale (`.splice/lock.toml` holds it) (shipped in 0.26.0; its notes were missing).

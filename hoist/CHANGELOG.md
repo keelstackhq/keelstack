@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.27.0 (2026-12-01)
+
 ## 0.26.1 (2026-11-30)
 
 - `hoist check` pins required checks by App id (`integration_id`) and marks reads the cloud proxy refuses `unknown` (shipped in 0.26.0; its notes were missing).
