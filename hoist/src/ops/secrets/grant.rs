@@ -15,7 +15,9 @@ use crate::seal::put_env_secret;
 use crate::secrets::access::AGE;
 use crate::secrets::access_edit::{NewCi, add_ci_recipient, default_name};
 use crate::secrets::agekey;
-use crate::secrets::consumer::{Consumer, holds_age_key, require_branch_rules};
+use crate::secrets::consumer::{
+    Consumer, holds_age_key, refuse_free_private, require_branch_rules,
+};
 use crate::secrets::decrypt::resolve;
 use crate::secrets::manifest::{NAME, REPO};
 use crate::timeutil::{add_months, civil_from_days, now_secs};
@@ -87,6 +89,7 @@ pub fn secrets_grant(dir: &Path, a: &GrantArgs, verbose: bool) -> Result<Report,
     let updated = add_ci_recipient(&text, now, &new)?;
     let http = Http::new(Service::Github, github_token()?).verbose(verbose);
     let (repo, env) = (a.repo, a.env);
+    refuse_free_private(&http, repo)?;
     let (secret, held) = store_key(&http, repo, env, key.as_ref(), a.replace)?;
     let mut items = vec![secret];
     // Built before the write: the other secrets repos must hear of a replaced key either way.

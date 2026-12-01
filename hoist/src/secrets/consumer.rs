@@ -100,3 +100,34 @@ pub fn holds_age_key(http: &Http, c: &Consumer) -> Result<bool, HoistError> {
     let path = format!("{}/secrets/SOPS_AGE_KEY", c.base());
     Ok(c.get(http, &path)?.is_some())
 }
+
+/// Refuses a private repo whose owner is on the Free plan (D-032): GitHub enforces no
+/// environment protection there, so `SOPS_AGE_KEY` would be readable from any branch. Anything
+/// unreadable (no such repo, no plan field, 403) does not block: the environment checks follow.
+pub fn refuse_free_private(http: &Http, repo: &str) -> Result<(), HoistError> {
+    let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+    let Ok(Fetched::Ok(r)) = http.get_json(&format!("/repos/{}/{}", seg(owner), seg(name))) else {
+        return Ok(());
+    };
+    if r["private"] != Value::Bool(true) {
+        return Ok(());
+    }
+    let kind = if r["owner"]["type"] == "User" {
+        "users"
+    } else {
+        "orgs"
+    };
+    let Ok(Fetched::Ok(o)) = http.get_json(&format!("/{kind}/{}", seg(owner))) else {
+        return Ok(());
+    };
+    if o["plan"]["name"].as_str() != Some("free") {
+        return Ok(());
+    }
+    Err(HoistError::Usage(format!(
+        "secrets grant: {repo} is a private repo on the GitHub Free plan, which enforces no \
+         environment protection (D-032): SOPS_AGE_KEY in its environment would let a workflow \
+         on any branch decrypt everything granted to it. Keep the values local: edit them with \
+         `hoist secrets edit` and decrypt only on the owner's computer; do not run \
+         `hoist secrets grant` or `hoist secrets exec` for this repo"
+    )))
+}

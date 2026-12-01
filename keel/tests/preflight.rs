@@ -136,6 +136,12 @@ fn private_repo_on_free_org_is_a_warning_that_selects_the_free_private_path() {
         .find(|f| f["id"] == "plan-free-private")
         .unwrap_or_else(|| panic!("no plan-free-private: {v}"));
     assert_eq!(f["severity"], "warn");
+    assert_eq!(v["command"], "preflight");
+    assert!(f["device"].is_string() && f["message"].is_string());
+    assert!(
+        f["fix"].is_string(),
+        "the warning names how to set the mode: {f}"
+    );
     let msg = f["message"].as_str().unwrap();
     for want in [
         "free-private path",

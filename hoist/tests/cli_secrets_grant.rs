@@ -16,6 +16,7 @@ use std::path::Path;
 use std::process::Command;
 
 const FILE: &str = "prod/app.sops.yaml";
+const REPO_GET: &str = "GET /repos/acme/site";
 const ENV: &str = "GET /repos/acme/site/environments/prod";
 const POLICIES: &str = "GET /repos/acme/site/environments/prod/deployment-branch-policies";
 const HELD: &str = "GET /repos/acme/site/environments/prod/secrets/SOPS_AGE_KEY";
@@ -187,7 +188,7 @@ fn grant_seals_a_new_key_and_makes_it_a_recipient() {
     let api = github(&key, false);
     let (code, _, err) = run(&repo, &api, &["acme/site", "--env", "prod"], &[], false);
     assert_eq!(code, 0, "{err}");
-    assert_eq!(sent(&api), [ENV, POLICIES, HELD, KEY, PUT]);
+    assert_eq!(sent(&api), [REPO_GET, ENV, POLICIES, HELD, KEY, PUT]);
     let private = sealed(&api, &sk);
     assert!(
         private.starts_with("AGE-SECRET-KEY-1") && !private.contains('\n'),
@@ -332,7 +333,7 @@ fn grant_refuses_an_open_environment_or_a_key_it_would_overwrite() {
         code == 3 && err.contains("--public") && err.contains("--replace"),
         "{err}"
     );
-    assert_eq!(sent(&api), [ENV, POLICIES, HELD]);
+    assert_eq!(sent(&api), [REPO_GET, ENV, POLICIES, HELD]);
     assert_eq!(access(), before);
     // --public adds the key it holds and writes no secret.
     let other = identity(repo.keys.path(), "other.txt");
@@ -340,7 +341,7 @@ fn grant_refuses_an_open_environment_or_a_key_it_would_overwrite() {
     let args = ["acme/site", "--env", "prod", "--public", other.1.as_str()];
     let (code, report, err) = grant(&repo, &api, &args, &[]);
     assert_eq!(code, 0, "{err} {report:#}");
-    assert_eq!(sent(&api), [ENV, POLICIES, HELD]);
+    assert_eq!(sent(&api), [REPO_GET, ENV, POLICIES, HELD]);
     assert!(access().contains(&other.1));
     // --public needs the key to be there.
     std::fs::write(repo.dir.path().join("access.toml"), &before).unwrap();
@@ -468,4 +469,61 @@ fn grant_replace_that_cannot_write_access_toml_still_says_to_regrant() {
         std::fs::read_to_string(repo.dir.path().join("access.toml")).unwrap(),
         before
     );
+}
+
+/// A private repo whose owner is on the Free plan: any branch could read an environment secret.
+#[test]
+fn grant_refuses_a_free_private_consumer_before_touching_the_environment() {
+    let Some(repo) = repo() else { return };
+    let before = std::fs::read_to_string(repo.dir.path().join("access.toml")).unwrap();
+    let (_, key) = env_key();
+    let private = r#"{"private":true,"owner":{"type":"Organization"}}"#;
+    for (route, plan, owner) in [
+        ("GET /orgs/acme", r#"{"plan":{"name":"free"}}"#, "orgs"),
+        ("GET /users/acme", r#"{"plan":{"name":"free"}}"#, "users"),
+    ] {
+        let kind = if owner == "users" {
+            "User"
+        } else {
+            "Organization"
+        };
+        let body = private.replace("Organization", kind);
+        let api = FakeApi::start(&[
+            (REPO_GET, 200, &body, &[]),
+            (route, 200, plan, &[]),
+            (ENV, 200, LIMITED, &[]),
+            (POLICIES, 200, MAIN, &[]),
+            (KEY, 200, &key, &[]),
+            (PUT, 201, "{}", &[]),
+        ]);
+        let (code, _, err) = grant(&repo, &api, &["acme/site", "--env", "prod"], &[]);
+        for text in ["D-032", "hoist secrets edit", "grant", "exec"] {
+            assert!(err.contains(text), "{text}: {err}");
+        }
+        assert_eq!(code, 3, "{err}");
+        assert_eq!(sent(&api), [REPO_GET, route], "{owner}");
+        assert_eq!(
+            std::fs::read_to_string(repo.dir.path().join("access.toml")).unwrap(),
+            before
+        );
+    }
+    // A paid plan, a public repo or an unreadable plan do not block.
+    for (repo_body, plan) in [
+        (private, r#"{"plan":{"name":"team"}}"#),
+        (r#"{"private":false}"#, r#"{"plan":{"name":"free"}}"#),
+        (private, r#"{}"#),
+    ] {
+        let api = FakeApi::start(&[
+            (REPO_GET, 200, repo_body, &[]),
+            ("GET /orgs/acme", 200, plan, &[]),
+            (ENV, 200, LIMITED, &[]),
+            (POLICIES, 200, MAIN, &[]),
+            (HELD, 404, "{}", &[]),
+            (KEY, 200, &key, &[]),
+            (PUT, 201, "{}", &[]),
+        ]);
+        let (code, _, err) = grant(&repo, &api, &["acme/site", "--env", "prod"], &[]);
+        assert_eq!(code, 0, "{repo_body} {plan}: {err}");
+        std::fs::write(repo.dir.path().join("access.toml"), &before).unwrap();
+    }
 }

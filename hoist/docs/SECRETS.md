@@ -58,3 +58,5 @@ A consumer repo whose release runs decrypt secrets must tag releases `<name>-v<v
 lowercase name and no `/` or `@` (so not `@scope/x`): set `[release] tag_format =
 "{name}-v{version}"`. `secrets exec` refuses any other tag, including hoist's defaults
 `v{version}` and `{name}@{version}` (spec §15.7.2).
+
+`hoist secrets grant` refuses a private repo on the GitHub Free plan (D-032, exit 3): no environment protection there, so `SOPS_AGE_KEY` would be readable from any branch. Keep values local (`hoist secrets edit`). An unreadable plan does not block; the environment checks still apply.
