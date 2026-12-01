@@ -374,16 +374,21 @@ fn consumer_workflows_keep_bosuns_triggers_permissions_and_env_only_scripts() {
         .lines()
         .find_map(|l| l.strip_prefix("SPLICE_VERSION="))
         .expect("the setup script pins SPLICE_VERSION");
-    // E13: the pin is the current lockstep release (the workspace version), not the previous one.
+    // E13: the pin is a release no newer than the workspace version (a release PR raises the
+    // workspace version before that release exists; the pin follows after the release).
     let workspace: toml::Value = toml::from_str(
         &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../Cargo.toml")).unwrap(),
     )
     .unwrap();
-    assert_eq!(
-        pinned,
-        workspace["workspace"]["package"]["version"]
-            .as_str()
-            .unwrap()
+    let semver = |v: &str| -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap()).collect() };
+    assert!(
+        semver(pinned)
+            <= semver(
+                workspace["workspace"]["package"]["version"]
+                    .as_str()
+                    .unwrap()
+            ),
+        "SPLICE_VERSION={pinned} is newer than the workspace version"
     );
     // Every splice pin (both setup scripts, both splice.yml) is at least the channel's min_splice.
     let ver = |v: &str| -> Vec<u64> { v.split('.').map(|n| n.parse().unwrap()).collect() };
@@ -680,7 +685,18 @@ fn the_splice_action_is_pinned_by_commit() {
                 sha.len() == 40 && sha.chars().all(|c| c.is_ascii_hexdigit()),
                 "{r}"
             );
-            assert_eq!(tag, format!("v{}", workspace_version()), "{r}");
+            // A released tag no newer than the workspace version (see E13 above).
+            let t: Vec<u64> = tag
+                .strip_prefix('v')
+                .unwrap_or_else(|| panic!("{r}"))
+                .split('.')
+                .map(|n| n.parse().unwrap())
+                .collect();
+            let w: Vec<u64> = workspace_version()
+                .split('.')
+                .map(|n| n.parse().unwrap())
+                .collect();
+            assert!(t <= w, "{r}");
         }
     }
 }

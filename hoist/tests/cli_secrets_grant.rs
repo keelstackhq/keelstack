@@ -522,8 +522,9 @@ fn grant_refuses_a_free_private_consumer_before_touching_the_environment() {
             (KEY, 200, &key, &[]),
             (PUT, 201, "{}", &[]),
         ]);
-        let (code, _, err) = grant(&repo, &api, &["acme/site", "--env", "prod"], &[]);
+        // A fresh secrets repo per case: a successful grant changes more than access.toml.
+        let Some(fresh) = crate::repo() else { return };
+        let (code, _, err) = grant(&fresh, &api, &["acme/site", "--env", "prod"], &[]);
         assert_eq!(code, 0, "{repo_body} {plan}: {err}");
-        std::fs::write(repo.dir.path().join("access.toml"), &before).unwrap();
     }
 }
