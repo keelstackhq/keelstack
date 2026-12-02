@@ -396,6 +396,8 @@ mod tests {
             String::from_utf8(o.stdout).unwrap()
         };
         g(&["init", "-b", "main"]);
+        g(&["config", "user.name", "t"]);
+        g(&["config", "user.email", "t@example.com"]);
         std::fs::write(d.path().join("old.txt"), "one\ntwo\nthree\n").unwrap();
         std::fs::write(d.path().join("other.txt"), "x\n").unwrap();
         g(&["add", "-A"]);

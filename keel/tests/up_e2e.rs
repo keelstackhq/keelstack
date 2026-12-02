@@ -593,6 +593,58 @@ fn a_rerun_with_nothing_to_write_opens_no_worktree_and_pushes_nothing() {
 }
 
 #[test]
+fn a_rerun_after_the_merge_finishes_the_migration() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    assert_eq!(env.called("bosun --json migrate --finish"), 0);
+    git(&env.repo, &["merge", "--ff-only", "keel/migrate-v0.25.0"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let (code, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_ne!(code, 1, "{v}");
+    assert_eq!(step(&v, "mode-preset")["action"], "ok", "{v}");
+    assert_eq!(
+        env.called("bosun --json migrate --finish"),
+        1,
+        "{:?}",
+        env.calls()
+    );
+    assert_eq!(
+        git(&env.repo, &["status", "--porcelain", "-uall"]).trim(),
+        ""
+    );
+}
+
+#[test]
+fn a_stale_settings_branch_gets_a_fresh_numbered_branch_without_force() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    git(&env.repo, &["merge", "--ff-only", "keel/migrate-v0.25.0"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "2")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    // That PR was closed unmerged: the branch is stale.
+    std::fs::remove_file(env.log.join("pr_open_settings")).unwrap();
+    let remote = env.repo.parent().unwrap().join("remote.git");
+    let stale = git(&remote, &["rev-parse", "keel/up-v0.25.0-settings"]);
+    let (code, v) = env.run(&[("KEEL_MODE_WRITES", "3")], &["up", "--to", "0.25.0"]);
+    assert_ne!(code, 1, "{v}");
+    let s = step(&v, "mode-preset");
+    assert_eq!(s["action"], "done", "{v}");
+    assert!(s["detail"].as_str().unwrap().contains("settings-2"), "{s}");
+    assert_eq!(
+        git(&remote, &["rev-parse", "keel/up-v0.25.0-settings"]),
+        stale
+    );
+    let pushed = git(
+        &remote,
+        &["show", "keel/up-v0.25.0-settings-2:.bosun/bosun.toml"],
+    );
+    assert!(pushed.contains("# 3"), "{pushed}");
+}
+
+#[test]
 fn ci_provider_none_on_a_free_private_repo_goes_on_the_same_path() {
     let env = Env::new(
         true,

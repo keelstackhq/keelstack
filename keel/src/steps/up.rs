@@ -7,7 +7,7 @@ use crate::error::KeelError;
 use crate::exec::{Cmd, Runner};
 use crate::migrate::{self, MAction, MigrateReport};
 use crate::report::{Action, ChecklistEntry, HumanStep, Report, Status, StepResult};
-use crate::tools::{failure, json, not_found};
+use crate::tools::{failure, gh, json, not_found};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -167,6 +167,40 @@ fn mode_step(r: &dyn Runner, dir: &Path, mode: &str) -> StepResult {
         step("mode-preset", Action::Done, detail)
     } else {
         step("mode-preset", Action::Failed, failure(&c, &o))
+    }
+}
+
+/// A rerun with nothing left to write: the migration PR is merged, so finish it (bosun joins and
+/// amends the plans; idempotent, needs a token). bosun's own `migrate --to` does this when it
+/// plans nothing; keel skips that call, so it runs `migrate --finish` itself, in a throwaway
+/// detached worktree of `origin/<default>` (never the user's dirty checkout). Never fails the
+/// run: bosun refuses while a PR is still open, and an old bosun has no `--finish`.
+fn finish_note(r: &dyn Runner, dir: &Path) -> String {
+    let Some(default) = origin_default(r, dir) else {
+        return String::new();
+    };
+    let git = |args: &[&str]| r.run(&Cmd::new("git", args).dir(dir)).code == 0;
+    if !git(&["fetch", "origin", "--", &default]) {
+        return String::new();
+    }
+    let Ok(wt) = worktree_path(r, dir, "finish") else {
+        return String::new();
+    };
+    let wts = wt.display().to_string();
+    if !git(&[
+        "worktree",
+        "add",
+        "--detach",
+        &wts,
+        &format!("origin/{default}"),
+    ]) {
+        return String::new();
+    }
+    let o = r.run(&bosun(&wt, &["--json", "migrate", "--finish"]));
+    close_worktree(r, dir, &wt);
+    match o.code {
+        0 => "; migration finished (bosun migrate --finish)".into(),
+        _ => "; bosun migrate --finish did not finish yet (rerun after the PR merges)".into(),
     }
 }
 
@@ -331,14 +365,16 @@ fn origin_default(r: &dyn Runner, dir: &Path) -> Option<String> {
 /// No migration branch (a rerun, nothing to migrate): a detached worktree for the settings
 /// branch. It starts from `origin/<settings>` when that exists (an earlier run's pending commits),
 /// else from `origin/<default>`, so a step that writes files never commits in the user's checkout
-/// and every push is a fast-forward. Returns the worktree, the default branch and whether the
-/// settings branch already existed on origin.
+/// and every push is a fast-forward. That holds only while the branch has an OPEN PR: a stale
+/// branch (merged, closed, or no PR) is left alone (never force-pushed) and the next free name
+/// `<settings>-2`, `-3`, ... starts fresh from `origin/<default>`. Returns the worktree, the
+/// default branch, the settings branch actually used and whether it is an earlier run's open one.
 fn open_default_worktree(
     r: &dyn Runner,
     dir: &Path,
     target: &str,
     settings: &str,
-) -> Result<(std::path::PathBuf, String, bool), String> {
+) -> Result<(std::path::PathBuf, String, String, bool), String> {
     let default = origin_default(r, dir)
         .ok_or_else(|| "cannot find the default branch of `origin`".to_string())?;
     let git = |args: &[&str]| {
@@ -351,24 +387,47 @@ fn open_default_worktree(
         }
     };
     git(&["fetch", "origin", "--", &default])?;
-    let existing = !git(&[
-        "ls-remote",
-        "--heads",
-        "origin",
-        &format!("refs/heads/{settings}"),
-    ])?
-    .trim()
-    .is_empty();
-    let base = if existing {
-        git(&["fetch", "origin", "--", settings])?;
-        format!("origin/{settings}")
+    let on_origin = |b: &str| -> Result<bool, String> {
+        Ok(
+            !git(&["ls-remote", "--heads", "origin", &format!("refs/heads/{b}")])?
+                .trim()
+                .is_empty(),
+        )
+    };
+    let mut branch = settings.to_string();
+    let mut reuse = false;
+    if on_origin(&branch)? {
+        let open = gh::repo_of_dir(r, dir)
+            .ok()
+            .and_then(|repo| gh::pr_view(r, dir, &repo, &branch))
+            .is_some_and(|p| p.state == "OPEN");
+        if open {
+            reuse = true;
+        } else {
+            let mut n = 2;
+            loop {
+                let cand = format!("{settings}-{n}");
+                if !on_origin(&cand)? {
+                    branch = cand;
+                    break;
+                }
+                n += 1;
+                if n > 50 {
+                    return Err(format!("no free settings branch name after {settings}-50"));
+                }
+            }
+        }
+    }
+    let base = if reuse {
+        git(&["fetch", "origin", "--", &branch])?;
+        format!("origin/{branch}")
     } else {
         format!("origin/{default}")
     };
     let wt = worktree_path(r, dir, target)?;
     let wts = wt.display().to_string();
     git(&["worktree", "add", "--detach", &wts, &base])?;
-    Ok((wt, default, existing))
+    Ok((wt, default, branch, reuse))
 }
 
 fn worktree_path(r: &dyn Runner, dir: &Path, target: &str) -> Result<std::path::PathBuf, String> {
@@ -405,6 +464,10 @@ fn close_worktree(r: &dyn Runner, dir: &Path, wt: &Path) {
 /// Whether a file-writing step has anything to write, asked read-only in the checkout: bosun's own
 /// read (`enforcement`) or dry run (`migrate --dry-run`). Unsure (an old bosun, an error) counts
 /// as "writes": the step then runs in a worktree, and a clean tree there commits nothing.
+///
+/// Limit: this looks at the user's checkout, while the write targets `origin/<default>` (or the
+/// migration branch). A checkout behind or ahead of origin can misjudge; the cost is a missed
+/// settings PR (rerun after pulling) or a clean worktree that commits nothing.
 fn would_write(r: &dyn Runner, dir: &Path, id: &str, mode: &str) -> bool {
     if id == "enforcement" {
         return crate::tools::bosun::enforcement(r, dir, false).map_or(true, |e| e.mode != "local");
@@ -539,10 +602,10 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
     // (or reuses) a PR through the same code path as the migration PR.
     let mut work: Option<Result<std::path::PathBuf, String>> = None;
     let mut opened = None;
-    let settings = format!("keel/up-v{target}-settings");
+    let mut settings = format!("keel/up-v{target}-settings");
     let mut default_branch = String::new();
     let mut preexisting = false;
-    let (commit_branch, detached_to) = match (m.branch.as_deref(), a.branch.as_deref()) {
+    let (mut commit_branch, mut detached_to) = match (m.branch.as_deref(), a.branch.as_deref()) {
         (Some(b), to) => (b.to_string(), to.map(String::from)),
         (None, _) => (settings.clone(), Some(settings.clone())),
     };
@@ -556,11 +619,16 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             } else {
                 let wt = match m.branch.as_deref() {
                     Some(b) => open_worktree(r, dir, b, a.branch.is_some(), &target),
-                    None => open_default_worktree(r, dir, &target, &settings).map(|(w, d, e)| {
-                        default_branch = d;
-                        preexisting = e;
-                        w
-                    }),
+                    None => {
+                        open_default_worktree(r, dir, &target, &settings).map(|(w, d, b, e)| {
+                            default_branch = d;
+                            preexisting = e;
+                            settings = b.clone();
+                            commit_branch = b.clone();
+                            detached_to = Some(b);
+                            w
+                        })
+                    }
                 };
                 if let Ok(w) = &wt {
                     opened = Some(w.clone());
@@ -576,6 +644,10 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             } else {
                 format!("bosun migrate --to {mode}: nothing to change")
             };
+            let mut what = what;
+            if fallback && id == "mode-preset" && !a.dry_run {
+                what.push_str(&finish_note(r, dir));
+            }
             step(id, Action::Ok, what)
         } else if !a.dry_run && writer && matches!(work, Some(Err(_))) {
             let e = work.clone().and_then(|w| w.err()).unwrap_or_default();
@@ -639,9 +711,26 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
                     }
                 }
                 Ok(true) => s.detail.push_str(&format!("; committed to {settings}")),
-                Ok(false) if fallback && preexisting => s
-                    .detail
-                    .push_str(&format!("; already pending on {settings} (merge its PR)")),
+                Ok(false) if fallback && preexisting => {
+                    // The open PR's URL (and a reopened one if it was closed meanwhile).
+                    let title = format!("chore: keel up v{target} settings");
+                    let url = migrate::ensure_pr(
+                        r,
+                        dir,
+                        &settings,
+                        &default_branch,
+                        &title,
+                        "keel up settings (see the earlier run)",
+                        &|| Ok(()),
+                    );
+                    match url {
+                        Ok(pr) => s.detail.push_str(&format!(
+                            "; already pending on {settings}: PR {} (merge it)",
+                            pr.url
+                        )),
+                        Err(e) => s = step(id, Action::Failed, e),
+                    }
+                }
                 Ok(false) => {}
             }
         }
