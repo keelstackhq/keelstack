@@ -315,6 +315,70 @@ fn open_worktree(
     Ok(wt)
 }
 
+/// The branch origin calls its default (`git ls-remote --symref origin HEAD`).
+fn origin_default(r: &dyn Runner, dir: &Path) -> Option<String> {
+    let o = r.run(&Cmd::new("git", &["ls-remote", "--symref", "origin", "HEAD"]).dir(dir));
+    if o.code != 0 {
+        return None;
+    }
+    o.stdout.lines().find_map(|l| {
+        l.strip_prefix("ref: refs/heads/")
+            .and_then(|b| b.split_whitespace().next())
+            .map(String::from)
+    })
+}
+
+/// No migration branch (a rerun, nothing to migrate): a detached worktree of `origin/<default>`,
+/// so a step that writes files never commits in the user's checkout.
+fn open_default_worktree(
+    r: &dyn Runner,
+    dir: &Path,
+    target: &str,
+) -> Result<std::path::PathBuf, String> {
+    let default = origin_default(r, dir)
+        .ok_or_else(|| "cannot find the default branch of `origin`".to_string())?;
+    let git = |args: &[&str]| {
+        let c = Cmd::new("git", args).dir(dir);
+        let o = r.run(&c);
+        if o.code == 0 {
+            Ok(o.stdout)
+        } else {
+            Err(failure(&c, &o))
+        }
+    };
+    git(&["fetch", "origin", "--", &default])?;
+    let wt = worktree_path(r, dir, target)?;
+    let wts = wt.display().to_string();
+    git(&[
+        "worktree",
+        "add",
+        "--detach",
+        &wts,
+        &format!("origin/{default}"),
+    ])?;
+    Ok(wt)
+}
+
+fn worktree_path(r: &dyn Runner, dir: &Path, target: &str) -> Result<std::path::PathBuf, String> {
+    let c = Cmd::new("git", &["rev-parse", "--git-common-dir"]).dir(dir);
+    let o = r.run(&c);
+    if o.code != 0 {
+        return Err(failure(&c, &o));
+    }
+    let common = Path::new(o.stdout.trim());
+    let common = if common.is_absolute() {
+        common.to_path_buf()
+    } else {
+        dir.join(common)
+    };
+    let wt = common.join("keel").join(format!("up-v{target}"));
+    let wts = wt.display().to_string();
+    let _ = r.run(&Cmd::new("git", &["worktree", "remove", "--force", &wts]).dir(dir));
+    let _ = r.run(&Cmd::new("git", &["worktree", "prune"]).dir(dir));
+    let _ = std::fs::create_dir_all(wt.parent().unwrap_or(&common));
+    Ok(wt)
+}
+
 fn close_worktree(r: &dyn Runner, dir: &Path, wt: &Path) {
     let c = Cmd::new(
         "git",
@@ -335,24 +399,25 @@ fn settle(
     detached_to: Option<&str>,
     message: &str,
 ) -> Result<(), String> {
-    let st = Cmd::new("git", &["status", "--porcelain", "-uall"]).dir(dir);
+    let st = Cmd::new("git", &["status", "--porcelain", "-z", "-uall"]).dir(dir);
     let o = r.run(&st);
     if o.code != 0 {
         return Err(failure(&st, &o));
     }
-    let paths: Vec<String> = o
-        .stdout
-        .lines()
-        .filter(|l| l.len() > 3)
-        .map(|l| {
-            let p = &l[3..];
-            p.rsplit(" -> ")
-                .next()
-                .unwrap_or(p)
-                .trim_matches('"')
-                .to_string()
-        })
-        .collect();
+    // `XY path\0`; a rename or copy is followed by its origin path as one more entry.
+    let mut paths: Vec<String> = Vec::new();
+    let mut it = o.stdout.split('\0').filter(|e| !e.is_empty());
+    while let Some(e) = it.next() {
+        if e.len() <= 3 {
+            continue;
+        }
+        paths.push(e[3..].to_string());
+        let renamed =
+            matches!(e.as_bytes()[0], b'R' | b'C') || matches!(e.as_bytes()[1], b'R' | b'C');
+        if renamed && let Some(from) = it.next() {
+            paths.push(from.to_string());
+        }
+    }
     if paths.is_empty() {
         return Ok(());
     }
@@ -397,7 +462,7 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     // D-032: a private repo on GitHub Free has no GitHub-side gates; the run takes the
     // free-private path (bosun enforcement local, no gate App, signer or owner run).
-    let forced = crate::steps::preflight::forced_path(dir, a.enforcement.as_deref());
+    let forced = crate::steps::preflight::forced_path(r, dir, a.enforcement.as_deref());
     let free_private = crate::steps::preflight::repo_of_up(r, cli)
         .is_some_and(|repo| crate::steps::preflight::free_private_forced(r, &repo, forced));
     let margs = MigrateArgs {
@@ -437,8 +502,15 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
     // The file-writing steps run in a worktree of the migration branch (never in the user's checkout).
     let mut work: Result<std::path::PathBuf, String> = Ok(dir.to_path_buf());
     let mut opened = None;
-    if let (false, false, Some(b)) = (failed, a.dry_run, m.branch.as_deref()) {
-        match open_worktree(r, dir, b, a.branch.is_some(), &target) {
+    // Without a migration branch the steps commit to this branch, pushed from a worktree of
+    // origin's default branch.
+    let fallback = format!("keel/up-v{target}-settings");
+    if !failed && !a.dry_run {
+        let wt = match m.branch.as_deref() {
+            Some(b) => open_worktree(r, dir, b, a.branch.is_some(), &target),
+            None => open_default_worktree(r, dir, &target),
+        };
+        match wt {
             Ok(wt) => {
                 opened = Some(wt.clone());
                 work = Ok(wt);
@@ -446,6 +518,10 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             Err(e) => work = Err(e),
         }
     }
+    let (commit_branch, detached_to) = match (m.branch.as_deref(), a.branch.as_deref()) {
+        (Some(b), to) => (b.to_string(), to.map(String::from)),
+        (None, _) => (fallback.clone(), Some(fallback)),
+    };
     for id in rest {
         let s = if failed {
             step(id, Action::NotReached, "")
@@ -479,12 +555,11 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             } else {
                 format!("chore: bosun migrate --to {mode} (mode preset)")
             };
-            let to = a.branch.as_deref();
             if let Err(e) = settle(
                 r,
                 work.as_deref().unwrap_or(dir),
-                m.branch.as_deref(),
-                to,
+                Some(&commit_branch),
+                detached_to.as_deref(),
                 &msg,
             ) {
                 s = step(id, Action::Failed, e);
@@ -778,8 +853,8 @@ mod tests {
         use crate::exec::{FakeRunner, Out};
         let r = FakeRunner::new()
             .on(
-                &["git", "status", "--porcelain", "-uall"],
-                Out::ok(" M .bosun/bosun.toml\n"),
+                &["git", "status", "--porcelain", "-z", "-uall"],
+                Out::ok(" M .bosun/bosun.toml\0R  new name.txt\0old \"x\".txt\0"),
             )
             .on(
                 &["git", "status", "--porcelain", "--"],
@@ -791,7 +866,8 @@ mod tests {
         settle(&r, Path::new("."), Some("keel/migrate-v1"), None, "m").unwrap();
         let l: Vec<String> = r.calls().iter().map(|c| c.line()).collect();
         assert!(
-            l.iter().any(|c| c == "git add -- .bosun/bosun.toml"),
+            l.iter()
+                .any(|c| c == "git add -- .bosun/bosun.toml new name.txt old \"x\".txt"),
             "{l:?}"
         );
         assert!(
@@ -801,7 +877,10 @@ mod tests {
         // No branch to commit onto: an error, never a commit on the default branch.
         assert!(settle(&r, Path::new("."), None, None, "m").is_err());
         // A clean tree runs nothing more.
-        let r = FakeRunner::new().on(&["git", "status", "--porcelain", "-uall"], Out::ok(""));
+        let r = FakeRunner::new().on(
+            &["git", "status", "--porcelain", "-z", "-uall"],
+            Out::ok(""),
+        );
         settle(&r, Path::new("."), None, None, "m").unwrap();
         assert_eq!(r.calls().len(), 1);
     }

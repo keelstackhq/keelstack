@@ -333,7 +333,8 @@ pub fn run_with(
     // D-032: a private repo on GitHub Free has no GitHub-side gates: bosun enforces locally.
     let free_private = !doctor
         && cx.manifest.repo.as_deref().is_some_and(|r| {
-            let forced = steps::preflight::forced_path(&cx.dir, args.enforcement.as_deref());
+            let forced =
+                steps::preflight::forced_path(runner, &cx.dir, args.enforcement.as_deref());
             steps::preflight::free_private_forced(runner, r, forced)
         });
     if free_private {

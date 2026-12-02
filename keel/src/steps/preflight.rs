@@ -280,7 +280,7 @@ impl Step for ExistingPreflight {
 // `keel preflight`: read-only findings, also run first by `up`, `plan` and `migrate`.
 // ---------------------------------------------------------------------------------------------
 
-/// One thing preflight found. `severity` is `block` (stops with exit 5) or `warn`.
+/// One thing preflight found. `severity` is `block` (stops with exit 5), `warn` or `info`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Finding {
     pub id: String,
@@ -325,6 +325,8 @@ pub struct Inputs<'a> {
     /// The path is fixed without reading the plan: `--enforcement`, else `[ci] enforcement =
     /// "local"` in `.bosun/bosun.toml` (`Some(true)` = the free-private path).
     pub forced: Option<bool>,
+    /// What fixed `forced`: the flag or the repo's `.bosun/bosun.toml`.
+    pub forced_by: &'static str,
 }
 
 /// `OWNER/NAME` of a GitHub remote URL (https, ssh or a proxy path), if it looks like one.
@@ -410,7 +412,14 @@ pub fn findings(r: &dyn Runner, i: &Inputs) -> Vec<Finding> {
                 }
             }
             if let Some(repo) = i.repo {
-                repo_findings(r, repo, i.gate, i.ci_none, i.forced, &mut out);
+                repo_findings(
+                    r,
+                    repo,
+                    i.gate,
+                    i.ci_none,
+                    (i.forced, i.forced_by),
+                    &mut out,
+                );
             }
         }
         _ => {}
@@ -470,7 +479,7 @@ fn repo_findings(
     repo: &str,
     gate: Gate,
     ci_none: bool,
-    forced: Option<bool>,
+    (forced, forced_by): (Option<bool>, &'static str),
     out: &mut Vec<Finding>,
 ) {
     let Some(info) = gh::repo_info(r, repo) else {
@@ -496,6 +505,23 @@ fn repo_findings(
             format!("the logged-in user has no admin rights on {repo}: settings, rulesets and environments cannot be changed"),
             "ask an owner for admin on the repo, or log in as one with `gh auth login`",
         ));
+    }
+    if let Some(f) = forced {
+        let path = if f { "local" } else { "github" };
+        out.push(finding(
+            "enforcement-forced",
+            "info",
+            format!("the enforcement path is forced to {path} by {forced_by}: the plan is not read"),
+            "nothing to do; remove the flag or the `[ci] enforcement` key to let keel read the plan",
+        ));
+        if f && info.private == Some(false) {
+            out.push(finding(
+                "enforcement-local-public",
+                "warn",
+                format!("{repo} is public but enforcement is forced to local by {forced_by}: GitHub rulesets, required checks and auto-merge are skipped though the plan has them"),
+                "use `--enforcement github` (and drop `[ci] enforcement = \"local\"`) to get the GitHub gates on a public repo",
+            ));
+        }
     }
     if info.private == Some(true) {
         let owner = info.owner.as_deref().unwrap_or("");
@@ -538,13 +564,53 @@ pub fn free_private(r: &dyn Runner, repo: &str) -> bool {
 
 /// The path `--enforcement` or the repo's own `.bosun/bosun.toml` fixes, without reading the plan:
 /// `Some(true)` = free-private (`local`), `Some(false)` = GitHub gates, `None` = ask GitHub.
-pub fn forced_path(dir: &Path, flag: Option<&str>) -> Option<bool> {
+pub fn forced_path(r: &dyn Runner, dir: &Path, flag: Option<&str>) -> Option<bool> {
+    forced_by(r, dir, flag).map(|(f, _)| f)
+}
+
+/// `forced_path` and what fixed it.
+pub fn forced_by(r: &dyn Runner, dir: &Path, flag: Option<&str>) -> Option<(bool, &'static str)> {
     if let Some(f) = flag {
-        return Some(f == "local");
+        return Some((f == "local", "`--enforcement`"));
     }
-    let text = std::fs::read_to_string(dir.join(".bosun/bosun.toml")).ok()?;
+    // The repo's default branch is the truth; the checkout's file is the fallback.
+    let from_git = origin_default_name(r, dir).and_then(|b| {
+        let o =
+            r.run(&Cmd::new("git", &["show", &format!("origin/{b}:.bosun/bosun.toml")]).dir(dir));
+        (o.code == 0).then_some(o.stdout)
+    });
+    let text = match from_git {
+        Some(t) => t,
+        None => std::fs::read_to_string(dir.join(".bosun/bosun.toml")).ok()?,
+    };
     let t: toml::Table = text.parse().ok()?;
-    (t.get("ci")?.get("enforcement")?.as_str() == Some("local")).then_some(true)
+    (t.get("ci")?.get("enforcement")?.as_str() == Some("local"))
+        .then_some((true, "`[ci] enforcement = \"local\"` in .bosun/bosun.toml"))
+}
+
+fn origin_default_name(r: &dyn Runner, dir: &Path) -> Option<String> {
+    let o = r.run(
+        &Cmd::new(
+            "git",
+            &["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+        )
+        .dir(dir),
+    );
+    if o.code == 0
+        && let Some(b) = o.stdout.trim().strip_prefix("origin/")
+    {
+        return Some(b.to_string());
+    }
+    let o = r.run(&Cmd::new("git", &["ls-remote", "--symref", "origin", "HEAD"]).dir(dir));
+    (o.code == 0)
+        .then(|| {
+            o.stdout.lines().find_map(|l| {
+                l.strip_prefix("ref: refs/heads/")
+                    .and_then(|b| b.split_whitespace().next())
+                    .map(String::from)
+            })
+        })
+        .flatten()
 }
 
 /// `free_private`, with the path fixed by `forced` (see `forced_path`) when it is set.
@@ -584,7 +650,7 @@ impl PreflightReport {
         let blocked = findings.iter().any(|f| f.severity == "block");
         let status = if blocked {
             "block"
-        } else if findings.is_empty() {
+        } else if findings.iter().all(|f| f.severity == "info") {
             "ok"
         } else {
             "warn"
@@ -682,7 +748,8 @@ pub fn gate(r: &dyn Runner, cli: &crate::cli::Cli) -> Option<PreflightReport> {
     let pins = (gate == Gate::Full)
         .then(|| Pins::load(&cli.dir).ok())
         .flatten();
-    let forced = forced_path(
+    let forced = forced_by(
+        r,
         &cli.dir,
         match &cli.command {
             Command::Up(a) | Command::Plan(a) => a.enforcement.as_deref(),
@@ -699,7 +766,8 @@ pub fn gate(r: &dyn Runner, cli: &crate::cli::Cli) -> Option<PreflightReport> {
             cloud,
             pins: pins.as_ref(),
             ci_none,
-            forced,
+            forced: forced.map(|f| f.0),
+            forced_by: forced.map_or("", |f| f.1),
         },
     );
     let report = PreflightReport::new(cli.command.name(), list);
@@ -768,8 +836,58 @@ mod tests {
                 pins: None,
                 ci_none,
                 forced: None,
+                forced_by: "",
             },
         )
+    }
+
+    #[test]
+    fn a_forced_path_is_an_info_finding_and_local_on_a_public_repo_warns() {
+        let r = FakeRunner::new()
+            .on(&["gh", "auth", "status"], Out::ok(""))
+            .on(
+                &["gh", "api", "repos/octo/name"],
+                Out::ok(&repo_json(false, "Organization")),
+            );
+        let r = r.on_clone();
+        let f = findings(
+            &r,
+            &Inputs {
+                dir: Path::new("/nonexistent-keel-test"),
+                repo: Some("octo/name"),
+                gate: Gate::Up,
+                cloud: false,
+                pins: None,
+                ci_none: false,
+                forced: Some(true),
+                forced_by: "`--enforcement`",
+            },
+        );
+        let i = f.iter().find(|f| f.id == "enforcement-forced").unwrap();
+        assert_eq!(i.severity, "info");
+        assert!(i.message.contains("`--enforcement`"), "{}", i.message);
+        let w = f
+            .iter()
+            .find(|f| f.id == "enforcement-local-public")
+            .unwrap();
+        assert_eq!(w.severity, "warn");
+    }
+
+    #[test]
+    fn the_forced_key_is_read_from_the_default_branch_not_the_checkout() {
+        let r = FakeRunner::new()
+            .on(
+                &["git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+                Out::ok("origin/main\n"),
+            )
+            .on(
+                &["git", "show", "origin/main:.bosun/bosun.toml"],
+                Out::ok("[ci]\nenforcement = \"local\"\n"),
+            );
+        assert_eq!(
+            forced_path(&r, Path::new("/nonexistent-keel-test"), None),
+            Some(true)
+        );
     }
 
     #[test]

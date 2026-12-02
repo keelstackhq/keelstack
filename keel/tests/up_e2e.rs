@@ -65,7 +65,7 @@ case "$name $*" in
     env '{}';;
   "bosun --json migrate --to"*)
     [ "$KEEL_SCENARIO" = modefail ] && { echo "bosun: boom" >&2; exit 3; }
-    [ -n "$KEEL_MODE_WRITES" ] && { mkdir -p .bosun; printf '[mode]\nname = "autonomous"\n' > .bosun/bosun.toml; }
+    [ -n "$KEEL_MODE_WRITES" ] && { mkdir -p .bosun; printf '[mode]\nname = "autonomous"\n# %s\n' "$KEEL_MODE_WRITES" > .bosun/bosun.toml; }
     env '{"planned":[]}';;
   "hoist --json system init"*)
     echo '{"ok":true,"exit_code":0,"items":[],"human_steps":[]}';;
@@ -386,8 +386,8 @@ fn uc_k5_2_a_private_free_org_repo_takes_the_free_private_path() {
             "{s}"
         );
     }
-    // The owner run does not exist here; what is left is the commit of the enforcement file and
-    // the approval of the migration PR.
+    // The owner run does not exist here; what is left is the approval of the migration PR (the
+    // enforcement and mode-preset files are committed and pushed by keel).
     assert_eq!(ids(&v), ["approve-pr"], "{v}");
     let calls = env.calls();
     assert!(
@@ -478,6 +478,39 @@ fn what_mode_preset_writes_is_committed_and_pushed_before_gate_app_runs() {
     let remote = env.repo.parent().unwrap().join("remote.git");
     let pushed = git(&remote, &["show", "keel/migrate-v0.25.0:.bosun/bosun.toml"]);
     assert!(pushed.contains("autonomous"), "{pushed}");
+}
+
+#[test]
+fn a_rerun_with_nothing_to_migrate_never_commits_in_the_users_checkout() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    // The PR merged: main has the migration; the checkout then holds unrelated dirty files.
+    git(&env.repo, &["merge", "--ff-only", "keel/migrate-v0.25.0"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    write(&env.repo, "README.md", "edited by the user\n");
+    write(&env.repo, "scratch/notes.txt", "mine\n");
+    let head = git(&env.repo, &["rev-parse", "HEAD"]);
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "2")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    assert_ne!(step(&v, "mode-preset")["action"], "failed", "{v}");
+    assert_eq!(git(&env.repo, &["rev-parse", "HEAD"]), head, "{v}");
+    assert_eq!(
+        std::fs::read_to_string(env.repo.join("README.md")).unwrap(),
+        "edited by the user\n"
+    );
+    let st = git(&env.repo, &["status", "--porcelain", "-uall"]);
+    assert!(
+        st.contains(" M README.md") && st.contains("?? scratch/notes.txt"),
+        "{st}"
+    );
+    assert!(!st.contains("bosun.toml"), "{st}");
+    let remote = env.repo.parent().unwrap().join("remote.git");
+    let pushed = git(
+        &remote,
+        &["show", "keel/up-v0.25.0-settings:.bosun/bosun.toml"],
+    );
+    assert!(pushed.contains("# 2"), "{pushed}");
 }
 
 #[test]
