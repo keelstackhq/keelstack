@@ -194,7 +194,21 @@ pub fn commit_paths(
     paths: &[String],
     message: &str,
 ) -> Result<(), String> {
-    let paths: Vec<&str> = paths.iter().map(String::as_str).collect();
+    commit_paths_dropping(r, dir, paths, &[], message)
+}
+
+/// `commit_paths`, where `dropped` (the origin paths of staged renames) go only into the
+/// `git commit --` pathspec, which records the removal: `git add` exits 128 on a path that is in
+/// neither the tree nor the index.
+pub fn commit_paths_dropping(
+    r: &dyn Runner,
+    dir: &Path,
+    paths: &[String],
+    dropped: &[String],
+    message: &str,
+) -> Result<(), String> {
+    let to_add: Vec<&str> = paths.iter().map(String::as_str).collect();
+    let paths: Vec<&str> = paths.iter().chain(dropped).map(String::as_str).collect();
     if paths.is_empty() {
         return Ok(());
     }
@@ -208,12 +222,14 @@ pub fn commit_paths(
     if o.stdout.trim().is_empty() {
         return Ok(());
     }
-    let mut add = vec!["add", "--"];
-    add.extend(&paths);
-    let add = Cmd::new("git", &add).dir(dir);
-    let o = r.run(&add);
-    if o.code != 0 {
-        return Err(failure(&add, &o));
+    if !to_add.is_empty() {
+        let mut add = vec!["add", "--"];
+        add.extend(&to_add);
+        let add = Cmd::new("git", &add).dir(dir);
+        let o = r.run(&add);
+        if o.code != 0 {
+            return Err(failure(&add, &o));
+        }
     }
     let mut c = vec!["commit", "-m", message, "--"];
     c.extend(&paths);
@@ -288,6 +304,7 @@ mod tests {
     fn commit_paths_stages_only_the_given_files() {
         let d = tempfile::tempdir().unwrap();
         std::fs::write(d.path().join("a.txt"), "").unwrap();
+        std::fs::write(d.path().join("b.txt"), "").unwrap();
         let r = FakeRunner::new()
             .on(&["git", "status"], Out::ok("?? a.txt\n"))
             .on(&["git", "add"], Out::ok(""))
@@ -354,5 +371,46 @@ mod tests {
             "https://github.com/xowner/name",
             "owner/name"
         ));
+    }
+
+    #[test]
+    fn a_staged_rename_commits_with_its_origin_path_in_a_real_repo() {
+        use crate::exec::SystemRunner;
+        let d = tempfile::tempdir().unwrap();
+        let g = |args: &[&str]| {
+            let o = std::process::Command::new("git")
+                .args(args)
+                .current_dir(d.path())
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env("GIT_AUTHOR_NAME", "t")
+                .env("GIT_AUTHOR_EMAIL", "t@t")
+                .env("GIT_COMMITTER_NAME", "t")
+                .env("GIT_COMMITTER_EMAIL", "t@t")
+                .output()
+                .unwrap();
+            assert!(
+                o.status.success(),
+                "git {args:?}: {}",
+                String::from_utf8_lossy(&o.stderr)
+            );
+            String::from_utf8(o.stdout).unwrap()
+        };
+        g(&["init", "-b", "main"]);
+        std::fs::write(d.path().join("old.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(d.path().join("other.txt"), "x\n").unwrap();
+        g(&["add", "-A"]);
+        g(&["commit", "-m", "init"]);
+        g(&["mv", "old.txt", "new.txt"]);
+        std::fs::write(d.path().join("other.txt"), "changed\n").unwrap();
+        let paths = vec!["new.txt".to_string()];
+        let origins = vec!["old.txt".to_string()];
+        commit_paths_dropping(&SystemRunner, d.path(), &paths, &origins, "rename").unwrap();
+        let files = g(&["show", "--name-status", "--format=", "HEAD"]);
+        assert!(
+            files.contains("new.txt") && files.contains("old.txt"),
+            "{files}"
+        );
+        assert!(!files.contains("other.txt"), "{files}");
+        assert_eq!(g(&["status", "--porcelain"]).trim(), "M other.txt");
     }
 }

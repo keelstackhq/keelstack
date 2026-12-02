@@ -328,13 +328,17 @@ fn origin_default(r: &dyn Runner, dir: &Path) -> Option<String> {
     })
 }
 
-/// No migration branch (a rerun, nothing to migrate): a detached worktree of `origin/<default>`,
-/// so a step that writes files never commits in the user's checkout.
+/// No migration branch (a rerun, nothing to migrate): a detached worktree for the settings
+/// branch. It starts from `origin/<settings>` when that exists (an earlier run's pending commits),
+/// else from `origin/<default>`, so a step that writes files never commits in the user's checkout
+/// and every push is a fast-forward. Returns the worktree, the default branch and whether the
+/// settings branch already existed on origin.
 fn open_default_worktree(
     r: &dyn Runner,
     dir: &Path,
     target: &str,
-) -> Result<std::path::PathBuf, String> {
+    settings: &str,
+) -> Result<(std::path::PathBuf, String, bool), String> {
     let default = origin_default(r, dir)
         .ok_or_else(|| "cannot find the default branch of `origin`".to_string())?;
     let git = |args: &[&str]| {
@@ -347,16 +351,24 @@ fn open_default_worktree(
         }
     };
     git(&["fetch", "origin", "--", &default])?;
+    let existing = !git(&[
+        "ls-remote",
+        "--heads",
+        "origin",
+        &format!("refs/heads/{settings}"),
+    ])?
+    .trim()
+    .is_empty();
+    let base = if existing {
+        git(&["fetch", "origin", "--", settings])?;
+        format!("origin/{settings}")
+    } else {
+        format!("origin/{default}")
+    };
     let wt = worktree_path(r, dir, target)?;
     let wts = wt.display().to_string();
-    git(&[
-        "worktree",
-        "add",
-        "--detach",
-        &wts,
-        &format!("origin/{default}"),
-    ])?;
-    Ok(wt)
+    git(&["worktree", "add", "--detach", &wts, &base])?;
+    Ok((wt, default, existing))
 }
 
 fn worktree_path(r: &dyn Runner, dir: &Path, target: &str) -> Result<std::path::PathBuf, String> {
@@ -390,15 +402,36 @@ fn close_worktree(r: &dyn Runner, dir: &Path, wt: &Path) {
     let _ = r.run(&Cmd::new("git", &["worktree", "prune"]).dir(dir));
 }
 
+/// Whether a file-writing step has anything to write, asked read-only in the checkout: bosun's own
+/// read (`enforcement`) or dry run (`migrate --dry-run`). Unsure (an old bosun, an error) counts
+/// as "writes": the step then runs in a worktree, and a clean tree there commits nothing.
+fn would_write(r: &dyn Runner, dir: &Path, id: &str, mode: &str) -> bool {
+    if id == "enforcement" {
+        return crate::tools::bosun::enforcement(r, dir, false).map_or(true, |e| e.mode != "local");
+    }
+    let o = r.run(&bosun(
+        dir,
+        &["--json", "migrate", "--to", mode, "--dry-run"],
+    ));
+    if o.code != 0 {
+        return true;
+    }
+    json(&o)
+        .map(|v| v.get("data").cloned().unwrap_or(v))
+        .and_then(|d| d["changed"].as_bool())
+        .unwrap_or(true)
+}
+
 /// A step must never leave a dirty tree for the next one: commit exactly what it wrote onto the
-/// migration branch and push it (plain push; the PR picks it up). Clean tree: nothing to do.
+/// migration branch and push it (plain push; the PR picks it up). Clean tree: nothing to do and
+/// `false`; `true` when it pushed.
 fn settle(
     r: &dyn Runner,
     dir: &Path,
     branch: Option<&str>,
     detached_to: Option<&str>,
     message: &str,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let st = Cmd::new("git", &["status", "--porcelain", "-z", "-uall"]).dir(dir);
     let o = r.run(&st);
     if o.code != 0 {
@@ -406,6 +439,7 @@ fn settle(
     }
     // `XY path\0`; a rename or copy is followed by its origin path as one more entry.
     let mut paths: Vec<String> = Vec::new();
+    let mut origins: Vec<String> = Vec::new();
     let mut it = o.stdout.split('\0').filter(|e| !e.is_empty());
     while let Some(e) = it.next() {
         if e.len() <= 3 {
@@ -415,11 +449,11 @@ fn settle(
         let renamed =
             matches!(e.as_bytes()[0], b'R' | b'C') || matches!(e.as_bytes()[1], b'R' | b'C');
         if renamed && let Some(from) = it.next() {
-            paths.push(from.to_string());
+            origins.push(from.to_string());
         }
     }
-    if paths.is_empty() {
-        return Ok(());
+    if paths.is_empty() && origins.is_empty() {
+        return Ok(false);
     }
     let Some(branch) = branch else {
         return Err(format!(
@@ -427,7 +461,7 @@ fn settle(
             paths.join(", ")
         ));
     };
-    crate::tools::git::commit_paths(r, dir, &paths, message)?;
+    crate::tools::git::commit_paths_dropping(r, dir, &paths, &origins, message)?;
     let refspec = format!("HEAD:refs/heads/{branch}");
     let push = match detached_to {
         Some(_) => Cmd::new("git", &["push", "origin", &refspec]),
@@ -438,7 +472,7 @@ fn settle(
     if o.code != 0 {
         return Err(failure(&push, &o));
     }
-    Ok(())
+    Ok(true)
 }
 
 fn checklist_human(e: &ChecklistEntry) -> HumanStep {
@@ -462,7 +496,7 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     // D-032: a private repo on GitHub Free has no GitHub-side gates; the run takes the
     // free-private path (bosun enforcement local, no gate App, signer or owner run).
-    let forced = crate::steps::preflight::forced_path(r, dir, a.enforcement.as_deref());
+    let forced = crate::steps::preflight::forced_cached(r, cli).map(|f| f.0);
     let free_private = crate::steps::preflight::repo_of_up(r, cli)
         .is_some_and(|repo| crate::steps::preflight::free_private_forced(r, &repo, forced));
     let margs = MigrateArgs {
@@ -499,41 +533,60 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
     if autonomous {
         rest.push("gate-app");
     }
-    // The file-writing steps run in a worktree of the migration branch (never in the user's checkout).
-    let mut work: Result<std::path::PathBuf, String> = Ok(dir.to_path_buf());
+    // The file-writing steps run in a worktree (never in the user's checkout). With a migration
+    // branch it is that branch's; without one (a rerun, nothing to migrate) it is opened lazily,
+    // only when a step has something to write, on the settings branch: it commits there and opens
+    // (or reuses) a PR through the same code path as the migration PR.
+    let mut work: Option<Result<std::path::PathBuf, String>> = None;
     let mut opened = None;
-    // Without a migration branch the steps commit to this branch, pushed from a worktree of
-    // origin's default branch.
-    let fallback = format!("keel/up-v{target}-settings");
-    if !failed && !a.dry_run {
-        let wt = match m.branch.as_deref() {
-            Some(b) => open_worktree(r, dir, b, a.branch.is_some(), &target),
-            None => open_default_worktree(r, dir, &target),
-        };
-        match wt {
-            Ok(wt) => {
-                opened = Some(wt.clone());
-                work = Ok(wt);
-            }
-            Err(e) => work = Err(e),
-        }
-    }
+    let settings = format!("keel/up-v{target}-settings");
+    let mut default_branch = String::new();
+    let mut preexisting = false;
     let (commit_branch, detached_to) = match (m.branch.as_deref(), a.branch.as_deref()) {
         (Some(b), to) => (b.to_string(), to.map(String::from)),
-        (None, _) => (fallback.clone(), Some(fallback)),
+        (None, _) => (settings.clone(), Some(settings.clone())),
     };
+    let fallback = m.branch.is_none();
     for id in rest {
+        let writer = matches!(id, "enforcement" | "mode-preset");
+        let mut nothing = false;
+        if writer && !failed && !a.dry_run && work.is_none() {
+            if fallback && !would_write(r, dir, id, &mode) {
+                nothing = true;
+            } else {
+                let wt = match m.branch.as_deref() {
+                    Some(b) => open_worktree(r, dir, b, a.branch.is_some(), &target),
+                    None => open_default_worktree(r, dir, &target, &settings).map(|(w, d, e)| {
+                        default_branch = d;
+                        preexisting = e;
+                        w
+                    }),
+                };
+                if let Ok(w) = &wt {
+                    opened = Some(w.clone());
+                }
+                work = Some(wt);
+            }
+        }
         let s = if failed {
             step(id, Action::NotReached, "")
-        } else if !a.dry_run && matches!(id, "enforcement" | "mode-preset") && work.is_err() {
-            let e = work.clone().err().unwrap_or_default();
+        } else if nothing {
+            let what = if id == "enforcement" {
+                "bosun enforcement is already local".to_string()
+            } else {
+                format!("bosun migrate --to {mode}: nothing to change")
+            };
+            step(id, Action::Ok, what)
+        } else if !a.dry_run && writer && matches!(work, Some(Err(_))) {
+            let e = work.clone().and_then(|w| w.err()).unwrap_or_default();
             step(
                 id,
                 Action::Failed,
                 format!("cannot open a worktree of the migration branch: {e}"),
             )
         } else if id == "enforcement" {
-            enforcement_step(r, work.as_deref().unwrap_or(dir), a.dry_run)
+            let at = work.as_ref().and_then(|w| w.as_ref().ok());
+            enforcement_step(r, at.map_or(dir, |p| p.as_path()), a.dry_run)
         } else if a.dry_run {
             let what = match id {
                 "mode-preset" => format!("would run: bosun migrate --to {mode}"),
@@ -541,7 +594,8 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             };
             step(id, Action::WouldRun, what)
         } else if id == "mode-preset" {
-            mode_step(r, work.as_deref().unwrap_or(dir), &mode)
+            let at = work.as_ref().and_then(|w| w.as_ref().ok());
+            mode_step(r, at.map_or(dir, |p| p.as_path()), &mode)
         } else {
             let (s, done, h) = gate_step(r, dir);
             owner_done = done;
@@ -549,20 +603,46 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             s
         };
         let mut s = s;
-        if matches!(id, "enforcement" | "mode-preset") && !a.dry_run && s.action != Action::Failed {
+        if writer && !a.dry_run && !nothing && s.action != Action::Failed {
             let msg = if id == "enforcement" {
                 "chore: bosun enforcement = local (free private repo, D-032)".to_string()
             } else {
                 format!("chore: bosun migrate --to {mode} (mode preset)")
             };
-            if let Err(e) = settle(
+            let at = work.as_ref().and_then(|w| w.as_ref().ok());
+            match settle(
                 r,
-                work.as_deref().unwrap_or(dir),
+                at.map_or(dir, |p| p.as_path()),
                 Some(&commit_branch),
                 detached_to.as_deref(),
                 &msg,
             ) {
-                s = step(id, Action::Failed, e);
+                Err(e) => s = step(id, Action::Failed, e),
+                Ok(true) if fallback && a.branch.is_none() => {
+                    let title = format!("chore: keel up v{target} settings");
+                    let body = format!(
+                        "## keel up\n\nThe steps `keel up` ran after the migration to v{target} was merged (nothing was left to migrate): bosun enforcement and the mode preset (`{mode}`). Merge this PR to finish them.\n"
+                    );
+                    match migrate::ensure_pr(
+                        r,
+                        dir,
+                        &settings,
+                        &default_branch,
+                        &title,
+                        &body,
+                        &|| Ok(()),
+                    ) {
+                        Ok(pr) => s
+                            .detail
+                            .push_str(&format!("; committed to {settings}: PR {}", pr.url)),
+                        Err(e) => s = step(id, Action::Failed, e),
+                    }
+                }
+                Ok(true) => s.detail.push_str(&format!("; committed to {settings}")),
+                Ok(false) if fallback && preexisting => s
+                    .detail
+                    .push_str(&format!("; already pending on {settings} (merge its PR)")),
+                Ok(false) => {}
             }
         }
         failed |= s.action == Action::Failed;
@@ -867,7 +947,12 @@ mod tests {
         let l: Vec<String> = r.calls().iter().map(|c| c.line()).collect();
         assert!(
             l.iter()
-                .any(|c| c == "git add -- .bosun/bosun.toml new name.txt old \"x\".txt"),
+                .any(|c| c == "git add -- .bosun/bosun.toml new name.txt"),
+            "a rename's origin path never goes to `git add`: {l:?}"
+        );
+        assert!(
+            l.iter()
+                .any(|c| c == "git commit -m m -- .bosun/bosun.toml new name.txt old \"x\".txt"),
             "{l:?}"
         );
         assert!(

@@ -65,6 +65,11 @@ case "$name $*" in
     env '{}';;
   "bosun --json migrate --to"*)
     [ "$KEEL_SCENARIO" = modefail ] && { echo "bosun: boom" >&2; exit 3; }
+    want=$(printf '[mode]\nname = "autonomous"\n# %s\n' "$KEEL_MODE_WRITES")
+    case "$*" in *--dry-run*)
+      if [ -n "$KEEL_MODE_WRITES" ] && [ "$(cat .bosun/bosun.toml 2>/dev/null)" != "$want" ]; then env '{"changed":true,"files":[".bosun/bosun.toml"]}'; else env '{"changed":false,"files":[]}'; fi
+      exit 0;;
+    esac
     [ -n "$KEEL_MODE_WRITES" ] && { mkdir -p .bosun; printf '[mode]\nname = "autonomous"\n# %s\n' "$KEEL_MODE_WRITES" > .bosun/bosun.toml; }
     env '{"planned":[]}';;
   "hoist --json system init"*)
@@ -97,9 +102,12 @@ case "$name $*" in
   "gh api repos/owner/name") echo '{"default_branch":"main","full_name":"owner/name"}';;
   "gh api repos/{owner}/{repo}") echo '{"default_branch":"main","full_name":"owner/name"}';;
   "gh api repos/owner/name/pulls?"*)
+    case "$*" in *-settings*) [ -f "$KEEL_LOG/pr_open_settings" ] && echo '[{"number":10,"html_url":"https://github.com/owner/name/pull/10","state":"open","merged_at":null,"head":{"sha":"def"},"merge_commit_sha":null}]' || echo '[]'; exit 0;; esac
     [ -f "$KEEL_LOG/pr_merged" ] && { printf '[{"number":9,"html_url":"https://github.com/owner/name/pull/9","state":"closed","merged_at":"2026-01-01T00:00:00Z","head":{"sha":"%s"},"merge_commit_sha":"c0"}]\n' "$(cat "$KEEL_LOG/pr_merged")"; exit 0; }
     [ -f "$KEEL_LOG/pr_open" ] && echo '[{"number":9,"html_url":"https://github.com/owner/name/pull/9","state":"open","merged_at":null,"head":{"sha":"abc"},"merge_commit_sha":null}]' || echo '[]';;
-  "gh api -X POST repos/owner/name/pulls"*) { cat; echo; } >> "$KEEL_LOG/calls.log"; : > "$KEEL_LOG/pr_open"; echo '{"html_url":"https://github.com/owner/name/pull/9"}';;
+  "gh api -X POST repos/owner/name/pulls"*)
+    { cat; echo; } >> "$KEEL_LOG/calls.log"
+    case "$*" in *head=keel/up-*-settings*) : > "$KEEL_LOG/pr_open_settings"; echo '{"html_url":"https://github.com/owner/name/pull/10"}';; *) : > "$KEEL_LOG/pr_open"; echo '{"html_url":"https://github.com/owner/name/pull/9"}';; esac;;
 esac
 exit 0
 "#;
@@ -493,7 +501,6 @@ fn a_rerun_with_nothing_to_migrate_never_commits_in_the_users_checkout() {
     let head = git(&env.repo, &["rev-parse", "HEAD"]);
     let (_, v) = env.run(&[("KEEL_MODE_WRITES", "2")], &["up", "--to", "0.25.0"]);
     assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
-    assert_ne!(step(&v, "mode-preset")["action"], "failed", "{v}");
     assert_eq!(git(&env.repo, &["rev-parse", "HEAD"]), head, "{v}");
     assert_eq!(
         std::fs::read_to_string(env.repo.join("README.md")).unwrap(),
@@ -511,6 +518,78 @@ fn a_rerun_with_nothing_to_migrate_never_commits_in_the_users_checkout() {
         &["show", "keel/up-v0.25.0-settings:.bosun/bosun.toml"],
     );
     assert!(pushed.contains("# 2"), "{pushed}");
+}
+
+#[test]
+fn a_rerun_opens_one_settings_pr_and_later_reruns_change_nothing() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    git(&env.repo, &["merge", "--ff-only", "keel/migrate-v0.25.0"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let head = git(&env.repo, &["rev-parse", "HEAD"]);
+    let remote = env.repo.parent().unwrap().join("remote.git");
+    let settings = "keel/up-v0.25.0-settings";
+    let prs = |env: &Env| env.called("gh api -X POST repos/owner/name/pulls");
+
+    let (code, v) = env.run(&[("KEEL_MODE_WRITES", "2")], &["up", "--to", "0.25.0"]);
+    assert_ne!(code, 1, "{v}");
+    let s = step(&v, "mode-preset");
+    assert_eq!(s["action"], "done", "{v}");
+    let detail = s["detail"].as_str().unwrap();
+    assert!(
+        detail.contains(settings) && detail.contains("/pull/10"),
+        "{detail}"
+    );
+    assert_eq!(
+        prs(&env),
+        2,
+        "migration PR + settings PR: {:?}",
+        env.calls()
+    );
+    let tip = git(&remote, &["rev-parse", settings]);
+
+    for _ in 0..2 {
+        let (code, v) = env.run(&[("KEEL_MODE_WRITES", "2")], &["up", "--to", "0.25.0"]);
+        assert_ne!(code, 1, "{v}");
+        let s = step(&v, "mode-preset");
+        assert_ne!(s["action"], "failed", "{v}");
+        assert!(
+            s["detail"].as_str().unwrap().contains("already pending"),
+            "{s}"
+        );
+        assert_eq!(git(&remote, &["rev-parse", settings]), tip, "{v}");
+        assert_eq!(prs(&env), 2, "{:?}", env.calls());
+        assert_eq!(git(&env.repo, &["rev-parse", "HEAD"]), head, "{v}");
+        assert_eq!(
+            git(&env.repo, &["status", "--porcelain", "-uall"]).trim(),
+            ""
+        );
+    }
+}
+
+#[test]
+fn a_rerun_with_nothing_to_write_opens_no_worktree_and_pushes_nothing() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    git(&env.repo, &["merge", "--ff-only", "keel/migrate-v0.25.0"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let trace = env.log.join("git_trace");
+    let (code, v) = env.run(
+        &[("GIT_TRACE", trace.to_str().unwrap())],
+        &["up", "--to", "0.25.0"],
+    );
+    assert_ne!(code, 1, "{v}");
+    assert_eq!(step(&v, "mode-preset")["action"], "ok", "{v}");
+    let trace = std::fs::read_to_string(trace).unwrap_or_default();
+    assert!(
+        !trace.contains("up-v0.25.0-settings"),
+        "no settings branch lookup or worktree on a no-op run: {trace}"
+    );
+    let remote = env.repo.parent().unwrap().join("remote.git");
+    let heads = git(&remote, &["branch", "--list"]);
+    assert!(!heads.contains("settings"), "{heads}");
 }
 
 #[test]

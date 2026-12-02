@@ -568,6 +568,20 @@ pub fn forced_path(r: &dyn Runner, dir: &Path, flag: Option<&str>) -> Option<boo
     forced_by(r, dir, flag).map(|(f, _)| f)
 }
 
+/// `forced_by` for the `--enforcement` flag of an `up` or `plan` command line, computed once per
+/// run (the gate, `lib::run_with` and `up::run` share it through `cli`). It reads
+/// `origin/<default>:.bosun/bosun.toml` as of the last fetch (no fetch here), so the answer is
+/// fixed for the whole run.
+pub fn forced_cached(r: &dyn Runner, cli: &crate::cli::Cli) -> Option<(bool, &'static str)> {
+    *cli.forced.get_or_init(|| {
+        let flag = match &cli.command {
+            crate::cli::Command::Up(a) | crate::cli::Command::Plan(a) => a.enforcement.as_deref(),
+            _ => None,
+        };
+        forced_by(r, &cli.dir, flag)
+    })
+}
+
 /// `forced_path` and what fixed it.
 pub fn forced_by(r: &dyn Runner, dir: &Path, flag: Option<&str>) -> Option<(bool, &'static str)> {
     if let Some(f) = flag {
@@ -748,14 +762,7 @@ pub fn gate(r: &dyn Runner, cli: &crate::cli::Cli) -> Option<PreflightReport> {
     let pins = (gate == Gate::Full)
         .then(|| Pins::load(&cli.dir).ok())
         .flatten();
-    let forced = forced_by(
-        r,
-        &cli.dir,
-        match &cli.command {
-            Command::Up(a) | Command::Plan(a) => a.enforcement.as_deref(),
-            _ => None,
-        },
-    );
+    let forced = forced_cached(r, cli);
     let cloud = std::env::var("CLAUDE_CODE_REMOTE").is_ok_and(|v| v == "true" || v == "1");
     let list = findings(
         r,

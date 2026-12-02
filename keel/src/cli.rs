@@ -19,6 +19,9 @@ pub struct Cli {
     pub verbose: bool,
     #[command(subcommand)]
     pub command: Command,
+    /// `preflight::forced_cached`: the forced enforcement path, read once per run.
+    #[arg(skip)]
+    pub forced: std::cell::OnceCell<Option<(bool, &'static str)>>,
 }
 
 #[derive(Debug, Subcommand)]
