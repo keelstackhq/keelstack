@@ -65,6 +65,12 @@ case "$name $*" in
     env '{}';;
   "bosun --json migrate --to"*)
     [ "$KEEL_SCENARIO" = modefail ] && { echo "bosun: boom" >&2; exit 3; }
+    want=$(printf '[mode]\nname = "autonomous"\n# %s\n' "$KEEL_MODE_WRITES")
+    case "$*" in *--dry-run*)
+      if [ -n "$KEEL_MODE_WRITES" ] && [ "$(cat .bosun/bosun.toml 2>/dev/null)" != "$want" ]; then env '{"changed":true,"files":[".bosun/bosun.toml"]}'; else env '{"changed":false,"files":[]}'; fi
+      exit 0;;
+    esac
+    [ -n "$KEEL_MODE_WRITES" ] && { mkdir -p .bosun; printf '[mode]\nname = "autonomous"\n# %s\n' "$KEEL_MODE_WRITES" > .bosun/bosun.toml; }
     env '{"planned":[]}';;
   "hoist --json system init"*)
     echo '{"ok":true,"exit_code":0,"items":[],"human_steps":[]}';;
@@ -82,9 +88,13 @@ case "$name $*" in
   "gh api user --jq .login") echo octo;;
   "gh api repos/owner/name")
     echo "{\"default_branch\":\"main\",\"full_name\":\"owner/name\",\"private\":${KEEL_PRIVATE:-false},\"owner\":{\"login\":\"owner\",\"type\":\"Organization\"},\"permissions\":{\"admin\":true}}";;
-  "gh api orgs/owner") echo "{\"plan\":{\"name\":\"${KEEL_PLAN:-team}\"}}";;
+  "gh api orgs/owner")
+    [ -n "$KEEL_ORGS_DENIED" ] && { echo "HTTP 403: refused" >&2; exit 1; }
+    echo "{\"plan\":{\"name\":\"${KEEL_PLAN:-team}\"}}";;
   "bosun --json gate-app advance")
     [ "$KEEL_SCENARIO" = old-bosun ] && { echo "unknown command" >&2; exit 2; }
+    if [ -n "$(git status --porcelain)" ]; then echo dirty > "$KEEL_LOG/tree_at_gate"; echo "bosun: working tree has uncommitted changes" >&2; exit 1; fi
+    echo clean > "$KEEL_LOG/tree_at_gate"
     if [ ! -f "$KEEL_LOG/owner_done" ]; then
       echo '{"version":1,"command":"gate-app advance","ok":false,"exit_code":5,"data":{"step":"owner-setup","status":"needs-human"},"error":{"message":"gate-app.toml is not on main","fix":"the owner runs `keel owner`"},"next":[]}'; exit 5
     fi
@@ -92,9 +102,12 @@ case "$name $*" in
   "gh api repos/owner/name") echo '{"default_branch":"main","full_name":"owner/name"}';;
   "gh api repos/{owner}/{repo}") echo '{"default_branch":"main","full_name":"owner/name"}';;
   "gh api repos/owner/name/pulls?"*)
+    case "$*" in *-settings*) [ -f "$KEEL_LOG/pr_open_settings" ] && echo '[{"number":10,"html_url":"https://github.com/owner/name/pull/10","state":"open","merged_at":null,"head":{"sha":"def"},"merge_commit_sha":null}]' || echo '[]'; exit 0;; esac
     [ -f "$KEEL_LOG/pr_merged" ] && { printf '[{"number":9,"html_url":"https://github.com/owner/name/pull/9","state":"closed","merged_at":"2026-01-01T00:00:00Z","head":{"sha":"%s"},"merge_commit_sha":"c0"}]\n' "$(cat "$KEEL_LOG/pr_merged")"; exit 0; }
     [ -f "$KEEL_LOG/pr_open" ] && echo '[{"number":9,"html_url":"https://github.com/owner/name/pull/9","state":"open","merged_at":null,"head":{"sha":"abc"},"merge_commit_sha":null}]' || echo '[]';;
-  "gh api -X POST repos/owner/name/pulls"*) { cat; echo; } >> "$KEEL_LOG/calls.log"; : > "$KEEL_LOG/pr_open"; echo '{"html_url":"https://github.com/owner/name/pull/9"}';;
+  "gh api -X POST repos/owner/name/pulls"*)
+    { cat; echo; } >> "$KEEL_LOG/calls.log"
+    case "$*" in *head=keel/up-*-settings*) : > "$KEEL_LOG/pr_open_settings"; echo '{"html_url":"https://github.com/owner/name/pull/10"}';; *) : > "$KEEL_LOG/pr_open"; echo '{"html_url":"https://github.com/owner/name/pull/9"}';; esac;;
 esac
 exit 0
 "#;
@@ -381,9 +394,9 @@ fn uc_k5_2_a_private_free_org_repo_takes_the_free_private_path() {
             "{s}"
         );
     }
-    // The owner run does not exist here; what is left is the commit of the enforcement file and
-    // the approval of the migration PR.
-    assert_eq!(ids(&v), ["commit-enforcement", "approve-pr"], "{v}");
+    // The owner run does not exist here; what is left is the approval of the migration PR (the
+    // enforcement and mode-preset files are committed and pushed by keel).
+    assert_eq!(ids(&v), ["approve-pr"], "{v}");
     let calls = env.calls();
     assert!(
         calls
@@ -403,6 +416,232 @@ fn uc_k5_2_a_private_free_org_repo_takes_the_free_private_path() {
         !log.contains(OWNER_LINE),
         "no owner line in the PR body: {log}"
     );
+}
+
+/// The fake gh refuses `orgs/...` (a Claude cloud session): the plan is unknown.
+const PLAN_UNKNOWN: [(&str, &str); 2] = [("KEEL_PRIVATE", "true"), ("KEEL_ORGS_DENIED", "1")];
+
+fn assert_free_private_path(env: &Env, code: i32, v: &serde_json::Value) {
+    assert_ne!(code, 1, "{v}");
+    assert_eq!(step(v, "enforcement")["action"], "done", "{v}");
+    assert!(
+        step(v, "gate-app")["detail"]
+            .as_str()
+            .unwrap()
+            .contains("skipped on a free private repo"),
+        "{v}"
+    );
+    let calls = env.calls();
+    assert!(
+        !calls.iter().any(|c| c.starts_with("bosun --json gate-app")),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.iter().any(|c| c.starts_with("gh api orgs/")),
+        "plan not read: {calls:?}"
+    );
+}
+
+#[test]
+fn enforcement_local_flag_takes_the_free_private_path_when_the_plan_is_unreadable() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (code, v) = env.run(
+        &PLAN_UNKNOWN,
+        &["up", "--to", "0.25.0", "--enforcement", "local"],
+    );
+    assert_free_private_path(&env, code, &v);
+}
+
+#[test]
+fn a_repo_with_ci_enforcement_local_takes_the_free_private_path_without_the_flag() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    write(
+        &env.repo,
+        ".bosun/bosun.toml",
+        "[ci]\nenforcement = \"local\"\n",
+    );
+    git(&env.repo, &["add", "-A"]);
+    git(&env.repo, &["commit", "-m", "local"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let (code, v) = env.run(&PLAN_UNKNOWN, &["up", "--to", "0.25.0"]);
+    assert_free_private_path(&env, code, &v);
+}
+
+#[test]
+fn an_unknown_plan_without_the_flag_names_enforcement_local_as_the_fix() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let o = env.cmd(&PLAN_UNKNOWN, &["preflight"]).output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("--enforcement local"), "{out}");
+}
+
+#[test]
+fn what_mode_preset_writes_is_committed_and_pushed_before_gate_app_runs() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    let at_gate = std::fs::read_to_string(env.log.join("tree_at_gate")).unwrap();
+    assert_eq!(at_gate.trim(), "clean", "{v}");
+    assert_eq!(git(&env.repo, &["status", "--porcelain"]).trim(), "");
+    let remote = env.repo.parent().unwrap().join("remote.git");
+    let pushed = git(&remote, &["show", "keel/migrate-v0.25.0:.bosun/bosun.toml"]);
+    assert!(pushed.contains("autonomous"), "{pushed}");
+}
+
+#[test]
+fn a_rerun_with_nothing_to_migrate_never_commits_in_the_users_checkout() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    // The PR merged: main has the migration; the checkout then holds unrelated dirty files.
+    git(&env.repo, &["merge", "--ff-only", "keel/migrate-v0.25.0"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    write(&env.repo, "README.md", "edited by the user\n");
+    write(&env.repo, "scratch/notes.txt", "mine\n");
+    let head = git(&env.repo, &["rev-parse", "HEAD"]);
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "2")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    assert_eq!(git(&env.repo, &["rev-parse", "HEAD"]), head, "{v}");
+    assert_eq!(
+        std::fs::read_to_string(env.repo.join("README.md")).unwrap(),
+        "edited by the user\n"
+    );
+    let st = git(&env.repo, &["status", "--porcelain", "-uall"]);
+    assert!(
+        st.contains(" M README.md") && st.contains("?? scratch/notes.txt"),
+        "{st}"
+    );
+    assert!(!st.contains("bosun.toml"), "{st}");
+    let remote = env.repo.parent().unwrap().join("remote.git");
+    let pushed = git(
+        &remote,
+        &["show", "keel/up-v0.25.0-settings:.bosun/bosun.toml"],
+    );
+    assert!(pushed.contains("# 2"), "{pushed}");
+}
+
+#[test]
+fn a_rerun_opens_one_settings_pr_and_later_reruns_change_nothing() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    git(&env.repo, &["merge", "--ff-only", "keel/migrate-v0.25.0"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let head = git(&env.repo, &["rev-parse", "HEAD"]);
+    let remote = env.repo.parent().unwrap().join("remote.git");
+    let settings = "keel/up-v0.25.0-settings";
+    let prs = |env: &Env| env.called("gh api -X POST repos/owner/name/pulls");
+
+    let (code, v) = env.run(&[("KEEL_MODE_WRITES", "2")], &["up", "--to", "0.25.0"]);
+    assert_ne!(code, 1, "{v}");
+    let s = step(&v, "mode-preset");
+    assert_eq!(s["action"], "done", "{v}");
+    let detail = s["detail"].as_str().unwrap();
+    assert!(
+        detail.contains(settings) && detail.contains("/pull/10"),
+        "{detail}"
+    );
+    assert_eq!(
+        prs(&env),
+        2,
+        "migration PR + settings PR: {:?}",
+        env.calls()
+    );
+    let tip = git(&remote, &["rev-parse", settings]);
+
+    for _ in 0..2 {
+        let (code, v) = env.run(&[("KEEL_MODE_WRITES", "2")], &["up", "--to", "0.25.0"]);
+        assert_ne!(code, 1, "{v}");
+        let s = step(&v, "mode-preset");
+        assert_ne!(s["action"], "failed", "{v}");
+        assert!(
+            s["detail"].as_str().unwrap().contains("already pending"),
+            "{s}"
+        );
+        assert_eq!(git(&remote, &["rev-parse", settings]), tip, "{v}");
+        assert_eq!(prs(&env), 2, "{:?}", env.calls());
+        assert_eq!(git(&env.repo, &["rev-parse", "HEAD"]), head, "{v}");
+        assert_eq!(
+            git(&env.repo, &["status", "--porcelain", "-uall"]).trim(),
+            ""
+        );
+    }
+}
+
+#[test]
+fn a_rerun_with_nothing_to_write_opens_no_worktree_and_pushes_nothing() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    git(&env.repo, &["merge", "--ff-only", "keel/migrate-v0.25.0"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let trace = env.log.join("git_trace");
+    let (code, v) = env.run(
+        &[("GIT_TRACE", trace.to_str().unwrap())],
+        &["up", "--to", "0.25.0"],
+    );
+    assert_ne!(code, 1, "{v}");
+    assert_eq!(step(&v, "mode-preset")["action"], "ok", "{v}");
+    let trace = std::fs::read_to_string(trace).unwrap_or_default();
+    assert!(
+        !trace.contains("up-v0.25.0-settings"),
+        "no settings branch lookup or worktree on a no-op run: {trace}"
+    );
+    let remote = env.repo.parent().unwrap().join("remote.git");
+    let heads = git(&remote, &["branch", "--list"]);
+    assert!(!heads.contains("settings"), "{heads}");
+}
+
+#[test]
+fn a_rerun_after_the_merge_finishes_the_migration() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    assert_eq!(env.called("bosun --json migrate --finish"), 0);
+    git(&env.repo, &["merge", "--ff-only", "keel/migrate-v0.25.0"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let (code, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_ne!(code, 1, "{v}");
+    assert_eq!(step(&v, "mode-preset")["action"], "ok", "{v}");
+    assert_eq!(
+        env.called("bosun --json migrate --finish"),
+        1,
+        "{:?}",
+        env.calls()
+    );
+    assert_eq!(
+        git(&env.repo, &["status", "--porcelain", "-uall"]).trim(),
+        ""
+    );
+}
+
+#[test]
+fn a_stale_settings_branch_gets_a_fresh_numbered_branch_without_force() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    git(&env.repo, &["merge", "--ff-only", "keel/migrate-v0.25.0"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "2")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    // That PR was closed unmerged: the branch is stale.
+    std::fs::remove_file(env.log.join("pr_open_settings")).unwrap();
+    let remote = env.repo.parent().unwrap().join("remote.git");
+    let stale = git(&remote, &["rev-parse", "keel/up-v0.25.0-settings"]);
+    let (code, v) = env.run(&[("KEEL_MODE_WRITES", "3")], &["up", "--to", "0.25.0"]);
+    assert_ne!(code, 1, "{v}");
+    let s = step(&v, "mode-preset");
+    assert_eq!(s["action"], "done", "{v}");
+    assert!(s["detail"].as_str().unwrap().contains("settings-2"), "{s}");
+    assert_eq!(
+        git(&remote, &["rev-parse", "keel/up-v0.25.0-settings"]),
+        stale
+    );
+    let pushed = git(
+        &remote,
+        &["show", "keel/up-v0.25.0-settings-2:.bosun/bosun.toml"],
+    );
+    assert!(pushed.contains("# 3"), "{pushed}");
 }
 
 #[test]

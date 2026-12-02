@@ -332,11 +332,10 @@ pub fn run_with(
     let mut steps = steps::steps_for(&cx.manifest);
     // D-032: a private repo on GitHub Free has no GitHub-side gates: bosun enforces locally.
     let free_private = !doctor
-        && cx
-            .manifest
-            .repo
-            .as_deref()
-            .is_some_and(|r| steps::preflight::free_private(runner, r));
+        && cx.manifest.repo.as_deref().is_some_and(|r| {
+            let forced = steps::preflight::forced_cached(runner, &cli).map(|f| f.0);
+            steps::preflight::free_private_forced(runner, r, forced)
+        });
     if free_private {
         steps = steps::enforcement::adapt(steps);
     }

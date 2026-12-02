@@ -1,0 +1,1 @@
+- `keel up --enforcement local|github` fixes the path without reading the owner plan (a repo with `[ci] enforcement = "local"` takes the free-private path on its own), the enforcement and mode-preset changes are committed and pushed to the migration PR before `gate-app` runs, and a `plan-unknown` finding names `--enforcement local`.

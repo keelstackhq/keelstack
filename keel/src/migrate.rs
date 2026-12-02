@@ -1460,18 +1460,6 @@ impl Mig<'_> {
             }
             return Ok((MAction::Skipped, "not asked (--pr)".into()));
         }
-        let repo = gh::repo_of_dir(self.r, &self.dir)?;
-        if let Some(pr) = gh::pr_view(self.r, &self.dir, &repo, &self.branch)
-            && pr.state == "OPEN"
-        {
-            self.pr = Some(PrInfo {
-                action: "existing",
-                url: pr.url.clone(),
-            });
-            self.push()?;
-            return Ok((MAction::Ok, format!("PR {} is open", pr.url)));
-        }
-        self.push()?;
         let title = format!("chore: migrate to keelstack v{}", self.target);
         let body = self.pr_body();
         let base = self
@@ -1479,17 +1467,27 @@ impl Mig<'_> {
             .strip_prefix("origin/")
             .unwrap_or(&self.base)
             .to_string();
-        let c = gh::pr_create_cmd(&self.dir, &repo, &self.branch, &base, &title, &body);
-        let o = self.r.run(&c);
-        if o.code != 0 {
-            return Err(failure(&c, &o));
-        }
-        let url = gh::pr_url(&o.stdout).unwrap_or_default();
-        self.pr = Some(PrInfo {
-            action: "opened",
-            url: url.clone(),
-        });
-        Ok((MAction::Done, format!("opened {url}")))
+        let pr = ensure_pr(
+            self.r,
+            &self.dir,
+            &self.branch,
+            &base,
+            &title,
+            &body,
+            &|| self.push(),
+        )?;
+        let detail = if pr.action == "opened" {
+            format!("opened {}", pr.url)
+        } else {
+            format!("PR {} is open", pr.url)
+        };
+        let action = if pr.action == "opened" {
+            MAction::Done
+        } else {
+            MAction::Ok
+        };
+        self.pr = Some(pr);
+        Ok((action, detail))
     }
 
     /// Plain push, never forced. With `--branch` the worktree is detached: push HEAD to that branch.
@@ -1597,6 +1595,39 @@ impl Mig<'_> {
 }
 
 /// `tool from -> to` lines of a bosun `changed`/`behind` array.
+/// Push (through `push`) and open the PR of `branch` against `base`, or reuse the open one: the one
+/// code path for the migration PR and for the settings PR of `keel up`.
+pub fn ensure_pr(
+    r: &dyn Runner,
+    dir: &Path,
+    branch: &str,
+    base: &str,
+    title: &str,
+    body: &str,
+    push: &dyn Fn() -> Result<(), String>,
+) -> Result<PrInfo, String> {
+    let repo = gh::repo_of_dir(r, dir)?;
+    if let Some(pr) = gh::pr_view(r, dir, &repo, branch)
+        && pr.state == "OPEN"
+    {
+        push()?;
+        return Ok(PrInfo {
+            action: "existing",
+            url: pr.url,
+        });
+    }
+    push()?;
+    let c = gh::pr_create_cmd(dir, &repo, branch, base, title, body);
+    let o = r.run(&c);
+    if o.code != 0 {
+        return Err(failure(&c, &o));
+    }
+    Ok(PrInfo {
+        action: "opened",
+        url: gh::pr_url(&o.stdout).unwrap_or_default(),
+    })
+}
+
 fn behind_list(v: &Value) -> String {
     v.as_array()
         .map(|a| {
