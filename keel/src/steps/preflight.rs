@@ -322,6 +322,9 @@ pub struct Inputs<'a> {
     /// `[ci] provider = "none"` in keel.toml: no GitHub-side gates, so a private Free-plan repo
     /// is a warning, not a block.
     pub ci_none: bool,
+    /// The path is fixed without reading the plan: `--enforcement`, else `[ci] enforcement =
+    /// "local"` in `.bosun/bosun.toml` (`Some(true)` = the free-private path).
+    pub forced: Option<bool>,
 }
 
 /// `OWNER/NAME` of a GitHub remote URL (https, ssh or a proxy path), if it looks like one.
@@ -407,7 +410,7 @@ pub fn findings(r: &dyn Runner, i: &Inputs) -> Vec<Finding> {
                 }
             }
             if let Some(repo) = i.repo {
-                repo_findings(r, repo, i.gate, i.ci_none, &mut out);
+                repo_findings(r, repo, i.gate, i.ci_none, i.forced, &mut out);
             }
         }
         _ => {}
@@ -462,7 +465,14 @@ pub fn findings(r: &dyn Runner, i: &Inputs) -> Vec<Finding> {
 }
 
 /// Plan, visibility and admin rights of `repo`.
-fn repo_findings(r: &dyn Runner, repo: &str, gate: Gate, ci_none: bool, out: &mut Vec<Finding>) {
+fn repo_findings(
+    r: &dyn Runner,
+    repo: &str,
+    gate: Gate,
+    ci_none: bool,
+    forced: Option<bool>,
+    out: &mut Vec<Finding>,
+) {
     let Some(info) = gh::repo_info(r, repo) else {
         if gate == Gate::Full {
             out.push(finding(
@@ -489,7 +499,13 @@ fn repo_findings(r: &dyn Runner, repo: &str, gate: Gate, ci_none: bool, out: &mu
     }
     if info.private == Some(true) {
         let owner = info.owner.as_deref().unwrap_or("");
-        match gh::plan_name(r, owner, info.owner_is_org).as_deref() {
+        let plan = match forced {
+            // The path is fixed: the plan is not read.
+            Some(true) => Some("free".to_string()),
+            Some(false) => Some("forced-github".to_string()),
+            None => gh::plan_name(r, owner, info.owner_is_org),
+        };
+        match plan.as_deref() {
             Some("free") => {
                 let ci = if ci_none {
                     " (`[ci] provider = \"none\"` is also set: no CI runs either)"
@@ -508,7 +524,7 @@ fn repo_findings(r: &dyn Runner, repo: &str, gate: Gate, ci_none: bool, out: &mu
                 "plan-unknown",
                 "warn",
                 format!("the plan of {repo}'s owner is not readable: rulesets, auto-merge and environment secrets may be unavailable on a private repo"),
-                "check https://github.com/settings/billing/plans",
+                "a private repo on GitHub Free: rerun with `--enforcement local` (keel takes the free-private path and skips the plan read); on a paid plan use `--enforcement github`; plan: https://github.com/settings/billing/plans",
             )),
         }
     }
@@ -517,6 +533,25 @@ fn repo_findings(r: &dyn Runner, repo: &str, gate: Gate, ci_none: bool, out: &mu
 /// Whether `repo` takes the free-private path (D-032): private, on a Free plan of its owner.
 /// Read only; `false` when GitHub does not say.
 pub fn free_private(r: &dyn Runner, repo: &str) -> bool {
+    free_private_forced(r, repo, None)
+}
+
+/// The path `--enforcement` or the repo's own `.bosun/bosun.toml` fixes, without reading the plan:
+/// `Some(true)` = free-private (`local`), `Some(false)` = GitHub gates, `None` = ask GitHub.
+pub fn forced_path(dir: &Path, flag: Option<&str>) -> Option<bool> {
+    if let Some(f) = flag {
+        return Some(f == "local");
+    }
+    let text = std::fs::read_to_string(dir.join(".bosun/bosun.toml")).ok()?;
+    let t: toml::Table = text.parse().ok()?;
+    (t.get("ci")?.get("enforcement")?.as_str() == Some("local")).then_some(true)
+}
+
+/// `free_private`, with the path fixed by `forced` (see `forced_path`) when it is set.
+pub fn free_private_forced(r: &dyn Runner, repo: &str, forced: Option<bool>) -> bool {
+    if let Some(f) = forced {
+        return f;
+    }
     let Some(info) = gh::repo_info(r, repo) else {
         return false;
     };
@@ -647,6 +682,13 @@ pub fn gate(r: &dyn Runner, cli: &crate::cli::Cli) -> Option<PreflightReport> {
     let pins = (gate == Gate::Full)
         .then(|| Pins::load(&cli.dir).ok())
         .flatten();
+    let forced = forced_path(
+        &cli.dir,
+        match &cli.command {
+            Command::Up(a) | Command::Plan(a) => a.enforcement.as_deref(),
+            _ => None,
+        },
+    );
     let cloud = std::env::var("CLAUDE_CODE_REMOTE").is_ok_and(|v| v == "true" || v == "1");
     let list = findings(
         r,
@@ -657,6 +699,7 @@ pub fn gate(r: &dyn Runner, cli: &crate::cli::Cli) -> Option<PreflightReport> {
             cloud,
             pins: pins.as_ref(),
             ci_none,
+            forced,
         },
     );
     let report = PreflightReport::new(cli.command.name(), list);
@@ -724,6 +767,7 @@ mod tests {
                 cloud: false,
                 pins: None,
                 ci_none,
+                forced: None,
             },
         )
     }

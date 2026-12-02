@@ -97,7 +97,7 @@ npx -y @keelstackhq/keel@<version> up --json   # in an existing keelstack repo (
 ```
 
 Flags (upgrade only): `--to X.Y.Z` (default: keel's version), `--mode MODE` (default `autonomous`), `--branch NAME`
-(cloud sessions: plain push to that branch, no PR), `--dry-run`. Pipeline: preflight (a private Free-plan repo
+(cloud sessions: plain push to that branch, no PR), `--enforcement local|github` (fix the path, skip the plan read), `--dry-run`. Pipeline: preflight (a private Free-plan repo
 takes the free-private path, D-032: bosun enforcement `local`, no gate App, signer or owner run, and the findings say what
 GitHub does not enforce there and what replaces it), repoint + `keel migrate --pr`
 (one PR whose body lists every step), `bosun migrate --to MODE`, `bosun gate-app advance` (PR A), then ONE owner

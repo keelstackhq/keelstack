@@ -43,7 +43,10 @@ fn set_local_writes_the_key_keeps_the_rest_and_is_idempotent() {
         t.contains("# mine") && t.contains("name = \"steady\""),
         "{t}"
     );
-    assert!(t.contains("[ci]\nenforcement = \"local\""), "{t}");
+    assert!(
+        t.contains("[ci]\n# free private repo, enforced locally (D-032); `bosun enforcement --set github` reverts\nenforcement = \"local\""),
+        "{t}"
+    );
     let (_, again) = run(dir.path(), &["enforcement", "--set", "local"]);
     assert_eq!(again["data"]["changed"], false, "{again}");
     assert_eq!(toml_of(dir.path()), t);

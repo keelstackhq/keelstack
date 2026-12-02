@@ -244,39 +244,136 @@ fn free_private_skip(id: &str) -> StepResult {
     )
 }
 
-/// `bosun enforcement --set local`, in the checkout (bosun never commits): when it changed the
-/// file the human item asks for the commit.
-fn enforcement_step(r: &dyn Runner, dir: &Path, dry: bool) -> (StepResult, Option<HumanStep>) {
+/// `bosun enforcement --set local`, in the checkout (bosun never commits): `settle` commits what
+/// it wrote onto the migration branch.
+fn enforcement_step(r: &dyn Runner, dir: &Path, dry: bool) -> StepResult {
     if dry {
-        return (
-            step(
-                "enforcement",
-                Action::WouldRun,
-                "would run: bosun enforcement --set local",
-            ),
-            None,
+        return step(
+            "enforcement",
+            Action::WouldRun,
+            "would run: bosun enforcement --set local",
         );
     }
     match crate::tools::bosun::enforcement(r, dir, true) {
-        Err(e) => (step("enforcement", Action::Failed, e), None),
-        Ok(e) if e.changed => (
-            step(
-                "enforcement",
-                Action::Done,
-                "bosun enforcement is local (.bosun/bosun.toml changed in the checkout)",
-            ),
-            Some(HumanStep {
-                id: "commit-enforcement".into(),
-                title: "Commit .bosun/bosun.toml (bosun enforcement = local) and push it with the migration PR".into(),
-                url: String::new(),
-                command: "git add .bosun/bosun.toml && git commit -m 'chore: bosun enforcement = local (D-032)'".into(),
-            }),
+        Err(e) => step("enforcement", Action::Failed, e),
+        Ok(e) if e.changed => step(
+            "enforcement",
+            Action::Done,
+            "bosun enforcement is local (.bosun/bosun.toml)",
         ),
-        Ok(_) => (
-            step("enforcement", Action::Ok, "bosun enforcement is already local"),
-            None,
+        Ok(_) => step(
+            "enforcement",
+            Action::Ok,
+            "bosun enforcement is already local",
         ),
     }
+}
+
+/// A temporary worktree of the migration branch: the migration never touches the user's checkout,
+/// so the steps that write files (enforcement, mode preset) run here, commit and push.
+fn open_worktree(
+    r: &dyn Runner,
+    dir: &Path,
+    branch: &str,
+    custom: bool,
+    target: &str,
+) -> Result<std::path::PathBuf, String> {
+    let git = |args: &[&str]| {
+        let c = Cmd::new("git", args).dir(dir);
+        let o = r.run(&c);
+        if o.code == 0 {
+            Ok(o.stdout)
+        } else {
+            Err(failure(&c, &o))
+        }
+    };
+    let common = git(&["rev-parse", "--git-common-dir"])?;
+    let common = Path::new(common.trim());
+    let common = if common.is_absolute() {
+        common.to_path_buf()
+    } else {
+        dir.join(common)
+    };
+    let wt = common.join("keel").join(format!("up-v{target}"));
+    let _ = git(&["worktree", "remove", "--force", &wt.display().to_string()]);
+    let _ = git(&["worktree", "prune"]);
+    let _ = std::fs::create_dir_all(wt.parent().unwrap_or(&common));
+    let wts = wt.display().to_string();
+    if custom {
+        // The pushed branch, detached: the checkout may have it checked out.
+        git(&["fetch", "origin", "--", branch])?;
+        git(&[
+            "worktree",
+            "add",
+            "--detach",
+            &wts,
+            &format!("origin/{branch}"),
+        ])?;
+    } else {
+        git(&["worktree", "add", &wts, branch])?;
+    }
+    Ok(wt)
+}
+
+fn close_worktree(r: &dyn Runner, dir: &Path, wt: &Path) {
+    let c = Cmd::new(
+        "git",
+        &["worktree", "remove", "--force", &wt.display().to_string()],
+    )
+    .dir(dir);
+    let _ = r.run(&c);
+    let _ = std::fs::remove_dir_all(wt);
+    let _ = r.run(&Cmd::new("git", &["worktree", "prune"]).dir(dir));
+}
+
+/// A step must never leave a dirty tree for the next one: commit exactly what it wrote onto the
+/// migration branch and push it (plain push; the PR picks it up). Clean tree: nothing to do.
+fn settle(
+    r: &dyn Runner,
+    dir: &Path,
+    branch: Option<&str>,
+    detached_to: Option<&str>,
+    message: &str,
+) -> Result<(), String> {
+    let st = Cmd::new("git", &["status", "--porcelain", "-uall"]).dir(dir);
+    let o = r.run(&st);
+    if o.code != 0 {
+        return Err(failure(&st, &o));
+    }
+    let paths: Vec<String> = o
+        .stdout
+        .lines()
+        .filter(|l| l.len() > 3)
+        .map(|l| {
+            let p = &l[3..];
+            p.rsplit(" -> ")
+                .next()
+                .unwrap_or(p)
+                .trim_matches('"')
+                .to_string()
+        })
+        .collect();
+    if paths.is_empty() {
+        return Ok(());
+    }
+    let Some(branch) = branch else {
+        return Err(format!(
+            "the step changed {} but there is no migration branch to commit it onto; commit it by hand and push it to the PR",
+            paths.join(", ")
+        ));
+    };
+    crate::tools::git::commit_paths(r, dir, &paths, message)?;
+    let refspec = format!("HEAD:refs/heads/{branch}");
+    let push = match detached_to {
+        Some(_) => Cmd::new("git", &["push", "origin", &refspec]),
+        None => Cmd::new("git", &["push", "-u", "origin", branch]),
+    }
+    .dir(dir);
+    let o = r.run(&push);
+    if o.code != 0 {
+        return Err(failure(&push, &o));
+    }
+    Ok(())
 }
 
 fn checklist_human(e: &ChecklistEntry) -> HumanStep {
@@ -300,8 +397,9 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     // D-032: a private repo on GitHub Free has no GitHub-side gates; the run takes the
     // free-private path (bosun enforcement local, no gate App, signer or owner run).
+    let forced = crate::steps::preflight::forced_path(dir, a.enforcement.as_deref());
     let free_private = crate::steps::preflight::repo_of_up(r, cli)
-        .is_some_and(|repo| crate::steps::preflight::free_private(r, &repo));
+        .is_some_and(|repo| crate::steps::preflight::free_private_forced(r, &repo, forced));
     let margs = MigrateArgs {
         to: Some(target.clone()),
         dry_run: a.dry_run,
@@ -336,13 +434,30 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
     if autonomous {
         rest.push("gate-app");
     }
+    // The file-writing steps run in a worktree of the migration branch (never in the user's checkout).
+    let mut work: Result<std::path::PathBuf, String> = Ok(dir.to_path_buf());
+    let mut opened = None;
+    if let (false, false, Some(b)) = (failed, a.dry_run, m.branch.as_deref()) {
+        match open_worktree(r, dir, b, a.branch.is_some(), &target) {
+            Ok(wt) => {
+                opened = Some(wt.clone());
+                work = Ok(wt);
+            }
+            Err(e) => work = Err(e),
+        }
+    }
     for id in rest {
         let s = if failed {
             step(id, Action::NotReached, "")
+        } else if !a.dry_run && matches!(id, "enforcement" | "mode-preset") && work.is_err() {
+            let e = work.clone().err().unwrap_or_default();
+            step(
+                id,
+                Action::Failed,
+                format!("cannot open a worktree of the migration branch: {e}"),
+            )
         } else if id == "enforcement" {
-            let (s, h) = enforcement_step(r, dir, a.dry_run);
-            extra.extend(h);
-            s
+            enforcement_step(r, work.as_deref().unwrap_or(dir), a.dry_run)
         } else if a.dry_run {
             let what = match id {
                 "mode-preset" => format!("would run: bosun migrate --to {mode}"),
@@ -350,15 +465,36 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             };
             step(id, Action::WouldRun, what)
         } else if id == "mode-preset" {
-            mode_step(r, dir, &mode)
+            mode_step(r, work.as_deref().unwrap_or(dir), &mode)
         } else {
             let (s, done, h) = gate_step(r, dir);
             owner_done = done;
             extra.extend(h);
             s
         };
+        let mut s = s;
+        if matches!(id, "enforcement" | "mode-preset") && !a.dry_run && s.action != Action::Failed {
+            let msg = if id == "enforcement" {
+                "chore: bosun enforcement = local (free private repo, D-032)".to_string()
+            } else {
+                format!("chore: bosun migrate --to {mode} (mode preset)")
+            };
+            let to = a.branch.as_deref();
+            if let Err(e) = settle(
+                r,
+                work.as_deref().unwrap_or(dir),
+                m.branch.as_deref(),
+                to,
+                &msg,
+            ) {
+                s = step(id, Action::Failed, e);
+            }
+        }
         failed |= s.action == Action::Failed;
         steps.push(s);
+    }
+    if let Some(wt) = opened {
+        close_worktree(r, dir, &wt);
     }
     if free_private && mode == DEFAULT_MODE {
         steps.push(free_private_skip("gate-app"));
@@ -603,7 +739,7 @@ mod tests {
     }
 
     #[test]
-    fn enforcement_step_sets_local_and_asks_for_the_commit_only_when_it_changed() {
+    fn enforcement_step_sets_local() {
         use crate::exec::{FakeRunner, Out};
         let env = |changed: bool| {
             Out::ok(&format!(
@@ -614,23 +750,60 @@ mod tests {
             &["bosun", "--json", "enforcement", "--set", "local"],
             env(true),
         );
-        let (s, h) = enforcement_step(&r, Path::new("."), false);
-        assert_eq!(s.action, Action::Done, "{s:?}");
-        assert_eq!(h.unwrap().id, "commit-enforcement");
+        assert_eq!(
+            enforcement_step(&r, Path::new("."), false).action,
+            Action::Done
+        );
         let r = FakeRunner::new().on(
             &["bosun", "--json", "enforcement", "--set", "local"],
             env(false),
         );
-        let (s, h) = enforcement_step(&r, Path::new("."), false);
-        assert_eq!(s.action, Action::Ok);
-        assert!(h.is_none());
-        let (s, _) = enforcement_step(&r, Path::new("."), true);
-        assert_eq!(s.action, Action::WouldRun);
+        assert_eq!(
+            enforcement_step(&r, Path::new("."), false).action,
+            Action::Ok
+        );
+        assert_eq!(
+            enforcement_step(&r, Path::new("."), true).action,
+            Action::WouldRun
+        );
         let r = FakeRunner::new();
         assert_eq!(
-            enforcement_step(&r, Path::new("."), false).0.action,
+            enforcement_step(&r, Path::new("."), false).action,
             Action::Failed
         );
+    }
+
+    #[test]
+    fn settle_commits_what_a_step_wrote_and_pushes_it() {
+        use crate::exec::{FakeRunner, Out};
+        let r = FakeRunner::new()
+            .on(
+                &["git", "status", "--porcelain", "-uall"],
+                Out::ok(" M .bosun/bosun.toml\n"),
+            )
+            .on(
+                &["git", "status", "--porcelain", "--"],
+                Out::ok(" M .bosun/bosun.toml\n"),
+            )
+            .on(&["git", "add"], Out::ok(""))
+            .on(&["git", "commit"], Out::ok(""))
+            .on(&["git", "push"], Out::ok(""));
+        settle(&r, Path::new("."), Some("keel/migrate-v1"), None, "m").unwrap();
+        let l: Vec<String> = r.calls().iter().map(|c| c.line()).collect();
+        assert!(
+            l.iter().any(|c| c == "git add -- .bosun/bosun.toml"),
+            "{l:?}"
+        );
+        assert!(
+            l.iter().any(|c| c == "git push -u origin keel/migrate-v1"),
+            "{l:?}"
+        );
+        // No branch to commit onto: an error, never a commit on the default branch.
+        assert!(settle(&r, Path::new("."), None, None, "m").is_err());
+        // A clean tree runs nothing more.
+        let r = FakeRunner::new().on(&["git", "status", "--porcelain", "-uall"], Out::ok(""));
+        settle(&r, Path::new("."), None, None, "m").unwrap();
+        assert_eq!(r.calls().len(), 1);
     }
 
     #[test]

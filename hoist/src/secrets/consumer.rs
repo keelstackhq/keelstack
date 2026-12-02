@@ -104,8 +104,13 @@ pub fn holds_age_key(http: &Http, c: &Consumer) -> Result<bool, HoistError> {
 /// The plan name of a repo owner, `None` when GitHub does not say. `orgs/OWNER` and `users/OWNER`
 /// show `plan` only to the user themselves or org owners, so a user owner that is the logged-in
 /// user is read from `/user` instead.
+/// The lowercase plan name in a `/orgs`, `/users` or `/user` answer (GitHub may spell it `Free`).
+fn plan_of(v: &Value) -> Option<String> {
+    v["plan"]["name"].as_str().map(str::to_lowercase)
+}
+
 fn owner_plan(http: &Http, owner: &str, is_user: bool) -> Option<String> {
-    let plan = |v: &Value| v["plan"]["name"].as_str().map(str::to_string);
+    let plan = plan_of;
     if !is_user {
         let Ok(Fetched::Ok(o)) = http.get_json(&format!("/orgs/{}", seg(owner))) else {
             return None;
@@ -161,4 +166,17 @@ pub fn refuse_free_private(
          `hoist secrets edit` and decrypt only on the owner's computer; do not run \
          `hoist secrets grant` or `hoist secrets exec` for this repo"
     )))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_plan_name_is_lowercased() {
+        let p = |s: &str| plan_of(&serde_json::from_str(s).unwrap());
+        assert_eq!(p(r#"{"plan":{"name":"Free"}}"#).as_deref(), Some("free"));
+        assert_eq!(p(r#"{"plan":{"name":"team"}}"#).as_deref(), Some("team"));
+        assert_eq!(p("{}"), None);
+    }
 }

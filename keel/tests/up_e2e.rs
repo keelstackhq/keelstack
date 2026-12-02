@@ -65,6 +65,7 @@ case "$name $*" in
     env '{}';;
   "bosun --json migrate --to"*)
     [ "$KEEL_SCENARIO" = modefail ] && { echo "bosun: boom" >&2; exit 3; }
+    [ -n "$KEEL_MODE_WRITES" ] && { mkdir -p .bosun; printf '[mode]\nname = "autonomous"\n' > .bosun/bosun.toml; }
     env '{"planned":[]}';;
   "hoist --json system init"*)
     echo '{"ok":true,"exit_code":0,"items":[],"human_steps":[]}';;
@@ -82,9 +83,13 @@ case "$name $*" in
   "gh api user --jq .login") echo octo;;
   "gh api repos/owner/name")
     echo "{\"default_branch\":\"main\",\"full_name\":\"owner/name\",\"private\":${KEEL_PRIVATE:-false},\"owner\":{\"login\":\"owner\",\"type\":\"Organization\"},\"permissions\":{\"admin\":true}}";;
-  "gh api orgs/owner") echo "{\"plan\":{\"name\":\"${KEEL_PLAN:-team}\"}}";;
+  "gh api orgs/owner")
+    [ -n "$KEEL_ORGS_DENIED" ] && { echo "HTTP 403: refused" >&2; exit 1; }
+    echo "{\"plan\":{\"name\":\"${KEEL_PLAN:-team}\"}}";;
   "bosun --json gate-app advance")
     [ "$KEEL_SCENARIO" = old-bosun ] && { echo "unknown command" >&2; exit 2; }
+    if [ -n "$(git status --porcelain)" ]; then echo dirty > "$KEEL_LOG/tree_at_gate"; echo "bosun: working tree has uncommitted changes" >&2; exit 1; fi
+    echo clean > "$KEEL_LOG/tree_at_gate"
     if [ ! -f "$KEEL_LOG/owner_done" ]; then
       echo '{"version":1,"command":"gate-app advance","ok":false,"exit_code":5,"data":{"step":"owner-setup","status":"needs-human"},"error":{"message":"gate-app.toml is not on main","fix":"the owner runs `keel owner`"},"next":[]}'; exit 5
     fi
@@ -383,7 +388,7 @@ fn uc_k5_2_a_private_free_org_repo_takes_the_free_private_path() {
     }
     // The owner run does not exist here; what is left is the commit of the enforcement file and
     // the approval of the migration PR.
-    assert_eq!(ids(&v), ["commit-enforcement", "approve-pr"], "{v}");
+    assert_eq!(ids(&v), ["approve-pr"], "{v}");
     let calls = env.calls();
     assert!(
         calls
@@ -403,6 +408,76 @@ fn uc_k5_2_a_private_free_org_repo_takes_the_free_private_path() {
         !log.contains(OWNER_LINE),
         "no owner line in the PR body: {log}"
     );
+}
+
+/// The fake gh refuses `orgs/...` (a Claude cloud session): the plan is unknown.
+const PLAN_UNKNOWN: [(&str, &str); 2] = [("KEEL_PRIVATE", "true"), ("KEEL_ORGS_DENIED", "1")];
+
+fn assert_free_private_path(env: &Env, code: i32, v: &serde_json::Value) {
+    assert_ne!(code, 1, "{v}");
+    assert_eq!(step(v, "enforcement")["action"], "done", "{v}");
+    assert!(
+        step(v, "gate-app")["detail"]
+            .as_str()
+            .unwrap()
+            .contains("skipped on a free private repo"),
+        "{v}"
+    );
+    let calls = env.calls();
+    assert!(
+        !calls.iter().any(|c| c.starts_with("bosun --json gate-app")),
+        "{calls:?}"
+    );
+    assert!(
+        !calls.iter().any(|c| c.starts_with("gh api orgs/")),
+        "plan not read: {calls:?}"
+    );
+}
+
+#[test]
+fn enforcement_local_flag_takes_the_free_private_path_when_the_plan_is_unreadable() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (code, v) = env.run(
+        &PLAN_UNKNOWN,
+        &["up", "--to", "0.25.0", "--enforcement", "local"],
+    );
+    assert_free_private_path(&env, code, &v);
+}
+
+#[test]
+fn a_repo_with_ci_enforcement_local_takes_the_free_private_path_without_the_flag() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    write(
+        &env.repo,
+        ".bosun/bosun.toml",
+        "[ci]\nenforcement = \"local\"\n",
+    );
+    git(&env.repo, &["add", "-A"]);
+    git(&env.repo, &["commit", "-m", "local"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let (code, v) = env.run(&PLAN_UNKNOWN, &["up", "--to", "0.25.0"]);
+    assert_free_private_path(&env, code, &v);
+}
+
+#[test]
+fn an_unknown_plan_without_the_flag_names_enforcement_local_as_the_fix() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let o = env.cmd(&PLAN_UNKNOWN, &["preflight"]).output().unwrap();
+    let out = String::from_utf8_lossy(&o.stdout);
+    assert!(out.contains("--enforcement local"), "{out}");
+}
+
+#[test]
+fn what_mode_preset_writes_is_committed_and_pushed_before_gate_app_runs() {
+    let env = Env::new(true, Some("repo = \"owner/name\"\n"));
+    let (_, v) = env.run(&[("KEEL_MODE_WRITES", "1")], &["up", "--to", "0.25.0"]);
+    assert_eq!(step(&v, "mode-preset")["action"], "done", "{v}");
+    let at_gate = std::fs::read_to_string(env.log.join("tree_at_gate")).unwrap();
+    assert_eq!(at_gate.trim(), "clean", "{v}");
+    assert_eq!(git(&env.repo, &["status", "--porcelain"]).trim(), "");
+    let remote = env.repo.parent().unwrap().join("remote.git");
+    let pushed = git(&remote, &["show", "keel/migrate-v0.25.0:.bosun/bosun.toml"]);
+    assert!(pushed.contains("autonomous"), "{pushed}");
 }
 
 #[test]

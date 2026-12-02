@@ -13,13 +13,33 @@ use crate::core::migrate::set_key;
 use crate::ctx::Ctx;
 use crate::output::{BosunError, CmdResult, Outcome};
 
+/// The one-line comment above `enforcement = "local"` that points to the decision.
+const LOCAL_NOTE: &str =
+    "# free private repo, enforced locally (D-032); `bosun enforcement --set github` reverts";
+
+/// Put `LOCAL_NOTE` right above `enforcement = "local"` (once).
+fn explain_local(text: &str) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for l in text.lines() {
+        if l.trim() == "enforcement = \"local\"" && out.last().map(|p| p.trim()) != Some(LOCAL_NOTE)
+        {
+            out.push(LOCAL_NOTE);
+        }
+        out.push(l);
+    }
+    out.join("\n") + "\n"
+}
+
 pub fn run(dir: Option<&Path>, set: Option<&str>) -> CmdResult {
     let ctx = Ctx::load(dir)?;
     let path = ctx.dir.join(CONFIG_FILE);
     let old = std::fs::read_to_string(&path).unwrap_or_default();
     let mut changed = false;
     if let Some(value) = set {
-        let new = set_key(&old, "ci", "enforcement", &format!("\"{value}\""));
+        let mut new = set_key(&old, "ci", "enforcement", &format!("\"{value}\""));
+        if value == "local" {
+            new = explain_local(&new);
+        }
         if new != old {
             Config::parse(&new, CONFIG_FILE).map_err(|e| {
                 BosunError::error(
