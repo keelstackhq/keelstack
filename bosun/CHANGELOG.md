@@ -4,6 +4,11 @@ All notable changes to bosun. The format follows [Keep a Changelog](https://keep
 
 ## Unreleased
 
+## 0.27.1 (2026-12-08)
+
+- `bosun enforcement --set local` writes a one-line comment above `enforcement = "local"` that points to D-032.
+- `bosun pin` finds the monorepo setup script `bosun/docs/setup-script.sh`; `ci_ok` package.json no longer treats bare `git`/`http` or empty values as versions; `bosun followups` dedupes against items written before `@` neutralising.
+
 ## 0.27.0 (2026-12-01)
 
 - bosun: in local enforcement `bosun merge` counts a required check only from GitHub Actions (check run of app 15368 or a status by `github-actions[bot]`), or from the App a hoist.toml `required_checks` entry pins; a forged status or another App's run is `missing`.

@@ -1,1 +1,0 @@
-- `hoist secrets grant` reads the owner plan case-insensitively, so a plan spelled `Free` is still refused for a private repo.

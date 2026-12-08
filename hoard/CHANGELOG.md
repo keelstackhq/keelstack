@@ -4,6 +4,8 @@ Newest first. The version in `Cargo.toml` is the last release; "Unreleased" ship
 
 ## Unreleased
 
+## 0.27.1 — 2026-12-08
+
 ## 0.27.0 — 2026-12-01
 
 ## 0.26.1 — 2026-11-30
