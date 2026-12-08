@@ -11,9 +11,11 @@ use super::gate_missed::{self, Incident};
 use super::lesson::capture_lesson;
 use crate::app::{App, MAIN_RED_LABEL, notes, trusted_notes};
 use crate::config::CiProvider;
+use crate::core::ci_class::{self, Class, JobIn};
 use crate::core::meta::linked_issues;
 use crate::core::records::{Record, parse_record};
 use crate::core::state::State;
+use crate::core::text::inert;
 use crate::gates::main_open::{judge_pr, main_state_with};
 use crate::github::{Github, Issue, IssuePatch, IssueState, PatchState};
 use crate::output::{BosunError, CmdResult, Outcome};
@@ -47,9 +49,7 @@ pub fn run(dir: Option<&Path>, a: &MainHealthArgs) -> CmdResult {
             "B60205",
             "main is red; only mainfix work continues",
         )?;
-        let body = format!(
-            "A run on main failed: {url}. Feature work pauses; fix it with a bosun:kind/mainfix PR (spec §9)."
-        );
+        let body = red_body(gh, url, result);
         let mine = gh
             .create_issue("main is red", &body, &[MAIN_RED_LABEL])?
             .number;
@@ -144,6 +144,72 @@ pub fn run(dir: Option<&Path>, a: &MainHealthArgs) -> CmdResult {
         .with_data(data));
     }
     Ok(Outcome::data(data))
+}
+
+/// The main-red issue body: the run, then `class:`, `job:` and `step:` lines (spec section 9).
+/// Reading the jobs is best effort: a failure gives class `unknown`. `newer_run_exists` is not
+/// known here (the client lists no runs of a workflow), so `cancelled-superseded` is not set.
+fn red_body(gh: &dyn Github, url: &str, result: &str) -> String {
+    let jobs = run_ids(url).and_then(|(id, n)| gh.run_attempt_jobs(id, n).ok());
+    let jobs: Vec<JobIn> = jobs
+        .unwrap_or_default()
+        .iter()
+        .map(|j| JobIn {
+            name: j.name.clone(),
+            conclusion: job_conclusion(&j.steps),
+            failed_step: j
+                .steps
+                .iter()
+                .find(|s| matches!(s.conclusion.as_str(), "failure" | "timed_out"))
+                .map(|s| s.name.clone()),
+        })
+        .collect();
+    let class: Class = ci_class::classify(result, &jobs, false);
+    let failed = ci_class::first_failure(&jobs);
+    let name = |t: Option<&str>| {
+        let t = t.map(|t| inert(t, 120)).unwrap_or_default();
+        if t.is_empty() {
+            "(none)".to_string()
+        } else {
+            t
+        }
+    };
+    format!(
+        "A run on main failed: {url}. Feature work pauses; fix it with a bosun:kind/mainfix PR (spec §9).\n\nclass: {}\njob: {}\nstep: {}",
+        class.as_str(),
+        name(failed.map(|j| j.name.as_str())),
+        name(failed.and_then(|j| j.failed_step.as_deref())),
+    )
+}
+
+/// `(run id, attempt)` from a run URL `.../runs/ID[/attempts/N]`; the attempt defaults to 1.
+fn run_ids(url: &str) -> Option<(u64, u64)> {
+    let mut parts = url
+        .split(['/', '?', '#'])
+        .skip_while(|p| *p != "runs")
+        .skip(1);
+    let id = parts.next()?.parse().ok()?;
+    let attempt = match (parts.next(), parts.next()) {
+        (Some("attempts"), Some(n)) => n.parse().ok()?,
+        _ => 1,
+    };
+    Some((id, attempt))
+}
+
+/// A job's conclusion from its steps (the jobs read carries no job conclusion): no step or only
+/// skipped steps is `skipped`.
+fn job_conclusion(steps: &[crate::github::RunStep]) -> String {
+    let has = |c: &[&str]| steps.iter().any(|s| c.contains(&s.conclusion.as_str()));
+    if has(&["failure", "timed_out"]) {
+        "failure"
+    } else if has(&["cancelled"]) {
+        "cancelled"
+    } else if steps.iter().all(|s| s.conclusion == "skipped") {
+        "skipped"
+    } else {
+        "success"
+    }
+    .to_string()
 }
 
 #[derive(Default)]

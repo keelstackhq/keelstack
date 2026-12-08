@@ -182,3 +182,59 @@ fn main_health_skips_without_ci() {
     assert_eq!(v["data"]["skipped"], "ci provider none");
     assert!(issues_with(&fake, "bosun:main-red").is_empty());
 }
+
+#[test]
+fn red_issue_body_names_class_job_and_step() {
+    let fake = FakeGithub::start();
+    {
+        let mut s = fake.state.lock().unwrap();
+        s.verdict_runs.insert(9, common::fake::verdict_run_json(9));
+        s.verdict_jobs.insert(
+            (9, 1),
+            json!([
+                {"name": "ci", "steps": [
+                    {"name": "Set up job", "conclusion": "success"},
+                    {"name": "cargo test `x`", "conclusion": "failure"}]},
+                {"name": "ci-ok", "steps": [{"name": "check", "conclusion": "failure"}]}]),
+        );
+    }
+    let (code, v) = health(&fake, "failure");
+    assert_eq!(code, 0, "{v}");
+    let red = issues_with(&fake, "bosun:main-red");
+    let body = fake.issue_state(red[0]).body;
+    let lines: Vec<&str> = body.lines().collect();
+    assert!(lines.contains(&"class: test"), "{body}");
+    assert!(lines.contains(&"job: `ci`"), "{body}");
+    assert!(lines.contains(&"step: `cargo test ˋxˋ`"), "{body}");
+}
+
+#[test]
+fn red_issue_body_says_unknown_when_the_jobs_cannot_be_read() {
+    let fake = FakeGithub::start();
+    let (code, v) = health(&fake, "failure");
+    assert_eq!(code, 0, "{v}");
+    let red = issues_with(&fake, "bosun:main-red");
+    let body = fake.issue_state(red[0]).body;
+    assert!(body.lines().any(|l| l == "class: unknown"), "{body}");
+    assert!(body.lines().any(|l| l == "job: (none)"), "{body}");
+    assert!(body.lines().any(|l| l == "step: (none)"), "{body}");
+}
+
+#[test]
+fn red_issue_body_says_none_for_a_blank_step_name() {
+    let fake = FakeGithub::start();
+    {
+        let mut s = fake.state.lock().unwrap();
+        s.verdict_runs.insert(9, common::fake::verdict_run_json(9));
+        s.verdict_jobs.insert(
+            (9, 1),
+            json!([{"name": "ci", "steps": [{"name": " \u{200b} ", "conclusion": "failure"}]}]),
+        );
+    }
+    let (code, v) = health(&fake, "failure");
+    assert_eq!(code, 0, "{v}");
+    let red = issues_with(&fake, "bosun:main-red");
+    let body = fake.issue_state(red[0]).body;
+    assert!(body.lines().any(|l| l == "job: `ci`"), "{body}");
+    assert!(body.lines().any(|l| l == "step: (none)"), "{body}");
+}
