@@ -69,3 +69,15 @@ fn the_pack_carries_a_fail_safe_verdict_skeleton() {
     let text = v["data"]["instructions"].as_str().unwrap();
     assert!(text.contains("Start from `verdict_skeleton`"), "{text}");
 }
+
+#[test]
+fn instructions_name_the_merge_threshold_and_the_relay() {
+    let fake = setup();
+    fake.pull_file(42, "src/a.rs", "added", 5, 0, Some("@@ a"));
+    let (code, v) = run(&fake, "s", T0, &["review-pack", "42"]);
+    assert_eq!(code, 0, "{v}");
+    let text = v["data"]["instructions"].as_str().unwrap();
+    assert!(text.contains("0.9") && text.contains("merge"), "{text}");
+    assert!(!text.contains("to a file"), "{text}");
+    assert!(text.contains("bosun verdict comment --from -"), "{text}");
+}

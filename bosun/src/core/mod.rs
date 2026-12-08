@@ -11,6 +11,7 @@ pub mod budget;
 pub mod budget_report;
 pub mod carry;
 pub mod checks;
+pub mod ci_class;
 pub mod ci_minutes;
 pub mod cost;
 pub mod digest;

@@ -21,3 +21,9 @@ Check, in order:
 
 Report in at most 15 lines: verdict (approve / changes needed), then numbered findings, each
 `severity · path:line · problem · fix`. No praise, no restating the diff.
+
+Review pack mode: when your input is a review pack JSON (from `bosun review-pack`), your final
+message is only the verdict JSON, started from the pack's `verdict_skeleton` with `chunks_reviewed`
+filled. Approve at confidence 0.9 or more, otherwise request changes (a repo with
+`verdicts_needed = 1` merges only at 0.9). Never post it and never use another session id: the
+orchestrator relays it with `bosun verdict comment --from -`.

@@ -45,14 +45,58 @@ fn is_trust_root(path: &str) -> bool {
     !quorum_trust_paths(&[(path, None)], &["bosun".to_string()]).is_empty()
 }
 
+/// Build output and dependency folders no walk descends into.
+fn skipped(name: &str) -> bool {
+    matches!(name, "node_modules" | "target" | ".git" | "dist")
+}
+
+/// Repo-relative path of every file git sees below the root (tracked, plus untracked and not
+/// ignored), sorted; `None` when the root is no git checkout or git fails (missing, non-zero).
+fn git_files() -> Option<Vec<String>> {
+    let root = root();
+    if !root.join(".git").exists() {
+        return None;
+    }
+    let out = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["ls-files", "-co", "--exclude-standard", "-z"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut files: Vec<String> = out
+        .stdout
+        .split(|b| *b == 0)
+        .filter(|p| !p.is_empty())
+        .map(|p| String::from_utf8_lossy(p).to_string())
+        // The same folders and file kinds as the disk walk (a deleted tracked file is no file).
+        .filter(|p| !p.split('/').any(skipped))
+        .filter(|p| fs::symlink_metadata(root.join(p)).is_ok_and(|m| m.is_file()))
+        .collect();
+    files.sort();
+    files.dedup();
+    Some(files)
+}
+
 /// Repo-relative path of every file below the repo root whose name matches `keep`, skipping
-/// build output and dependency folders.
+/// build output and dependency folders. Lists through git (so a git-ignored file, such as a
+/// local `target/release/bosun`, never changes a result) and falls back to the disk when git
+/// cannot.
 fn walk(keep: &dyn Fn(&str) -> bool) -> Vec<String> {
+    match git_files() {
+        Some(files) => files.into_iter().filter(|p| keep(p)).collect(),
+        None => walk_disk(keep),
+    }
+}
+
+fn walk_disk(keep: &dyn Fn(&str) -> bool) -> Vec<String> {
     fn go(dir: &Path, rel: &str, keep: &dyn Fn(&str) -> bool, out: &mut Vec<String>) {
         let Ok(rd) = fs::read_dir(dir) else { return };
         for e in rd.flatten() {
             let name = e.file_name().to_string_lossy().to_string();
-            if matches!(name.as_str(), "node_modules" | "target" | ".git" | "dist") {
+            if skipped(&name) {
                 continue;
             }
             let r = if rel.is_empty() {
@@ -96,8 +140,25 @@ fn join(base: &str, rel: &str) -> String {
     }
 }
 
+thread_local! {
+    /// `git_files` of the last root asked, so `is_file` runs git once per root and thread.
+    static GIT_FILES: std::cell::RefCell<Option<(PathBuf, Option<Vec<String>>)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A file git sees (the same list as [`walk`]), so a git-ignored local file such as
+/// `target/release/bosun` is no workflow input; the disk when git cannot list.
 fn is_file(rel: &str) -> bool {
-    root().join(rel).is_file()
+    let root = root();
+    let listed = GIT_FILES.with(|c| {
+        let mut c = c.borrow_mut();
+        if c.as_ref().is_none_or(|(r, _)| *r != root) {
+            *c = Some((root.clone(), git_files()));
+        }
+        c.as_ref()
+            .and_then(|(_, f)| f.as_ref())
+            .map(|f| f.binary_search(&norm(rel)).is_ok())
+    });
+    listed.unwrap_or_else(|| root.join(rel).is_file())
 }
 
 const ROOT_MARK: &str = "@root@";
@@ -1792,4 +1853,63 @@ fn script_vars_resolves_a_root_variable() {
         assert!(!got.contains("BASH_SOURCE"), "{s}: {got}");
         assert!(got.contains(known), "{s}: no {known}");
     }
+}
+
+/// `walk` lists what git sees (tracked plus untracked-not-ignored), so a git-ignored file (a local
+/// `target/release/bosun`, a `*.local.sh`) never changes a result; without a repo it is the disk walk.
+#[test]
+fn walk_lists_through_git_and_falls_back_to_the_disk() {
+    let git = |dir: &Path, args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir)
+            .args(args)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .output()
+            .expect("git runs");
+        assert!(out.status.success(), "git {args:?}: {out:?}");
+    };
+    let put = |dir: &Path, rel: &str, body: &str| {
+        let p = dir.join(rel);
+        fs::create_dir_all(p.parent().unwrap()).unwrap();
+        fs::write(p, body).unwrap();
+    };
+    let fill = |dir: &Path| {
+        put(dir, ".gitignore", "target/\n*.local.sh\n");
+        put(dir, "target/release/bosun", "bin");
+        put(dir, ".claude/new-hook.sh", "#!/bin/sh\n");
+        put(dir, ".claude/x.local.sh", "#!/bin/sh\n");
+        put(dir, "a/tracked.txt", "t");
+    };
+    // A repo: the ignored files are not listed, the untracked hook is.
+    let repo = tempfile::tempdir().unwrap();
+    git(repo.path(), &["init", "-q"]);
+    fill(repo.path());
+    git(repo.path(), &["add", "a/tracked.txt"]);
+    let got = with_root(repo.path(), || walk(&|_| true));
+    assert_eq!(got, [".claude/new-hook.sh", ".gitignore", "a/tracked.txt"]);
+    // A workflow input is checked with `is_file`: an ignored file there is no file either.
+    let seen = with_root(repo.path(), || {
+        (
+            is_file("target/release/bosun"),
+            is_file(".claude/x.local.sh"),
+            is_file(".claude/new-hook.sh"),
+            is_file("./a/../a/tracked.txt"),
+        )
+    });
+    assert_eq!(seen, (false, false, true, true));
+    // No `.git`: the disk walk (which skips `target` but knows no ignore file).
+    let plain = tempfile::tempdir().unwrap();
+    fill(plain.path());
+    let got = with_root(plain.path(), || walk(&|_| true));
+    assert_eq!(
+        got,
+        [
+            ".claude/new-hook.sh",
+            ".claude/x.local.sh",
+            ".gitignore",
+            "a/tracked.txt"
+        ]
+    );
 }

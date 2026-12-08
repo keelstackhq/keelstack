@@ -17,11 +17,17 @@ use crate::ctx::Origin;
 use crate::gates::main_open::judge_local;
 use crate::github::{Github, Pull};
 use crate::output::{BosunError, CmdResult, Exit, Outcome};
+use crate::time::Timestamp;
+
+/// All GitHub calls of one `bosun merge` may take this long (the default is 120 s).
+const MERGE_BUDGET_SECS: u64 = 300;
 
 pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
     crate::ctx::trusted_identity()?;
     let app = App::load(dir)?;
     let gh = app.gh.as_ref();
+    // The gates and the merge make many calls: the 120 s default budget is too short here.
+    gh.set_budget(Some(MERGE_BUDGET_SECS));
     let pr = args.pr;
     kill_switch(gh)?;
     let session = &app.ctx.session;
@@ -34,9 +40,25 @@ pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
         || child
         || !is_orchestrator(&members, session, app.ctx.now)
     {
+        // A root session (no parent, not spawned) whose record merely lapsed rejoins; anything
+        // else hands the PR to the orchestrator.
+        let lapsed_root = app.ctx.origin != Origin::Spawned
+            && !child
+            && !is_orchestrator(&members, session, app.ctx.now)
+            && is_orchestrator(&members, session, Timestamp(i64::MIN));
+        if lapsed_root {
+            return Err(BosunError::needs_human(
+                format!(
+                    "the registry record of session {} expired; only an orchestrator merges (spec D13)",
+                    crate::core::text::inert(session, 80)
+                ),
+                format!("run `bosun join` to renew the record, then rerun `bosun merge {pr}`"),
+            ));
+        }
         return Err(BosunError::needs_human(
             format!(
-                "session {session} is not an orchestrator in the registry; only an orchestrator merges (spec D13)"
+                "session {} is not an orchestrator in the registry; only an orchestrator merges (spec D13)",
+                crate::core::text::inert(session, 80)
             ),
             format!(
                 "hand PR #{pr} to the orchestrator with `bosun handoff-pr`; it runs `bosun merge {pr}`"
