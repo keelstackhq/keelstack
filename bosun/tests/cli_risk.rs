@@ -485,3 +485,100 @@ fn an_approval_written_through_an_app_or_without_the_app_field_does_not_count() 
     fake.comment_by(1, "ada", &format!("/bosun approve {HEAD40}"));
     assert_eq!(check(&fake).0, 0, "a plain user token counts");
 }
+
+/// The summary of the last `risk-check` check run on the head.
+fn run_summary(fake: &FakeGithub) -> String {
+    fake.check_runs_of(HEAD)
+        .iter()
+        .rev()
+        .find(|r| r["name"] == "risk-check")
+        .expect("a risk-check check run")["output"]["summary"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+fn check_with_run(fake: &FakeGithub) -> (i32, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".bosun")).unwrap();
+    std::fs::write(
+        dir.path().join(".bosun/bosun.toml"),
+        "[checks]\nmode = \"dual\"\napp_id = 4242\napp_slug = \"keelstackhq-bosun-gate\"\n",
+    )
+    .unwrap();
+    let out = common::bosun()
+        .env("BOSUN_GITHUB_API", fake.url())
+        .env("BOSUN_SESSION", "session_test")
+        .env("BOSUN_NOW", NOW)
+        .env("BOSUN_APP_TOKEN", "app-token-canary")
+        .arg("-C")
+        .arg(dir.path())
+        .args(["risk-check", "1"])
+        .output()
+        .unwrap();
+    (out.status.code().unwrap(), common::one_object(&out.stdout))
+}
+
+#[test]
+fn summary_shows_why_and_evidence_per_rule() {
+    let fake = pr("");
+    fake.pull_file(
+        1,
+        ".github/workflows/x.yml",
+        "modified",
+        1,
+        0,
+        Some(&plus("x")),
+    );
+    let (_, v) = check_with_run(&fake);
+    assert!(rule_ids(&v).contains(&"R-ci".to_string()), "{v}");
+    let s = run_summary(&fake);
+    assert!(s.contains("R-ci"), "{s}");
+    assert!(s.contains("CI decides what is verified."), "{s}");
+    assert!(s.contains("`.github/workflows/x.yml`"), "{s}");
+}
+
+#[test]
+fn summary_keeps_hostile_paths_inside_a_code_span() {
+    let fake = pr("");
+    let name = ".github/workflows/a`b @owner [x](y).yml";
+    fake.pull_file(1, name, "modified", 1, 0, Some(&plus("x")));
+    let (_, v) = check_with_run(&fake);
+    assert!(rule_ids(&v).contains(&"R-ci".to_string()), "{v}");
+    let s = run_summary(&fake);
+    assert!(
+        s.contains("`.github/workflows/aˋb @owner [x](y).yml`"),
+        "{s}"
+    );
+    for line in s.lines() {
+        assert_eq!(line.matches('`').count() % 2, 0, "unbalanced: {line}");
+    }
+    // The only `@owner` is inside a code span.
+    let outside: String = s.split('`').step_by(2).collect::<Vec<_>>().join("");
+    assert!(!outside.contains("@owner"), "{s}");
+}
+
+#[test]
+fn summary_lists_five_paths_and_counts_the_rest() {
+    let fake = pr("");
+    for i in 1..=8 {
+        fake.pull_file(
+            1,
+            &format!(".github/workflows/w{i}.yml"),
+            "modified",
+            1,
+            0,
+            Some(&plus("x")),
+        );
+    }
+    let (_, v) = check_with_run(&fake);
+    assert!(rule_ids(&v).contains(&"R-ci".to_string()), "{v}");
+    let s = run_summary(&fake);
+    let line = s
+        .lines()
+        .find(|l| l.contains("R-ci"))
+        .map(|_| s.as_str())
+        .unwrap();
+    assert_eq!(line.matches(".github/workflows/w").count(), 5, "{s}");
+    assert!(s.contains("+3 more"), "{s}");
+}

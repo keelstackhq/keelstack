@@ -932,7 +932,26 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     };
     let description = format!("{description}{}", view.status_suffix());
     let state = if passed { "success" } else { "failure" };
-    let rules: Vec<String> = matches.iter().map(|m| format!("- {}", m.rule)).collect();
+    let rules: Vec<String> = matches
+        .iter()
+        .map(|m| {
+            let mut line = format!("- {}", m.rule);
+            let why = crate::core::text::inert(&m.why, 200);
+            if !why.is_empty() {
+                line.push_str(&format!(": {why}"));
+            }
+            for e in m.evidence.iter().take(5) {
+                let e = crate::core::text::inert(e.strip_prefix("path ").unwrap_or(e), 200);
+                if !e.is_empty() {
+                    line.push_str(&format!("\n  - {e}"));
+                }
+            }
+            if m.evidence.len() > 5 {
+                line.push_str(&format!("\n  - +{} more", m.evidence.len() - 5));
+            }
+            line
+        })
+        .collect();
     let summary = format!("{description}\n\nMatched rules:\n{}", rules.join("\n"));
     w.post_full(head, CONTEXT, state, &description, &summary)?;
     // After the check is posted, and never an error: a doubt or a failed read is no carry.
