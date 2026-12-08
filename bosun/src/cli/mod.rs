@@ -24,6 +24,7 @@ pub mod handoff_pr;
 pub mod heal;
 pub mod heartbeat;
 pub mod hold;
+pub mod inbox;
 pub mod init;
 pub mod intake;
 pub mod intake_file;
@@ -124,6 +125,7 @@ impl Cli {
         match &mut self.command {
             Command::Doctor(a) => a.full = true,
             Command::Progress(a) => a.full = true,
+            Command::Wait(a) => a.full = true,
             Command::Plan(p) => match p {
                 PlanCmd::Import(a) => a.full = true,
                 PlanCmd::Amend(a) => a.full = true,
@@ -190,6 +192,8 @@ pub enum Command {
     Heal(HealArgs),
     /// The owner's daily digest; `--answer` parses the owner's reply into approvals.
     Digest(DigestArgs),
+    /// What waits on whom (owner, ci, reviewer, agent): read-only rows `{who, what, ref, age_hours, why, do}`.
+    Inbox(InboxArgs),
     /// Red-CI rate, lead time, cost and owner touches over the last N days.
     Metrics(MetricsArgs),
     /// Ask the owner a question on an issue (sets needs-human).
@@ -294,6 +298,7 @@ pub const COMMANDS: &[&str] = &[
     "mode",
     "heal",
     "digest",
+    "inbox",
     "metrics",
     "ask",
     "hold",
@@ -327,6 +332,12 @@ pub const COMMANDS: &[&str] = &[
     "migrate",
     "setup-snippet",
     "schema",
+    "enforcement",
+    "followups",
+    "keygen",
+    "merge",
+    "owners",
+    "rules",
 ];
 
 impl Command {
@@ -362,6 +373,7 @@ impl Command {
             Command::Rules(_) => "rules",
             Command::Heal(_) => "heal",
             Command::Digest(_) => "digest",
+            Command::Inbox(_) => "inbox",
             Command::Metrics(_) => "metrics",
             Command::Ask(_) => "ask",
             Command::Hold(_) => "hold",
@@ -573,6 +585,16 @@ pub struct DigestArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct InboxArgs {
+    /// Only the rows an `owner` acts on, or the rest (`agent`: everything that is not the owner's).
+    #[arg(long = "for", value_name = "WHO", value_parser = ["owner", "agent"])]
+    pub for_who: Option<String>,
+    /// Also print the rows as a markdown table in `data.md`, one line per row.
+    #[arg(long)]
+    pub md: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct MetricsArgs {
     /// The window in days.
     #[arg(long, default_value_t = 30)]
@@ -605,6 +627,9 @@ pub struct WaitArgs {
     /// Read the current state once and return at once (a status check; same as `--timeout 0`).
     #[arg(long, conflicts_with = "timeout")]
     pub once: bool,
+    /// Set from the global `--full`: `--once` prints the full check map.
+    #[arg(skip)]
+    pub full: bool,
 }
 
 #[derive(Debug, Args)]

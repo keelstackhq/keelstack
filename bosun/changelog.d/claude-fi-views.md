@@ -1,0 +1,1 @@
+- `bosun inbox`: one read-only list of what waits on whom (owner, ci, reviewer, agent), with `--for` and `--md`.

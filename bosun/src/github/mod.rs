@@ -213,6 +213,16 @@ pub trait Github {
     /// The workflow runs of `sha` (`GET /actions/runs?head_sha=`, every page), each with its
     /// workflow file (`path`) and event, newest first as GitHub lists them.
     fn workflow_runs_of(&self, sha: &str) -> Result<Vec<ShaRun>>;
+    /// The runs GitHub says wait (`GET /actions/runs?status=waiting`, every page), for example
+    /// on an environment's required reviewers. The default knows none.
+    fn waiting_runs(&self) -> Result<Vec<ShaRun>> {
+        Ok(Vec::new())
+    }
+    /// The environments run `id` waits on (`GET /actions/runs/{id}/pending_deployments`);
+    /// `None` when that is unknown (the read failed or this client cannot read it).
+    fn pending_deployments(&self, _id: u64) -> Result<Option<Vec<String>>> {
+        Ok(None)
+    }
     /// The jobs of run `id`'s latest attempt (`GET /actions/runs/{id}/jobs`, every page).
     fn run_jobs(&self, id: u64) -> Result<Vec<Job>>;
     /// The repository name this client talks to.
@@ -1293,6 +1303,27 @@ impl Github for LiveGithub {
             "workflow run",
             self.http.get_all_in(&path, "workflow_runs")?,
         )
+    }
+
+    fn waiting_runs(&self) -> Result<Vec<ShaRun>> {
+        let path = self.path("/actions/runs?status=waiting&per_page=100");
+        self.parse_all(
+            "workflow run",
+            self.http.get_all_in(&path, "workflow_runs")?,
+        )
+    }
+
+    fn pending_deployments(&self, id: u64) -> Result<Option<Vec<String>>> {
+        let path = self.path(&format!("/actions/runs/{id}/pending_deployments"));
+        let Ok(Ok(Some(v))) = self.http.get_json_or_forbidden(&path) else {
+            return Ok(None);
+        };
+        Ok(v.as_array().map(|items| {
+            items
+                .iter()
+                .filter_map(|i| i["environment"]["name"].as_str().map(String::from))
+                .collect()
+        }))
     }
 
     fn run_jobs(&self, id: u64) -> Result<Vec<Job>> {

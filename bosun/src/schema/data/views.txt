@@ -1,14 +1,19 @@
-wait = {changed: bool, polls: int, before: {..}, after: {..}, heartbeat: {beats: int,
+wait = {changed: bool, polls: int, before: {checks?: str | {ok: int, failing: [str],
+    pending: [str]} | {[str]: str | null}, ..}, after: {..}, heartbeat: {beats: int,
     error: str | null, leases: [int], left: [str], reaped: [{issue: int, session: str}],
     registry: bool}};
 status = {repo: str, session: str, origin: str, halted: bool, integrity: str,
     integrity_reason?: str, main_red: int | null, process_red: int | null,
-    issues_by_state: {[str]: int}, leases: [{issue: int, expires: str, session: str,
+    issues_by_state: {[str]: int},
+    bot_issues: [{label: str, count: int, oldest_days: int}],
+    stale_ready: {count: int, oldest_days: int}, leases: [{issue: int, expires: str, session: str,
     touch: [str]}], live_sessions: [{session: str, origin: str, area: str | null, depth: int,
     expires: str}], budget_pct: num, daily_usd: num, spend_today_usd: num,
     budget_feature?: [{epic: int, spent_usd: num, budget_usd: num, level: str,
     raise_room_usd?: int}], budget_skipped?: [{epic: int | null, error: str}],
     archive_error?: str};
+inbox = {rows: [{who: str, what: str, ref: str, age_hours: int | null, why: str, do: str}],
+    skipped: [{pr: int | null, why: str}], md?: str};
 digest = {summary: {since: str, merged: [{pr: int, title: str, merged_at: str | null}],
     released: [{tag: str, published_at: str | null}], blocked: [{pr?: int, issue?: int, title: str, rules?: [str]}]},
     message_id: str, message: str, header: str, items: [{pr: int, head_sha: str,

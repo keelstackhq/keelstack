@@ -541,6 +541,40 @@ pub fn active_issues_blocking(gh: &dyn Github) -> Result<Vec<(Issue, Vec<Note>)>
     active_issues_with(gh, blocking_notes)
 }
 
+/// Every open issue (never a pull request) from one paged read, grouped by task state.
+pub struct OpenIssues {
+    /// All open issues, as listed.
+    pub all: Vec<Issue>,
+    /// Issues per state in `State::ALL` order; an issue with several state labels is in the
+    /// first of them only, one with none is in no group.
+    pub by_state: Vec<(State, Vec<Issue>)>,
+}
+
+impl OpenIssues {
+    /// The first open issue that has `label`.
+    pub fn with_label(&self, label: &str) -> Option<&Issue> {
+        self.all
+            .iter()
+            .find(|i| i.labels.iter().any(|l| l == label))
+    }
+}
+
+/// One `GET /issues?state=open` read for `status`; see [`OpenIssues`]. [`active_issues`] and its
+/// kin keep their own per-state reads.
+pub fn open_issues_grouped(gh: &dyn Github) -> Result<OpenIssues> {
+    let all = gh.list_issues(&[], IssueState::Open)?;
+    let mut by_state: Vec<(State, Vec<Issue>)> =
+        State::ALL.into_iter().map(|s| (s, Vec::new())).collect();
+    for issue in &all {
+        if let Some(st) = state_of(&issue.labels)
+            && let Some((_, group)) = by_state.iter_mut().find(|(s, _)| *s == st)
+        {
+            group.push(issue.clone());
+        }
+    }
+    Ok(OpenIssues { all, by_state })
+}
+
 fn active_issues_with(
     gh: &dyn Github,
     read: fn(&dyn Github, u64) -> Result<Vec<Note>>,

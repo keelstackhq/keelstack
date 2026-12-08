@@ -11,6 +11,7 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(err) => return usage_error(&err),
     };
+    bosun::github::http::set_verbose(cli.verbose);
     let command = cli.command.name();
     // Hooks print their own protocol output; no envelope.
     let is_hook = matches!(cli.command, bosun::Command::Hook(_));
