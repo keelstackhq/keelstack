@@ -596,6 +596,12 @@ pub struct ShaRun {
     pub status: String,
     #[serde(default, deserialize_with = "text_or_empty")]
     pub html_url: String,
+    /// The workflow's display name (`name`); untrusted text.
+    #[serde(default, deserialize_with = "text_or_empty")]
+    pub name: String,
+    /// How a completed run ended (`conclusion`, e.g. `startup_failure`); empty while it runs.
+    #[serde(default, deserialize_with = "text_or_empty")]
+    pub conclusion: String,
     /// The pull requests GitHub ties the run to (`pull_requests`: number and base ref); empty
     /// for a fork's run or a push.
     #[serde(default)]

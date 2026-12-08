@@ -476,6 +476,7 @@ mod tests {
                     git_ref: "main".into(),
                 },
             }],
+            ..ShaRun::default()
         }
     }
 

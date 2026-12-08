@@ -106,7 +106,7 @@ const LIST_HINT: &str = "the owner approves with their own `/bosun approve <sha>
 #[derive(Default)]
 pub(crate) struct Board {
     pub(crate) ready: Vec<Ready>,
-    waiting: Vec<(u64, &'static str)>,
+    waiting: Vec<(u64, String)>,
     /// Waiting PRs whose dismissed withdrawal a fresh `bosun approve` comment ends: (pr, head, base).
     dismissed: Vec<(u64, String, String)>,
     /// What a tokenless listing could not read: (pr, or `None` for the PR list; why).
@@ -121,12 +121,36 @@ fn hold(gh: &dyn Github, p: &Pull, board: &mut Board) -> Result<bool> {
     let Some((why, by_comment)) = withdrawn(gh, p)? else {
         return Ok(false);
     };
-    board.waiting.push((p.number, why));
+    board.waiting.push((p.number, why.to_string()));
     if by_comment {
         let (head, base) = (p.head_sha.clone(), p.base_sha.clone());
         board.dismissed.push((p.number, head, base));
     }
     Ok(true)
+}
+
+/// `why`, plus the workflows that ended with `startup_failure` on `p`'s head (GitHub ends a
+/// `pull_request_target` run that way when an Actions policy does not allow it). A failed runs
+/// read leaves `why` as it is.
+fn startup_why(gh: &dyn Github, p: &Pull, why: &str) -> String {
+    let Ok(runs) = gh.workflow_runs_of(&p.head_sha) else {
+        return why.to_string();
+    };
+    let mut names: Vec<String> = (runs.iter())
+        .filter(|r| r.head_sha == p.head_sha && r.conclusion == "startup_failure")
+        .map(|r| {
+            let name = if r.name.is_empty() { &r.path } else { &r.name };
+            crate::core::text::inert(name, 80)
+        })
+        .collect();
+    names.dedup();
+    if names.is_empty() {
+        return why.to_string();
+    }
+    format!(
+        "{why}; workflow {} had `startup_failure` on this head: the owner checks Settings > Actions > General > Policies (allow pull_request_target runs)",
+        names.join(", ")
+    )
 }
 
 /// The open PRs whose risk-check waits for an owner, split into ready and waiting, by number.
@@ -236,7 +260,7 @@ fn board_of(gh: &dyn Github, ctx: &Ctx, pulls: Vec<Pull>) -> Result<Board> {
             .collect();
         match readiness(&statuses, &runs) {
             Readiness::NotWaiting => {}
-            Readiness::Waiting(why) => board.waiting.push((p.number, why)),
+            Readiness::Waiting(why) => board.waiting.push((p.number, startup_why(gh, &p, why))),
             Readiness::Ready(_) if hold(gh, &p, &mut board)? => {}
             Readiness::Ready(risk) => board.ready.push(Ready {
                 verdict: (statuses.iter())
@@ -570,7 +594,7 @@ fn ready_json(
 /// Why `n` is not in the ready list.
 fn why_not(gh: &dyn Github, b: &Board, n: u64) -> Result<String> {
     if let Some((_, why)) = b.waiting.iter().find(|(pr, _)| *pr == n) {
-        return Ok((*why).to_string());
+        return Ok(why.clone());
     }
     Ok(match gh.get_pull(n)? {
         None => "not found".into(),
