@@ -17,9 +17,10 @@ guard hook blocks agent writes to both and a change to it needs the owner's appr
 
 Human steps before the first release (`release.yml`, hoist):
 
-- Create the `splice-bot` and `release-pr` environments (Settings → Environments) with Deployment
-  branches = Selected → `main` BEFORE moving `SPLICE_BOT_TOKEN` / `HOIST_RELEASE_TOKEN` into them
-  (a first run auto-creates an unprotected environment); delete any repository-level copies.
+- Run `hoist apply`: it creates the `splice-bot` and `release-pr` environments with a `main`
+  branch policy. Do this BEFORE moving `SPLICE_BOT_TOKEN` / `HOIST_RELEASE_TOKEN` into them
+  (a first run of a workflow auto-creates an unprotected environment); delete any
+  repository-level copies.
 - Remove `publish = false` from each crate to release, add its `[publish]` table to
   `crates/<name>/hoist.toml`, and set a license.
 - `hoist apply --area release` (creates the `release` environment), then set the repository

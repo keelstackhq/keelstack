@@ -143,6 +143,7 @@ Every command accepts `--json` and then prints exactly one JSON object to stdout
 Exit codes: 0 ok, 1 drift/conflict/update available (`check`), 2 usage error, 3 template error.
 `splice pieces --json` adds `"pieces": [{"id", "description", "base", "multiple", "default_name", "requires", "vars": [{"name", "prompt", "default"}]}]`
 and `"template": {"name", "version", "vars": [{"name", "prompt", "default"}]}`; other commands omit both keys.
+`splice diff --json` adds `"migrations": ["<semver>", …]` (the migrations `update` would run, oldest first; omitted when none). Their `[[remove]]` paths appear in `changes` as `delete` (or `skip` when edited). The exit code is unchanged.
 
 ## 9. Clarifications (binding, both repos)
 

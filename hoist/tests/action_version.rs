@@ -81,3 +81,23 @@ fn this_checkout_reads_the_lockstep_version() {
         assert_eq!(read_version(a, &root), env!("CARGO_PKG_VERSION"), "{a}");
     }
 }
+
+#[test]
+fn release_action_warns_when_sha256_is_empty_and_still_verifies_when_given() {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("release/action.yml");
+    let a: Value = yaml_serde::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let run = a["runs"]["steps"][0]["run"].as_str().unwrap();
+    let warn = run
+        .lines()
+        .position(|l| l.contains("::warning::") && l.contains("sha256"))
+        .expect("a ::warning:: about the missing sha256 input");
+    let empty = run
+        .lines()
+        .position(|l| l.contains("-z \"$INPUT_SHA256\""))
+        .expect("a branch for the empty sha256 input");
+    assert!(empty < warn, "the warning sits in the empty-input branch");
+    assert!(
+        run.contains("-n \"$INPUT_SHA256\"") && run.contains("the sha256 input does not match"),
+        "the non-empty branch still verifies"
+    );
+}

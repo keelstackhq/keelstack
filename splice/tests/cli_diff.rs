@@ -292,3 +292,59 @@ fn diff_ref_matches_update_ref() {
         .assert()
         .code(2);
 }
+
+#[test]
+fn diff_json_lists_the_migrations_update_would_run() {
+    let tpl = template_repo(&["v1", "v2"]);
+    let repo = edited_repo(&tpl);
+    let out = splice_cmd()
+        .current_dir(repo.path())
+        .args(["diff", "--json"])
+        .assert()
+        .code(0)
+        .get_output()
+        .stdout
+        .clone();
+    let v = json(&out);
+    assert_eq!(v["migrations"], serde_json::json!(["2.0.0"]), "{v}");
+    assert_eq!(porcelain(&repo), "");
+    // `update` runs the same list; its JSON has no such key (an added key on diff only).
+    let upd = splice_cmd()
+        .current_dir(repo.path())
+        .args(["update", "--json", "--yes"])
+        .output()
+        .unwrap();
+    assert!(json(&upd.stdout).get("migrations").is_none());
+}
+
+#[test]
+fn diff_json_without_migrations_omits_the_key() {
+    let tpl = template_repo(&["v1"]);
+    let repo = tempfile::tempdir().unwrap();
+    splice_cmd()
+        .args([
+            "new",
+            tpl.path().to_str().unwrap(),
+            repo.path().to_str().unwrap(),
+        ])
+        .args([
+            "--ref",
+            "v1.0.0",
+            "--data",
+            "project=demo",
+            "--yes",
+            "--json",
+        ])
+        .assert()
+        .success();
+    commit_all(repo.path());
+    let out = splice_cmd()
+        .current_dir(repo.path())
+        .args(["diff", "--json"])
+        .assert()
+        .code(0)
+        .get_output()
+        .stdout
+        .clone();
+    assert!(json(&out).get("migrations").is_none());
+}
