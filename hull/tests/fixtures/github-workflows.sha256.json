@@ -18,14 +18,14 @@
   },
   "rust": {
     "advisories.yml": "540ff43beab9c70b69f9eff791432abc8fc7896e511d6d7524b59a28fafa7be8",
-    "ci.yml": "3ef1e9e7e1bf3567be5c7f32de03e3f0997c89979493248490ecefb7b49f8df6",
+    "ci.yml": "77baadc8150d061d786838218253e72e300ffac79d0e76714601d68f209cacca",
     "release.yml": "b2ca8634f305b44b1749c44c8427d739b15338e54108852a53d796a6e043bdbb",
     "splice.yml": "bb3a397e74d5bdd59e303aa076ac57c8354c3ce3b195b68bea44a108c26e2b5f",
     "system-check.yml": "393b313665593be6733f1ef678297e579a80bcf3890bcdbfcac3b4f1bba89ea4"
   },
   "rust-circleci": {
     "advisories.yml": "540ff43beab9c70b69f9eff791432abc8fc7896e511d6d7524b59a28fafa7be8",
-    "ci.yml": "3ef1e9e7e1bf3567be5c7f32de03e3f0997c89979493248490ecefb7b49f8df6",
+    "ci.yml": "77baadc8150d061d786838218253e72e300ffac79d0e76714601d68f209cacca",
     "release.yml": "b2ca8634f305b44b1749c44c8427d739b15338e54108852a53d796a6e043bdbb",
     "splice.yml": "bb3a397e74d5bdd59e303aa076ac57c8354c3ce3b195b68bea44a108c26e2b5f",
     "system-check.yml": "393b313665593be6733f1ef678297e579a80bcf3890bcdbfcac3b4f1bba89ea4"

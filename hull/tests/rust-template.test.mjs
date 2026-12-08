@@ -139,6 +139,8 @@ test("ci.yml: one job + ci-ok, every later step checks skip, no Node setup, no p
     "reopened",
     "ready_for_review",
   ]);
+  // A cold build (a Cargo.lock change) plus the rust-cache save does not fit in 10 minutes.
+  assert.equal(wf.jobs.ci["timeout-minutes"], 15);
   const steps = wf.jobs.ci.steps;
   const checkout = steps.find((s) => s.uses?.startsWith("actions/checkout"));
   assert.equal(checkout.with["fetch-depth"], 0);
