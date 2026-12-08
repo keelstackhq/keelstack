@@ -7,7 +7,8 @@ use serde_json::json;
 
 use super::budget::{feature_levels, knob_from_default};
 use crate::app::{
-    App, Result, active_issues, halt_reason, limits_from_default, main_red, trusted_notes,
+    App, MAIN_RED_LABEL, Result, active_issues, halt_reason, limits_from_default,
+    open_issues_grouped, trusted_notes,
 };
 use crate::core::handoff::{children_of, finished_children};
 use crate::core::lease::{live_leases, members, orchestrator_of};
@@ -18,7 +19,7 @@ use crate::gates::integrity::reduced_reason;
 use crate::github::{Github, IssueState};
 use crate::output::{CmdResult, Outcome};
 use crate::registry;
-use crate::time::Timestamp;
+use crate::time::{Timestamp, parse_rfc3339};
 
 pub const PROCESS_RED_LABEL: &str = "bosun:process-red";
 
@@ -30,6 +31,24 @@ pub fn process_red(gh: &dyn Github) -> Result<Option<u64>> {
         .map(|i| i.number))
 }
 
+/// Labels of the issues bosun files itself; `status` counts them with their age.
+pub(crate) const BOT_LABELS: [&str; 3] = ["bosun:process-fix", "bosun:fix-task", "bosun:lesson"];
+
+pub(crate) fn has(issue: &crate::github::Issue, label: &str) -> bool {
+    issue.labels.iter().any(|l| l == label)
+}
+
+/// Whole days since each issue last changed. The issue type carries no creation time, so this
+/// is `updated_at`; one with no time counts as 0.
+pub(crate) fn ages_days<'a>(
+    issues: impl Iterator<Item = &'a crate::github::Issue>,
+    now: Timestamp,
+) -> Vec<i64> {
+    issues
+        .map(|i| parse_rfc3339(&i.updated_at).map_or(0, |t| (now.0 - t.0).max(0) / 86_400))
+        .collect()
+}
+
 pub fn run(dir: Option<&Path>) -> CmdResult {
     let app = App::load(dir)?;
     let (gh, ctx) = (app.gh.as_ref(), &app.ctx);
@@ -37,7 +56,10 @@ pub fn run(dir: Option<&Path>) -> CmdResult {
 
     // An unreadable kill switch halts work commands, so it shows as halted.
     let halted = !matches!(halt_reason(gh), Ok(None));
-    let process_red = process_red(gh)?;
+    // One paged read of the open issues serves the state counts, the leases, main-red,
+    // process-red and the bot counts (the halt read above stays its own).
+    let open = open_issues_grouped(gh)?;
+    let process_red = open.with_label(PROCESS_RED_LABEL).map(|i| i.number);
 
     let (mut sessions, mut spend) = (Vec::new(), 0.0);
     if let Some((_, notes)) = registry::load(gh)? {
@@ -50,10 +72,17 @@ pub fn run(dir: Option<&Path>) -> CmdResult {
         spend = spend_total_today(&registry::trusted_spend_notes(gh)?, now.day_start());
     }
 
-    let held: Vec<_> = active_issues(gh)?
-        .into_iter()
-        .map(|(i, notes)| (i.number, notes))
+    let mut active: Vec<&crate::github::Issue> = open
+        .by_state
+        .iter()
+        .filter(|(st, _)| st.is_active())
+        .flat_map(|(_, group)| group)
         .collect();
+    active.sort_by_key(|i| i.number);
+    let mut held = Vec::new();
+    for i in active {
+        held.push((i.number, trusted_notes(gh, i.number)?));
+    }
     let leases: Vec<_> = live_leases(&held, now)
         .into_iter()
         .map(|l| {
@@ -63,12 +92,28 @@ pub fn run(dir: Option<&Path>) -> CmdResult {
         .collect();
 
     let mut by_state = BTreeMap::new();
-    for st in State::ALL {
-        let n = gh.list_issues(&[&st.label()], IssueState::Open)?.len();
-        if n > 0 {
-            by_state.insert(st.name(), n);
+    for (st, group) in &open.by_state {
+        if !group.is_empty() {
+            by_state.insert(st.name(), group.len());
         }
     }
+    let bot_issues: Vec<_> = BOT_LABELS
+        .iter()
+        .filter_map(|label| {
+            let ages = ages_days(open.all.iter().filter(|i| has(i, label)), now);
+            (!ages.is_empty()).then(|| {
+                json!({"label": label, "count": ages.len(),
+                "oldest_days": ages.iter().max().copied().unwrap_or(0)})
+            })
+        })
+        .collect();
+    let ready: Vec<i64> = ages_days(
+        open.by_state
+            .iter()
+            .filter(|(st, _)| *st == State::Ready)
+            .flat_map(|(_, g)| g),
+        now,
+    );
 
     let daily = limits_from_default(gh, ctx)?.budget.daily_usd;
     let pct = if daily > 0.0 {
@@ -83,11 +128,13 @@ pub fn run(dir: Option<&Path>) -> CmdResult {
         "origin": ctx.origin.as_str(),
         "repo": ctx.repo.to_string(),
         "halted": halted,
-        "main_red": main_red(gh)?,
+        "main_red": open.with_label(MAIN_RED_LABEL).map(|i| i.number),
         "process_red": process_red,
         "live_sessions": sessions,
         "leases": leases,
         "issues_by_state": by_state,
+        "bot_issues": bot_issues,
+        "stale_ready": {"count": ready.len(), "oldest_days": ready.iter().max().copied().unwrap_or(0)},
         "spend_today_usd": spend,
         "daily_usd": daily,
         "budget_pct": pct,

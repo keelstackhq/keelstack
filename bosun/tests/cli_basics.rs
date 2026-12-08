@@ -131,7 +131,7 @@ fn bad_flag_is_usage_exit_2_with_envelope() {
 
 #[test]
 fn unknown_command_is_usage() {
-    let out = bosun().arg("merge").output().unwrap();
+    let out = bosun().arg("frobnicate").output().unwrap();
     assert_eq!(out.status.code(), Some(2));
     let v = one_object(&out.stdout);
     assert_eq!(v["command"], "unknown");
@@ -161,6 +161,29 @@ fn no_command_is_usage_with_envelope() {
     }
 }
 
+fn status_stderr(args: &[&str], verbose_env: bool) -> String {
+    let fake = common::fake::FakeGithub::start();
+    let mut cmd = bosun();
+    cmd.env("BOSUN_GITHUB_API", fake.url())
+        .env_remove("BOSUN_VERBOSE");
+    if verbose_env {
+        cmd.env("BOSUN_VERBOSE", "1");
+    }
+    let out = cmd.args(args).output().unwrap();
+    one_object(&out.stdout);
+    String::from_utf8_lossy(&out.stderr).into_owned()
+}
+
+#[test]
+fn verbose_flag_logs_api_calls() {
+    let with_flag = status_stderr(&["-v", "status"], false);
+    assert!(with_flag.contains("GET "), "stderr: {with_flag}");
+    let with_env = status_stderr(&["status"], true);
+    assert!(with_env.contains("GET "), "stderr: {with_env}");
+    let neither = status_stderr(&["status"], false);
+    assert!(!neither.contains("GET "), "stderr: {neither}");
+}
+
 #[test]
 fn command_names_are_unique() {
     let mut names: Vec<&str> = bosun::cli::COMMANDS.to_vec();
@@ -168,4 +191,22 @@ fn command_names_are_unique() {
     let before = names.len();
     names.dedup();
     assert_eq!(names.len(), before, "a command is listed twice");
+}
+
+#[test]
+fn commands_equals_clap_subcommands() {
+    use clap::CommandFactory;
+    let cmd = bosun::cli::Cli::command();
+    let clap_names: std::collections::BTreeSet<String> = cmd
+        .get_subcommands()
+        .map(|c| c.get_name().to_string())
+        .collect();
+    let listed: std::collections::BTreeSet<String> =
+        bosun::cli::COMMANDS.iter().map(|s| s.to_string()).collect();
+    let missing: Vec<_> = clap_names.difference(&listed).collect();
+    let extra: Vec<_> = listed.difference(&clap_names).collect();
+    assert!(
+        missing.is_empty() && extra.is_empty(),
+        "missing from COMMANDS: {missing:?}; not in clap: {extra:?}"
+    );
 }

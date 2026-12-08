@@ -124,3 +124,85 @@ fn a_custom_profile_means_reduced_integrity() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["integrity"], "reduced");
 }
+
+fn open_issue_lists(fake: &FakeGithub) -> usize {
+    fake.requests()
+        .iter()
+        .filter(|r| {
+            r.method == "GET" && r.path.ends_with("/issues") && r.query.contains("state=open")
+        })
+        .count()
+}
+
+#[test]
+fn status_reads_open_issues_with_at_most_two_list_calls() {
+    let fake = FakeGithub::start();
+    fake.issue(10, "t", &["bosun:state/building"], "");
+    fake.issue(11, "t", &["bosun:state/ready"], "");
+    let (code, v) = run(&fake, "session_a", T0, &["status"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(
+        v["data"]["issues_by_state"],
+        json!({"building": 1, "ready": 1})
+    );
+    assert!(open_issue_lists(&fake) <= 2, "{:?}", fake.requests());
+}
+
+#[test]
+fn an_issue_with_two_state_labels_counts_once_in_the_first_state() {
+    let fake = FakeGithub::start();
+    fake.issue(10, "t", &["bosun:state/building", "bosun:state/ready"], "");
+    let (code, v) = run(&fake, "session_a", T0, &["status"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["issues_by_state"], json!({"ready": 1}));
+}
+
+#[test]
+fn pull_requests_in_the_bulk_read_are_not_counted() {
+    let fake = FakeGithub::start();
+    fake.pull_as_issue(20, "a pull request");
+    fake.label(20, "bosun:state/ready");
+    fake.label(20, "bosun:process-fix");
+    fake.issue(21, "t", &["bosun:state/ready"], "");
+    let (code, v) = run(&fake, "session_a", T0, &["status"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["issues_by_state"], json!({"ready": 1}));
+    assert_eq!(v["data"]["stale_ready"]["count"], 1);
+    assert_eq!(v["data"]["bot_issues"], json!([]));
+}
+
+#[test]
+fn a_failed_halt_read_still_fails_closed() {
+    let fake = FakeGithub::start();
+    // The halt read is the first request of `status`.
+    fake.fail_next(403, 1);
+    let (code, v) = run(&fake, "session_a", T0, &["status"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["halted"], true);
+}
+
+#[test]
+fn bot_issues_and_stale_ready_have_counts_and_ages() {
+    let fake = FakeGithub::start();
+    fake.issue(30, "a", &["bosun:process-fix"], "");
+    fake.issue_updated(30, "2026-10-20T10:00:00Z");
+    fake.issue(31, "b", &["bosun:process-fix"], "");
+    fake.issue_updated(31, "2026-10-21T10:00:00Z");
+    fake.issue(32, "c", &["bosun:lesson"], "");
+    fake.issue_updated(32, "2026-10-22T04:00:00Z");
+    fake.issue(33, "d", &["bosun:state/ready"], "");
+    fake.issue_updated(33, "2026-10-12T10:00:00Z");
+    fake.issue(34, "e", &["bosun:state/ready"], "");
+    fake.issue_updated(34, "2026-10-21T10:00:00Z");
+    let (code, v) = run(&fake, "session_a", T0, &["status"]);
+    assert_eq!(code, 0, "{v}");
+    let d = &v["data"];
+    assert_eq!(
+        d["bot_issues"],
+        json!([
+            {"label": "bosun:process-fix", "count": 2, "oldest_days": 2},
+            {"label": "bosun:lesson", "count": 1, "oldest_days": 0}
+        ])
+    );
+    assert_eq!(d["stale_ready"], json!({"count": 2, "oldest_days": 10}));
+}

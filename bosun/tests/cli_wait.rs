@@ -26,7 +26,7 @@ fn a_pr_that_merges_after_two_polls_returns_changed_with_three_snapshots() {
         s.pulls[0]["state"] = json!("closed");
         s.pulls[0]["merged"] = json!(true);
     });
-    let (code, v) = wait(&fake, &["--pr", "5", "--timeout", "30"]);
+    let (code, v) = wait(&fake, &["--pr", "5", "--timeout", "30", "--full"]);
     assert_eq!(code, 0, "{v}");
     let d = &v["data"];
     assert_eq!(d["changed"], true);
@@ -48,7 +48,7 @@ fn a_check_conclusion_counts_as_a_change() {
     fake.after_requests("/commits/sha5/check-runs", 1, |s| {
         s.check_runs.get_mut("sha5").unwrap()[0]["conclusion"] = json!("success");
     });
-    let (code, v) = wait(&fake, &["--pr", "5", "--timeout", "30"]);
+    let (code, v) = wait(&fake, &["--pr", "5", "--timeout", "30", "--full"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["changed"], true);
     assert_eq!(v["data"]["polls"], 2);
@@ -179,4 +179,56 @@ fn once_reads_the_state_and_returns_at_once() {
     assert_eq!(v["data"]["changed"], false);
     assert_eq!(v["data"]["polls"], 1);
     assert_eq!(v["data"]["before"]["head_sha"], "sha5");
+}
+
+#[test]
+fn once_prints_the_short_check_form_and_full_prints_the_map() {
+    let fake = FakeGithub::start();
+    fake.pull(5, "Work", "claude/work", "");
+    for i in 0..26 {
+        fake.check_run(
+            "sha5",
+            &format!("check-{i:02}"),
+            "completed",
+            Some("success"),
+        );
+    }
+    let out = bosun()
+        .env("BOSUN_GITHUB_API", fake.url())
+        .args(["wait", "--pr", "5", "--once"])
+        .output()
+        .unwrap();
+    let v = one_object(&out.stdout);
+    let want = json!({"ok": 26, "failing": [], "pending": []});
+    assert_eq!(v["data"]["after"]["checks"], want, "{v}");
+    assert!(
+        out.stdout.len() < 400,
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+
+    let (_, f) = wait(&fake, &["--pr", "5", "--once", "--full"]);
+    assert_eq!(f["data"]["before"]["checks"]["check-07"], "success", "{f}");
+    let out = bosun()
+        .env("BOSUN_GITHUB_API", fake.url())
+        .args(["--full", "wait", "--pr", "5", "--once"])
+        .output()
+        .unwrap();
+    let g = one_object(&out.stdout);
+    assert_eq!(g["data"]["before"]["checks"]["check-07"], "success", "{g}");
+}
+
+#[test]
+fn once_names_the_failing_and_pending_checks() {
+    let fake = FakeGithub::start();
+    fake.pull(5, "Work", "claude/work", "");
+    fake.check_run("sha5", "a", "completed", Some("success"));
+    fake.check_run("sha5", "b", "completed", Some("failure"));
+    fake.check_run("sha5", "c", "in_progress", None);
+    let (_, v) = wait(&fake, &["--pr", "5", "--once"]);
+    assert_eq!(
+        v["data"]["after"]["checks"],
+        json!({"ok": 1, "failing": ["b"], "pending": ["c"]}),
+        "{v}"
+    );
 }

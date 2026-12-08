@@ -51,6 +51,7 @@ pub fn run(mut cli: Cli) -> CmdResult {
         Command::Rules(a) => cli::rules::run(dir, a.write),
         Command::Heal(a) => cli::heal::run(dir, a),
         Command::Digest(a) => cli::digest::run(dir, a),
+        Command::Inbox(a) => cli::inbox::run(dir, a),
         Command::Metrics(a) => cli::metrics::run(dir, a),
         Command::Ask(a) => cli::ask::run(dir, a),
         Command::Hold(a) => cli::hold::run(dir, a),
