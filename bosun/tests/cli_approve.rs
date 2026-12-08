@@ -169,6 +169,52 @@ fn list_shows_ready_and_waiting_sorted_with_the_command() {
 }
 
 #[test]
+fn a_ready_item_explains_itself() {
+    let fake = FakeGithub::start();
+    ready(&fake, 1, "ci change");
+    // BOSUN_NOW is 2026-10-22T10:00:00Z: the PR is 30 hours old.
+    fake.pull_set(1, "created_at", json!("2026-10-21T04:00:00Z"));
+    let (code, v) = approve(&fake, &["--list"]);
+    assert_eq!(code, 0, "{v}");
+    let item = &v["data"]["ready"][0];
+    let rules = item["rules"].as_array().unwrap();
+    assert_eq!(rules[0]["id"], "R-gov");
+    assert!(!rules[0]["why"].as_str().unwrap().is_empty(), "{item}");
+    assert_ne!(rules[0]["why"], "unknown rule");
+    assert_eq!(rules[0]["paths"], json!(["governance/f1.toml"]));
+    assert!(item["url"].as_str().unwrap().ends_with("/pull/1"), "{item}");
+    assert_eq!(item["age_hours"].as_f64(), Some(30.0), "{item}");
+}
+
+#[test]
+fn an_unknown_rule_id_says_so_and_is_no_error() {
+    let fake = FakeGithub::start();
+    ready(&fake, 1, "x");
+    fake.status(
+        &sha(1),
+        "risk-check",
+        "failure",
+        "high risk, owner approval needed: R-nope",
+    );
+    let (code, v) = approve(&fake, &["--list"]);
+    assert_eq!(code, 0, "{v}");
+    let r = &v["data"]["ready"][0]["rules"][0];
+    assert_eq!(r["id"], "R-nope");
+    assert_eq!(r["why"], "unknown rule");
+    assert_eq!(r["paths"], json!([]));
+}
+
+#[test]
+fn an_empty_board_has_no_hint_and_stays_small() {
+    let fake = FakeGithub::start();
+    let out = approve_cmd(&fake).arg("--list").output().unwrap();
+    assert!(out.status.success());
+    assert!(out.stdout.len() < 200, "{}", out.stdout.len());
+    let v = one_object(&out.stdout);
+    assert!(v["data"].get("hint").is_none(), "{v}");
+}
+
+#[test]
 fn list_with_nothing_ready_has_no_command() {
     let fake = FakeGithub::start();
     waiting(&fake, 2, "no verdict");

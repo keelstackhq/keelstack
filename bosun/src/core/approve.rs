@@ -157,9 +157,9 @@ pub fn batch_message(ready: &[(u64, String, String)]) -> Option<BatchMessage> {
         format!("{} PRs wait for your approval (message {id}):", ready.len())
     };
     for (pr, head, title) in shown {
-        let short: String = head.chars().take(7).collect();
+        // The full head: it is what the owner types (display only; `pairs` are unchanged).
         let title = crate::core::text::inert(title, MESSAGE_TITLE);
-        text.push_str(&format!("\n- #{pr}@{short}"));
+        text.push_str(&format!("\n- #{pr}@{head}"));
         if !title.is_empty() {
             text.push(' ');
             text.push_str(&title);
@@ -1440,7 +1440,8 @@ mod tests {
         let m = batch_message(&[item(1, &h, "`**x**`"), item(2, &h, " ")]).unwrap();
         assert_eq!(m.pairs, vec![format!("1@{h}"), format!("2@{h}")]);
         assert_eq!(m.id, message_id(&m.pairs));
-        assert!(m.text.ends_with("\n- #1@abcdef0 `ˋ**x**ˋ`\n- #2@abcdef0"));
+        // The full head is shown: it is what the owner types.
+        assert!(m.text.ends_with(&format!("\n- #1@{h} `ˋ**x**ˋ`\n- #2@{h}")));
         // D-025: no chat reply is asked for.
         assert!(!m.text.contains("Reply") && !m.text.contains("approve 1 2"));
         let many: Vec<_> = (1..=11).map(|n| item(n, &h, "t")).collect();

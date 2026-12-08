@@ -581,12 +581,25 @@ High-risk PRs:
   `https://` or a loopback `BOSUN_GITHUB_API` (else exit 1) and redacts it from every message.
   Flow: the owner says "approve the ready PRs"; Claude runs `bosun approve --list`, shows the
   owner the ready list (PR, title, risk, files), then runs exactly `data.approve_command`, one
-  line `bosun approve 199@<head> 200@<head>` (null when nothing is ready), and `data.hint` says
+  line `bosun approve 199@<head> 200@<head>` (null or absent when nothing is ready), and `data.hint` says
   to approve only by running `data.approve_command` or in the GitHub UI: a `/bosun approve` comment posted through the Claude
   GitHub tool goes through an app and carries a footer, so it never counts. `--list` also gives
   `message`, `message_id` (8 hex characters of the SHA-256 of the shown pairs' sorted
   `<pr>@<head>` lines) and `message_pairs` (at most 10, the binding). Titles are untrusted and
-  shown inert; the message is display text only, a chat reply approves nothing (D-025). Each ready item has an
+  shown inert; the message is display text only, a chat reply approves nothing (D-025). The message
+  shows each head in full (40 hex, the text the owner types); `message_pairs` and `message_id` are
+  unchanged. Each ready item also has `url` (`https://github.com/<owner>/<repo>/pull/<n>`),
+  `age_hours` (hours since the PR was opened, from `created_at` of the pull list, one decimal; left
+  out when GitHub gave no valid time) and `rules` (`[{id, why, paths}]`, one per id in
+  `risk_from_status`: `why` is the rule's `why` from the rules at the PR's base, `"unknown rule"` for an id
+  they lack or when they cannot be read, never an error; `paths` are the changed files that match
+  the rule's path globs, at most 5). With nothing ready and nothing held `data.hint` and the null `message`, `message_id`,
+  `message_pairs` and `approve_command` are left out (an empty board prints under 200 bytes). The `ready` items' `title`, `files` and `rules` text are raw data, not inert.
+  The risk-check summary lists each matched rule as its id and `why`, then up to 5 evidence
+  paths, each inert in a code span, and `+N more` beyond 5. When `bosun approve --sign-key`
+  refuses and `$GITHUB_STEP_SUMMARY` names a file, it appends the PR, head, reason and fix
+  (inert) to that file; a write error is ignored and the exit code is unchanged.
+  Each ready item has an
   `owner_comment` (`/bosun approve <full head>`) and `data.owner_step` says the owner comments it on the PR (D-025); `next` is empty; a PR the owner held at its current head is in `data.held[]`, not asked
   again (§14). `--list` shows each
   open PR whose `risk-check` status is `failure` with a description that starts `high risk,

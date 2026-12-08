@@ -811,3 +811,52 @@ fn with_one_verdict_needed_the_requesters_and_signers_own_sessions_still_do_not_
     ci_ok(&fake);
     assert_eq!(sign(&fake, &k, &AS_SIGNER).0, 0);
 }
+
+/// Run the refusing signer (no green `ci-ok`) with `GITHUB_STEP_SUMMARY` as given.
+fn refused_with_summary(summary: Option<&std::path::Path>) -> (i32, Value) {
+    let k = key();
+    let fake = pr(&k, "signer", "autonomous", "octocat");
+    let path = tempfile::tempdir().unwrap().keep().join("key.pem");
+    std::fs::write(&path, &k.1).unwrap();
+    let dir = checkout(true);
+    let target = format!("1@{HEAD}");
+    let mut cmd = bosun();
+    cmd.env("BOSUN_GITHUB_API", fake.url())
+        .env("BOSUN_NOW", NOW)
+        .env("BOSUN_SESSION", "signer-ci-1")
+        .env_remove("GITHUB_STEP_SUMMARY");
+    if let Some(s) = summary {
+        cmd.env("GITHUB_STEP_SUMMARY", s);
+    }
+    cmd.args([
+        "-C",
+        dir.to_str().unwrap(),
+        "approve",
+        &target,
+        "--sign-key",
+    ])
+    .arg(&path)
+    .args(AS_SIGNER);
+    let out = cmd.output().unwrap();
+    (out.status.code().unwrap(), one_object(&out.stdout))
+}
+
+#[test]
+fn a_signer_refusal_is_appended_to_the_step_summary() {
+    let file = tempfile::tempdir().unwrap().keep().join("summary.md");
+    std::fs::write(&file, "previous\n").unwrap();
+    let (code, v) = refused_with_summary(Some(&file));
+    assert_eq!(code, 1, "{v}");
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.starts_with("previous\n"), "{text}");
+    assert!(text.contains(HEAD), "{text}");
+    // Inert text: backticks inside become `ˋ`.
+    for k in ["message", "fix"] {
+        let t = v["error"][k].as_str().unwrap().replace('`', "ˋ");
+        assert!(text.contains(&t), "{k}: {text}");
+    }
+    // Without the variable nothing is written and the exit code is the same.
+    let (code, _) = refused_with_summary(None);
+    assert_eq!(code, 1);
+    assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+}
