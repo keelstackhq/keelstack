@@ -574,11 +574,10 @@ fn summary_lists_five_paths_and_counts_the_rest() {
     let (_, v) = check_with_run(&fake);
     assert!(rule_ids(&v).contains(&"R-ci".to_string()), "{v}");
     let s = run_summary(&fake);
-    let line = s
-        .lines()
-        .find(|l| l.contains("R-ci"))
-        .map(|_| s.as_str())
-        .unwrap();
-    assert_eq!(line.matches(".github/workflows/w").count(), 5, "{s}");
-    assert!(s.contains("+3 more"), "{s}");
+    // The R-ci block: from its `- R-ci` line up to the next rule line.
+    let start = s.find("\n- R-ci").expect("an R-ci line");
+    let rest = &s[start + 1..];
+    let block = rest.find("\n- ").map_or(rest, |end| &rest[..end]);
+    assert_eq!(block.matches(".github/workflows/w").count(), 5, "{s}");
+    assert!(block.contains("+3 more"), "{s}");
 }

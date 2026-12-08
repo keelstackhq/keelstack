@@ -361,15 +361,27 @@ fn exec(
             .iter()
             .map(|r| (r.pr, r.head_sha.clone(), r.title.clone()))
             .collect();
+        let mut rules_cache = std::collections::HashMap::new();
         let (message_id, message, message_pairs) = match batch_message(&items) {
             Some(m) => (json!(m.id), json!(m.text), json!(m.pairs)),
             None => (Value::Null, Value::Null, Value::Null),
+        };
+        // The rules at each base are read once, however many ready PRs share it.
+        let mut rules_at = |base: &str| -> Option<std::rc::Rc<crate::core::risk::Rules>> {
+            rules_cache
+                .entry(base.to_string())
+                .or_insert_with(|| {
+                    crate::cli::risk_check::base_rules(gh, base)
+                        .ok()
+                        .map(std::rc::Rc::new)
+                })
+                .clone()
         };
         let mut data = json!({
             "message_id": message_id,
             "message": message,
             "message_pairs": message_pairs,
-            "ready": b.ready.iter().map(|r| ready_json(gh, ctx, r)).collect::<Vec<_>>(),
+            "ready": b.ready.iter().map(|r| ready_json(&mut rules_at, ctx, r)).collect::<Vec<_>>(),
             "held": held.iter().map(|r| json!({"pr": r.pr, "head_sha": r.head_sha}))
                 .collect::<Vec<_>>(),
             "waiting": b.waiting.iter().map(|(pr, why)| json!({"pr": pr, "why": why}))
@@ -520,8 +532,12 @@ const RULE_PATHS_CAP: usize = 5;
 /// `rules` (`{id, why, paths}` for each `risk_from_status` id: `why` from the rules at the PR's
 /// base, `"unknown rule"` for an id they lack or when they cannot be read, never an error;
 /// `paths` the changed files that match the rule's path globs, at most [`RULE_PATHS_CAP`]).
-fn ready_json(gh: &dyn Github, ctx: &Ctx, r: &Ready) -> Value {
-    let rules = crate::cli::risk_check::base_rules(gh, &r.base_sha).ok();
+fn ready_json(
+    rules_at: &mut impl FnMut(&str) -> Option<std::rc::Rc<crate::core::risk::Rules>>,
+    ctx: &Ctx,
+    r: &Ready,
+) -> Value {
+    let rules = rules_at(&r.base_sha);
     let rules_json: Vec<Value> = (r.risk.iter())
         .map(|id| {
             match rules
@@ -752,11 +768,12 @@ fn step_summary(args: &ApproveArgs, e: &BosunError) {
         return;
     };
     let target = args.prs.first().and_then(|t| parse_target(t));
-    let (pr, head) = target.map_or(("?".to_string(), String::new()), |(n, h)| {
-        (n.to_string(), h)
-    });
+    let head = match target {
+        Some((n, h)) => format!("### bosun signer refused PR #{n}\n\n- head: `{h}`\n"),
+        None => "### bosun signer error\n\n".to_string(),
+    };
     let text = format!(
-        "### bosun signer refused PR #{pr}\n\n- head: `{head}`\n- reason: {}\n- fix: {}\n\n",
+        "{head}- reason: {}\n- fix: {}\n\n",
         crate::core::text::inert(&e.message, 2000),
         crate::core::text::inert(&e.fix, 2000),
     );
