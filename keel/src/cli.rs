@@ -19,6 +19,9 @@ pub struct Cli {
     pub verbose: bool,
     #[command(subcommand)]
     pub command: Command,
+    /// `preflight::forced_cached`: the forced enforcement path, read once per run.
+    #[arg(skip)]
+    pub forced: std::cell::OnceCell<Option<(bool, &'static str)>>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -127,6 +130,11 @@ pub struct UpArgs {
     /// Upgrade path only: report what would change; write, push and advance nothing.
     #[arg(long)]
     pub dry_run: bool,
+    /// Force the path and skip the owner-plan read (a cloud session cannot read it): `local` is
+    /// the free-private path (D-032), `github` the GitHub-gate path. Default: a repo whose
+    /// `.bosun/bosun.toml` has `[ci] enforcement = "local"` takes the local path; else the plan decides.
+    #[arg(long, value_name = "PATH", value_parser = ["local", "github"])]
+    pub enforcement: Option<String>,
 }
 
 impl Command {

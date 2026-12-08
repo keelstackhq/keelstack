@@ -7,7 +7,7 @@ use crate::error::KeelError;
 use crate::exec::{Cmd, Runner};
 use crate::migrate::{self, MAction, MigrateReport};
 use crate::report::{Action, ChecklistEntry, HumanStep, Report, Status, StepResult};
-use crate::tools::{failure, json, not_found};
+use crate::tools::{failure, gh, json, not_found};
 use serde_json::{Value, json};
 use std::path::Path;
 use std::time::Duration;
@@ -170,6 +170,40 @@ fn mode_step(r: &dyn Runner, dir: &Path, mode: &str) -> StepResult {
     }
 }
 
+/// A rerun with nothing left to write: the migration PR is merged, so finish it (bosun joins and
+/// amends the plans; idempotent, needs a token). bosun's own `migrate --to` does this when it
+/// plans nothing; keel skips that call, so it runs `migrate --finish` itself, in a throwaway
+/// detached worktree of `origin/<default>` (never the user's dirty checkout). Never fails the
+/// run: bosun refuses while a PR is still open, and an old bosun has no `--finish`.
+fn finish_note(r: &dyn Runner, dir: &Path) -> String {
+    let Some(default) = origin_default(r, dir) else {
+        return String::new();
+    };
+    let git = |args: &[&str]| r.run(&Cmd::new("git", args).dir(dir)).code == 0;
+    if !git(&["fetch", "origin", "--", &default]) {
+        return String::new();
+    }
+    let Ok(wt) = worktree_path(r, dir, "finish") else {
+        return String::new();
+    };
+    let wts = wt.display().to_string();
+    if !git(&[
+        "worktree",
+        "add",
+        "--detach",
+        &wts,
+        &format!("origin/{default}"),
+    ]) {
+        return String::new();
+    }
+    let o = r.run(&bosun(&wt, &["--json", "migrate", "--finish"]));
+    close_worktree(r, dir, &wt);
+    match o.code {
+        0 => "; migration finished (bosun migrate --finish)".into(),
+        _ => "; bosun migrate --finish did not finish yet (rerun after the PR merges)".into(),
+    }
+}
+
 /// `bosun gate-app advance`: the step, whether the owner's run is finished, and the human item
 /// while PR B waits for its approval. An old bosun without it is `pending`.
 fn gate_step(r: &dyn Runner, dir: &Path) -> (StepResult, bool, Option<HumanStep>) {
@@ -244,39 +278,264 @@ fn free_private_skip(id: &str) -> StepResult {
     )
 }
 
-/// `bosun enforcement --set local`, in the checkout (bosun never commits): when it changed the
-/// file the human item asks for the commit.
-fn enforcement_step(r: &dyn Runner, dir: &Path, dry: bool) -> (StepResult, Option<HumanStep>) {
+/// `bosun enforcement --set local`, in the checkout (bosun never commits): `settle` commits what
+/// it wrote onto the migration branch.
+fn enforcement_step(r: &dyn Runner, dir: &Path, dry: bool) -> StepResult {
     if dry {
-        return (
-            step(
-                "enforcement",
-                Action::WouldRun,
-                "would run: bosun enforcement --set local",
-            ),
-            None,
+        return step(
+            "enforcement",
+            Action::WouldRun,
+            "would run: bosun enforcement --set local",
         );
     }
     match crate::tools::bosun::enforcement(r, dir, true) {
-        Err(e) => (step("enforcement", Action::Failed, e), None),
-        Ok(e) if e.changed => (
-            step(
-                "enforcement",
-                Action::Done,
-                "bosun enforcement is local (.bosun/bosun.toml changed in the checkout)",
-            ),
-            Some(HumanStep {
-                id: "commit-enforcement".into(),
-                title: "Commit .bosun/bosun.toml (bosun enforcement = local) and push it with the migration PR".into(),
-                url: String::new(),
-                command: "git add .bosun/bosun.toml && git commit -m 'chore: bosun enforcement = local (D-032)'".into(),
-            }),
+        Err(e) => step("enforcement", Action::Failed, e),
+        Ok(e) if e.changed => step(
+            "enforcement",
+            Action::Done,
+            "bosun enforcement is local (.bosun/bosun.toml)",
         ),
-        Ok(_) => (
-            step("enforcement", Action::Ok, "bosun enforcement is already local"),
-            None,
+        Ok(_) => step(
+            "enforcement",
+            Action::Ok,
+            "bosun enforcement is already local",
         ),
     }
+}
+
+/// A temporary worktree of the migration branch: the migration never touches the user's checkout,
+/// so the steps that write files (enforcement, mode preset) run here, commit and push.
+fn open_worktree(
+    r: &dyn Runner,
+    dir: &Path,
+    branch: &str,
+    custom: bool,
+    target: &str,
+) -> Result<std::path::PathBuf, String> {
+    let git = |args: &[&str]| {
+        let c = Cmd::new("git", args).dir(dir);
+        let o = r.run(&c);
+        if o.code == 0 {
+            Ok(o.stdout)
+        } else {
+            Err(failure(&c, &o))
+        }
+    };
+    let common = git(&["rev-parse", "--git-common-dir"])?;
+    let common = Path::new(common.trim());
+    let common = if common.is_absolute() {
+        common.to_path_buf()
+    } else {
+        dir.join(common)
+    };
+    let wt = common.join("keel").join(format!("up-v{target}"));
+    let _ = git(&["worktree", "remove", "--force", &wt.display().to_string()]);
+    let _ = git(&["worktree", "prune"]);
+    let _ = std::fs::create_dir_all(wt.parent().unwrap_or(&common));
+    let wts = wt.display().to_string();
+    if custom {
+        // The pushed branch, detached: the checkout may have it checked out.
+        git(&["fetch", "origin", "--", branch])?;
+        git(&[
+            "worktree",
+            "add",
+            "--detach",
+            &wts,
+            &format!("origin/{branch}"),
+        ])?;
+    } else {
+        git(&["worktree", "add", &wts, branch])?;
+    }
+    Ok(wt)
+}
+
+/// The branch origin calls its default (`git ls-remote --symref origin HEAD`).
+fn origin_default(r: &dyn Runner, dir: &Path) -> Option<String> {
+    let o = r.run(&Cmd::new("git", &["ls-remote", "--symref", "origin", "HEAD"]).dir(dir));
+    if o.code != 0 {
+        return None;
+    }
+    o.stdout.lines().find_map(|l| {
+        l.strip_prefix("ref: refs/heads/")
+            .and_then(|b| b.split_whitespace().next())
+            .map(String::from)
+    })
+}
+
+/// No migration branch (a rerun, nothing to migrate): a detached worktree for the settings
+/// branch. It starts from `origin/<settings>` when that exists (an earlier run's pending commits),
+/// else from `origin/<default>`, so a step that writes files never commits in the user's checkout
+/// and every push is a fast-forward. That holds only while the branch has an OPEN PR: a stale
+/// branch (merged, closed, or no PR) is left alone (never force-pushed) and the next free name
+/// `<settings>-2`, `-3`, ... starts fresh from `origin/<default>`. Returns the worktree, the
+/// default branch, the settings branch actually used and whether it is an earlier run's open one.
+fn open_default_worktree(
+    r: &dyn Runner,
+    dir: &Path,
+    target: &str,
+    settings: &str,
+) -> Result<(std::path::PathBuf, String, String, bool), String> {
+    let default = origin_default(r, dir)
+        .ok_or_else(|| "cannot find the default branch of `origin`".to_string())?;
+    let git = |args: &[&str]| {
+        let c = Cmd::new("git", args).dir(dir);
+        let o = r.run(&c);
+        if o.code == 0 {
+            Ok(o.stdout)
+        } else {
+            Err(failure(&c, &o))
+        }
+    };
+    git(&["fetch", "origin", "--", &default])?;
+    let on_origin = |b: &str| -> Result<bool, String> {
+        Ok(
+            !git(&["ls-remote", "--heads", "origin", &format!("refs/heads/{b}")])?
+                .trim()
+                .is_empty(),
+        )
+    };
+    let mut branch = settings.to_string();
+    let mut reuse = false;
+    if on_origin(&branch)? {
+        let open = gh::repo_of_dir(r, dir)
+            .ok()
+            .and_then(|repo| gh::pr_view(r, dir, &repo, &branch))
+            .is_some_and(|p| p.state == "OPEN");
+        if open {
+            reuse = true;
+        } else {
+            let mut n = 2;
+            loop {
+                let cand = format!("{settings}-{n}");
+                if !on_origin(&cand)? {
+                    branch = cand;
+                    break;
+                }
+                n += 1;
+                if n > 50 {
+                    return Err(format!("no free settings branch name after {settings}-50"));
+                }
+            }
+        }
+    }
+    let base = if reuse {
+        git(&["fetch", "origin", "--", &branch])?;
+        format!("origin/{branch}")
+    } else {
+        format!("origin/{default}")
+    };
+    let wt = worktree_path(r, dir, target)?;
+    let wts = wt.display().to_string();
+    git(&["worktree", "add", "--detach", &wts, &base])?;
+    Ok((wt, default, branch, reuse))
+}
+
+fn worktree_path(r: &dyn Runner, dir: &Path, target: &str) -> Result<std::path::PathBuf, String> {
+    let c = Cmd::new("git", &["rev-parse", "--git-common-dir"]).dir(dir);
+    let o = r.run(&c);
+    if o.code != 0 {
+        return Err(failure(&c, &o));
+    }
+    let common = Path::new(o.stdout.trim());
+    let common = if common.is_absolute() {
+        common.to_path_buf()
+    } else {
+        dir.join(common)
+    };
+    let wt = common.join("keel").join(format!("up-v{target}"));
+    let wts = wt.display().to_string();
+    let _ = r.run(&Cmd::new("git", &["worktree", "remove", "--force", &wts]).dir(dir));
+    let _ = r.run(&Cmd::new("git", &["worktree", "prune"]).dir(dir));
+    let _ = std::fs::create_dir_all(wt.parent().unwrap_or(&common));
+    Ok(wt)
+}
+
+fn close_worktree(r: &dyn Runner, dir: &Path, wt: &Path) {
+    let c = Cmd::new(
+        "git",
+        &["worktree", "remove", "--force", &wt.display().to_string()],
+    )
+    .dir(dir);
+    let _ = r.run(&c);
+    let _ = std::fs::remove_dir_all(wt);
+    let _ = r.run(&Cmd::new("git", &["worktree", "prune"]).dir(dir));
+}
+
+/// Whether a file-writing step has anything to write, asked read-only in the checkout: bosun's own
+/// read (`enforcement`) or dry run (`migrate --dry-run`). Unsure (an old bosun, an error) counts
+/// as "writes": the step then runs in a worktree, and a clean tree there commits nothing.
+///
+/// Limit: this looks at the user's checkout, while the write targets `origin/<default>` (or the
+/// migration branch). A checkout behind or ahead of origin can misjudge; the cost is a missed
+/// settings PR (rerun after pulling) or a clean worktree that commits nothing.
+fn would_write(r: &dyn Runner, dir: &Path, id: &str, mode: &str) -> bool {
+    if id == "enforcement" {
+        return crate::tools::bosun::enforcement(r, dir, false).map_or(true, |e| e.mode != "local");
+    }
+    let o = r.run(&bosun(
+        dir,
+        &["--json", "migrate", "--to", mode, "--dry-run"],
+    ));
+    if o.code != 0 {
+        return true;
+    }
+    json(&o)
+        .map(|v| v.get("data").cloned().unwrap_or(v))
+        .and_then(|d| d["changed"].as_bool())
+        .unwrap_or(true)
+}
+
+/// A step must never leave a dirty tree for the next one: commit exactly what it wrote onto the
+/// migration branch and push it (plain push; the PR picks it up). Clean tree: nothing to do and
+/// `false`; `true` when it pushed.
+fn settle(
+    r: &dyn Runner,
+    dir: &Path,
+    branch: Option<&str>,
+    detached_to: Option<&str>,
+    message: &str,
+) -> Result<bool, String> {
+    let st = Cmd::new("git", &["status", "--porcelain", "-z", "-uall"]).dir(dir);
+    let o = r.run(&st);
+    if o.code != 0 {
+        return Err(failure(&st, &o));
+    }
+    // `XY path\0`; a rename or copy is followed by its origin path as one more entry.
+    let mut paths: Vec<String> = Vec::new();
+    let mut origins: Vec<String> = Vec::new();
+    let mut it = o.stdout.split('\0').filter(|e| !e.is_empty());
+    while let Some(e) = it.next() {
+        if e.len() <= 3 {
+            continue;
+        }
+        paths.push(e[3..].to_string());
+        let renamed =
+            matches!(e.as_bytes()[0], b'R' | b'C') || matches!(e.as_bytes()[1], b'R' | b'C');
+        if renamed && let Some(from) = it.next() {
+            origins.push(from.to_string());
+        }
+    }
+    if paths.is_empty() && origins.is_empty() {
+        return Ok(false);
+    }
+    let Some(branch) = branch else {
+        return Err(format!(
+            "the step changed {} but there is no migration branch to commit it onto; commit it by hand and push it to the PR",
+            paths.join(", ")
+        ));
+    };
+    crate::tools::git::commit_paths_dropping(r, dir, &paths, &origins, message)?;
+    let refspec = format!("HEAD:refs/heads/{branch}");
+    let push = match detached_to {
+        Some(_) => Cmd::new("git", &["push", "origin", &refspec]),
+        None => Cmd::new("git", &["push", "-u", "origin", branch]),
+    }
+    .dir(dir);
+    let o = r.run(&push);
+    if o.code != 0 {
+        return Err(failure(&push, &o));
+    }
+    Ok(true)
 }
 
 fn checklist_human(e: &ChecklistEntry) -> HumanStep {
@@ -300,8 +559,9 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_string());
     // D-032: a private repo on GitHub Free has no GitHub-side gates; the run takes the
     // free-private path (bosun enforcement local, no gate App, signer or owner run).
+    let forced = crate::steps::preflight::forced_cached(r, cli).map(|f| f.0);
     let free_private = crate::steps::preflight::repo_of_up(r, cli)
-        .is_some_and(|repo| crate::steps::preflight::free_private(r, &repo));
+        .is_some_and(|repo| crate::steps::preflight::free_private_forced(r, &repo, forced));
     let margs = MigrateArgs {
         to: Some(target.clone()),
         dry_run: a.dry_run,
@@ -336,13 +596,69 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
     if autonomous {
         rest.push("gate-app");
     }
+    // The file-writing steps run in a worktree (never in the user's checkout). With a migration
+    // branch it is that branch's; without one (a rerun, nothing to migrate) it is opened lazily,
+    // only when a step has something to write, on the settings branch: it commits there and opens
+    // (or reuses) a PR through the same code path as the migration PR.
+    let mut work: Option<Result<std::path::PathBuf, String>> = None;
+    let mut opened = None;
+    let mut settings = format!("keel/up-v{target}-settings");
+    let mut default_branch = String::new();
+    let mut preexisting = false;
+    let (mut commit_branch, mut detached_to) = match (m.branch.as_deref(), a.branch.as_deref()) {
+        (Some(b), to) => (b.to_string(), to.map(String::from)),
+        (None, _) => (settings.clone(), Some(settings.clone())),
+    };
+    let fallback = m.branch.is_none();
     for id in rest {
+        let writer = matches!(id, "enforcement" | "mode-preset");
+        let mut nothing = false;
+        if writer && !failed && !a.dry_run && work.is_none() {
+            if fallback && !would_write(r, dir, id, &mode) {
+                nothing = true;
+            } else {
+                let wt = match m.branch.as_deref() {
+                    Some(b) => open_worktree(r, dir, b, a.branch.is_some(), &target),
+                    None => {
+                        open_default_worktree(r, dir, &target, &settings).map(|(w, d, b, e)| {
+                            default_branch = d;
+                            preexisting = e;
+                            settings = b.clone();
+                            commit_branch = b.clone();
+                            detached_to = Some(b);
+                            w
+                        })
+                    }
+                };
+                if let Ok(w) = &wt {
+                    opened = Some(w.clone());
+                }
+                work = Some(wt);
+            }
+        }
         let s = if failed {
             step(id, Action::NotReached, "")
+        } else if nothing {
+            let what = if id == "enforcement" {
+                "bosun enforcement is already local".to_string()
+            } else {
+                format!("bosun migrate --to {mode}: nothing to change")
+            };
+            let mut what = what;
+            if fallback && id == "mode-preset" && !a.dry_run {
+                what.push_str(&finish_note(r, dir));
+            }
+            step(id, Action::Ok, what)
+        } else if !a.dry_run && writer && matches!(work, Some(Err(_))) {
+            let e = work.clone().and_then(|w| w.err()).unwrap_or_default();
+            step(
+                id,
+                Action::Failed,
+                format!("cannot open a worktree of the migration branch: {e}"),
+            )
         } else if id == "enforcement" {
-            let (s, h) = enforcement_step(r, dir, a.dry_run);
-            extra.extend(h);
-            s
+            let at = work.as_ref().and_then(|w| w.as_ref().ok());
+            enforcement_step(r, at.map_or(dir, |p| p.as_path()), a.dry_run)
         } else if a.dry_run {
             let what = match id {
                 "mode-preset" => format!("would run: bosun migrate --to {mode}"),
@@ -350,15 +666,79 @@ pub fn run(cli: &Cli, reason: &str, r: &dyn Runner) -> Result<UpReport, KeelErro
             };
             step(id, Action::WouldRun, what)
         } else if id == "mode-preset" {
-            mode_step(r, dir, &mode)
+            let at = work.as_ref().and_then(|w| w.as_ref().ok());
+            mode_step(r, at.map_or(dir, |p| p.as_path()), &mode)
         } else {
             let (s, done, h) = gate_step(r, dir);
             owner_done = done;
             extra.extend(h);
             s
         };
+        let mut s = s;
+        if writer && !a.dry_run && !nothing && s.action != Action::Failed {
+            let msg = if id == "enforcement" {
+                "chore: bosun enforcement = local (free private repo, D-032)".to_string()
+            } else {
+                format!("chore: bosun migrate --to {mode} (mode preset)")
+            };
+            let at = work.as_ref().and_then(|w| w.as_ref().ok());
+            match settle(
+                r,
+                at.map_or(dir, |p| p.as_path()),
+                Some(&commit_branch),
+                detached_to.as_deref(),
+                &msg,
+            ) {
+                Err(e) => s = step(id, Action::Failed, e),
+                Ok(true) if fallback && a.branch.is_none() => {
+                    let title = format!("chore: keel up v{target} settings");
+                    let body = format!(
+                        "## keel up\n\nThe steps `keel up` ran after the migration to v{target} was merged (nothing was left to migrate): bosun enforcement and the mode preset (`{mode}`). Merge this PR to finish them.\n"
+                    );
+                    match migrate::ensure_pr(
+                        r,
+                        dir,
+                        &settings,
+                        &default_branch,
+                        &title,
+                        &body,
+                        &|| Ok(()),
+                    ) {
+                        Ok(pr) => s
+                            .detail
+                            .push_str(&format!("; committed to {settings}: PR {}", pr.url)),
+                        Err(e) => s = step(id, Action::Failed, e),
+                    }
+                }
+                Ok(true) => s.detail.push_str(&format!("; committed to {settings}")),
+                Ok(false) if fallback && preexisting => {
+                    // The open PR's URL (and a reopened one if it was closed meanwhile).
+                    let title = format!("chore: keel up v{target} settings");
+                    let url = migrate::ensure_pr(
+                        r,
+                        dir,
+                        &settings,
+                        &default_branch,
+                        &title,
+                        "keel up settings (see the earlier run)",
+                        &|| Ok(()),
+                    );
+                    match url {
+                        Ok(pr) => s.detail.push_str(&format!(
+                            "; already pending on {settings}: PR {} (merge it)",
+                            pr.url
+                        )),
+                        Err(e) => s = step(id, Action::Failed, e),
+                    }
+                }
+                Ok(false) => {}
+            }
+        }
         failed |= s.action == Action::Failed;
         steps.push(s);
+    }
+    if let Some(wt) = opened {
+        close_worktree(r, dir, &wt);
     }
     if free_private && mode == DEFAULT_MODE {
         steps.push(free_private_skip("gate-app"));
@@ -603,7 +983,7 @@ mod tests {
     }
 
     #[test]
-    fn enforcement_step_sets_local_and_asks_for_the_commit_only_when_it_changed() {
+    fn enforcement_step_sets_local() {
         use crate::exec::{FakeRunner, Out};
         let env = |changed: bool| {
             Out::ok(&format!(
@@ -614,23 +994,69 @@ mod tests {
             &["bosun", "--json", "enforcement", "--set", "local"],
             env(true),
         );
-        let (s, h) = enforcement_step(&r, Path::new("."), false);
-        assert_eq!(s.action, Action::Done, "{s:?}");
-        assert_eq!(h.unwrap().id, "commit-enforcement");
+        assert_eq!(
+            enforcement_step(&r, Path::new("."), false).action,
+            Action::Done
+        );
         let r = FakeRunner::new().on(
             &["bosun", "--json", "enforcement", "--set", "local"],
             env(false),
         );
-        let (s, h) = enforcement_step(&r, Path::new("."), false);
-        assert_eq!(s.action, Action::Ok);
-        assert!(h.is_none());
-        let (s, _) = enforcement_step(&r, Path::new("."), true);
-        assert_eq!(s.action, Action::WouldRun);
+        assert_eq!(
+            enforcement_step(&r, Path::new("."), false).action,
+            Action::Ok
+        );
+        assert_eq!(
+            enforcement_step(&r, Path::new("."), true).action,
+            Action::WouldRun
+        );
         let r = FakeRunner::new();
         assert_eq!(
-            enforcement_step(&r, Path::new("."), false).0.action,
+            enforcement_step(&r, Path::new("."), false).action,
             Action::Failed
         );
+    }
+
+    #[test]
+    fn settle_commits_what_a_step_wrote_and_pushes_it() {
+        use crate::exec::{FakeRunner, Out};
+        let r = FakeRunner::new()
+            .on(
+                &["git", "status", "--porcelain", "-z", "-uall"],
+                Out::ok(" M .bosun/bosun.toml\0R  new name.txt\0old \"x\".txt\0"),
+            )
+            .on(
+                &["git", "status", "--porcelain", "--"],
+                Out::ok(" M .bosun/bosun.toml\n"),
+            )
+            .on(&["git", "add"], Out::ok(""))
+            .on(&["git", "commit"], Out::ok(""))
+            .on(&["git", "push"], Out::ok(""));
+        settle(&r, Path::new("."), Some("keel/migrate-v1"), None, "m").unwrap();
+        let l: Vec<String> = r.calls().iter().map(|c| c.line()).collect();
+        assert!(
+            l.iter()
+                .any(|c| c == "git add -- .bosun/bosun.toml new name.txt"),
+            "a rename's origin path never goes to `git add`: {l:?}"
+        );
+        assert!(
+            l.iter()
+                .any(|c| c == "git commit -m m -- .bosun/bosun.toml new name.txt old \"x\".txt"),
+            "{l:?}"
+        );
+        assert!(
+            l.iter().any(|c| c == "git push -u origin keel/migrate-v1"),
+            "{l:?}"
+        );
+        // No branch to commit onto: an error, never a commit on the default branch.
+        assert!(settle(&r, Path::new("."), None, None, "m").is_err());
+        // A clean tree runs nothing more.
+        let r = FakeRunner::new().on(
+            &["git", "status", "--porcelain", "-z", "-uall"],
+            Out::ok(""),
+        );
+        settle(&r, Path::new("."), None, None, "m").unwrap();
+        assert_eq!(r.calls().len(), 1);
     }
 
     #[test]

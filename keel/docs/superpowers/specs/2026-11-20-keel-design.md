@@ -416,12 +416,17 @@ not empty (`owner` computer first, then `approve-pr` phone). A rerun after the o
 Unknown keys are errors.
 
 **Free-private path (D-032).** When preflight finds a private repo on a Free plan, `keel up` (both paths) runs
-`bosun enforcement --set local` (upgrade path: in the checkout, bosun never commits, so a `commit-enforcement` checklist
-item asks for the commit; bootstrap: step `enforcement` after `governance`, committed on the work branch) and skips the
+`bosun enforcement --set local` (upgrade path: in a temporary worktree of the migration branch; keel commits what it and
+the mode preset write and pushes it to the same PR before the next step, so `gate-app` never meets a dirty tree; bootstrap: step `enforcement` after `governance`, committed on the work branch) and skips the
 gate App, the CI signer, the owner run, environments and environment secrets, each reported as a step with the reason
 (never an error): upgrade `gate-app` and `owner` are `ok` with "skipped on a free private repo"; bootstrap `token` and
 `deploy` say "skipped ... sops (D-010)". No secret goes in a GitHub environment there (unprotected): sops repos or local.
 `bosun migrate --to` skips what it cannot do and reports `data.skipped`; keel prints it in the `mode-preset` detail.
+
+`--enforcement local|github` (up, plan) fixes the path and skips the owner-plan read (cloud sessions cannot read it); without
+it a repo whose `.bosun/bosun.toml` has `[ci] enforcement = "local"` takes the free-private path, and a `plan-unknown`
+finding names `--enforcement local` as the fix for a private repo on GitHub Free. bosun's `enforcement --set local` writes a
+one-line comment above the key pointing to D-032.
 
 **Cloud sessions without GraphQL.** gh calls are REST (`gh api`): auth falls back from `gh auth status` to `gh api user`;
 the default branch is `gh api repos/R`; a PR is read with `gh api repos/R/pulls?head=OWNER:BRANCH&state=all` and opened with

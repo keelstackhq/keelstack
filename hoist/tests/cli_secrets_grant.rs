@@ -591,3 +591,22 @@ fn grant_reads_the_plan_of_the_logged_in_user_owner_from_user() {
     assert!(err.contains("D-032") && err.contains("Free plan"), "{err}");
     assert_eq!(sent(&api), [REPO_GET, "GET /user"]);
 }
+
+/// GitHub may spell the plan `Free`: the comparison ignores case.
+#[test]
+fn grant_refuses_a_free_private_consumer_whatever_the_plan_case() {
+    let Some(repo) = repo() else { return };
+    let (_, key) = env_key();
+    let private = r#"{"private":true,"owner":{"type":"Organization"}}"#;
+    let api = FakeApi::start(&[
+        (REPO_GET, 200, private, &[]),
+        ("GET /orgs/acme", 200, r#"{"plan":{"name":"Free"}}"#, &[]),
+        (ENV, 200, LIMITED, &[]),
+        (POLICIES, 200, MAIN, &[]),
+        (KEY, 200, &key, &[]),
+        (PUT, 201, "{}", &[]),
+    ]);
+    let (code, _, err) = grant(&repo, &api, &["acme/site", "--env", "prod"], &[]);
+    assert_eq!(code, 3, "{err}");
+    assert!(err.contains("D-032"), "{err}");
+}

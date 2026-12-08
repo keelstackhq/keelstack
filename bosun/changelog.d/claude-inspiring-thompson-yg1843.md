@@ -1,0 +1,1 @@
+- `bosun enforcement --set local` writes a one-line comment above `enforcement = "local"` that points to D-032.
