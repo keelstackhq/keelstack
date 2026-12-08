@@ -45,7 +45,86 @@ PR #166 (release 0.27.1, 65 files) touches every folder's version files; PR #148
 
 ## 2. Missing dimensions, measured
 
-MEASUREMENTS_PLACEHOLDER
+Debug build of bosun in the cloud container; network through the agent proxy (latency is an
+upper bound). Tokens = bytes / 4. "nm" = not measured, with the reason.
+
+Agent context:
+
+| What | Bytes | Tokens |
+| --- | --- | --- |
+| Auto-loaded each session: root `CLAUDE.md` + `AGENTS.md` | 4,737 | 1.2k |
+| Must-read, one bosun task: root + `bosun/CLAUDE.md` + `bosun/AGENTS.md` + `.claude/loop.md` | 17,371 | 4.3k |
+| The same plus `decisions/DECISIONS.md` (28,654 bytes) | 46,025 | 11.5k |
+| Must-read, one hull task: root + `hull/CLAUDE.md` (+ `splice/CLAUDE.md`) | 12,651 (18,112) | 3.2k (4.5k) |
+| `.claude/agents/*.md` (4 files) | 4,510 | 1.1k |
+| `SYSTEM.md` / `REVIEW.md` | 11,771 / 1,676 | 2.9k / 0.4k |
+| `bosun/docs/spec/*` (19 files; `08-risk` 132 KB, `04-lifecycle` 127 KB) | 566,043 | 141k |
+| `bosun schema` output | 70,918 | 17.7k |
+| `bosun followups list` | 8,555 | 2.1k |
+
+The decision index is the largest single must-read (62% of the bosun task context); the spec
+is too large to read whole, so agents grep it. SessionStart output: nm (the hook joins the
+registry, a write).
+
+Commands (two runs each) and hooks (10 runs):
+
+| Command | Seconds | Output bytes |
+| --- | --- | --- |
+| `bosun status` | 22.4 / 22.4 | 392 |
+| `bosun digest` | 19.1 / 18.2 | 826 |
+| `bosun wait --pr 166 --once` | 9.5 / 9.7 | 1,230 |
+| `bosun doctor` | 8.2 / 8.6 | 4,406 |
+| `bosun approve --list` | 5.1 / 5.2 | 835 |
+| `bosun followups list` | 0.58 / 0.51 | 8,555 |
+| `bosun --help` | 0.01 | 6,289 |
+| PreToolUse hook, Bash `ls` | p50 16 ms (15-24) | 265 |
+| PreToolUse hook, Edit | p50 48 ms (one run 1,911 ms: the 60 s lease refresh) | 0 |
+| SessionStart `pnpm install` for hull | 0.32 | 40 |
+
+HTTP calls per command: nm with bosun itself, because `-v` prints nothing (confirms the dead
+flag). The hook cost is small: L17 stays dropped.
+
+Local build, gates, disk:
+
+| What | Value |
+| --- | --- |
+| `cargo build -p keel-bosun` cold | 59 s; `target/` 747 MB |
+| `cargo fmt --all --check` | 14.4 s, 0 bytes |
+| `cargo clippy -p keel-bosun --all-targets` cold / warm | 87.5 s, 3.9 KB / 0.5 s, 72 bytes |
+| `cargo test -p keel-bosun --no-run` (359 test files) | 222.5 s, 34 KB of output |
+| `target/` after build + clippy + test build of bosun only | 19 GB |
+| Disk | 252 GB total, 41 GB free |
+| Full gate loop (6 gates) | nm: over the time cap; lower bound 5.4 min for bosun before a test runs |
+
+One crate's debug test build costs 19 GB, so a second worktree with its own target dir does
+not fit twice into the 41 GB free. This raises S21 (disk) for the next round and supports the
+stamp skip of S07: a warm no-change gate is under 1 s where a cold one is minutes.
+
+CI:
+
+| What | Value |
+| --- | --- |
+| `ci`, last 40 runs | 20 success, 12 cancelled, 6 failure, 2 action_required; wall median 10.9 min, p90 14.0 |
+| Job-minutes per successful `ci` run (5 latest) | 40, 35, 30, 34, 37 |
+| Top jobs | `ci-bosun` 10-16 min, `ci-hull` 5-9, `ci-hoard` 4.5-6 |
+| Last 100 runs, all workflows | 55 produced nothing: `verdict` 16 skipped, `risk` 16 skipped + 5 startup_failure + 1 cancelled, `review` 4 skipped + 4 startup_failure, `main-open` 5 startup_failure + 2 skipped, `ci` 2 cancelled |
+
+Skipped runs cost about no minutes but hide real results in the run list; the 14 start-up
+failures leave a required status pending (S12a).
+
+Failure recovery (code reading):
+
+| State | Where | After a lost container |
+| --- | --- | --- |
+| Lease | GitHub registry record, TTL 1800 s (`bosun/src/core/lease.rs:12`) | survives 30 min; `reap` at SessionStart frees it (`bosun/src/hooks/session_start.rs:205`) |
+| Gate stamps | `<git common dir>/bosun/gates/<tree>/<gate>` (`bosun/src/cli/stamps.rs:1`) | lost: all gates run again |
+| Worktree, unpushed commits, `target/` | container disk | lost |
+| Pushed branch, PR, issue state | GitHub | kept |
+
+`bosun resume` exists (`bosun/src/cli/resume.rs:1`, `:22`): it renews the join and the leases
+and lists the PRs to continue. A resume is about 5 commands plus a full gate run. D-007 ("push
+once, when done") means the work between claim and push has no backup; neither loop text names
+`bosun resume`.
 
 ## 3. Merged list (54 -> 32) with scores
 
@@ -114,9 +193,8 @@ Missing from round 1 and added here: the measured numbers in section 2 (context 
 latency, gate output bytes, recovery steps). They raise S05, S06 and S07 and add two small
 items:
 
-- S33 (new): resume after a lost container. One documented command sequence in `.claude/loop.md`
-  and a `bosun status` hint when the session holds a lease but the worktree has no stamp.
-  Folded into S06 (docs) and S09 (row "resume").
+- S33 (new): resume after a lost container. `bosun resume` exists but no loop text names it;
+  add the sequence to `.claude/loop.md`. Folded into S06 (docs) and S09 (row "resume").
 - S34 (new): gate output cap. Folded into S07.
 
 ## 5. Top 20 for round 3

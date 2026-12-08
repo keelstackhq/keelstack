@@ -292,8 +292,7 @@ is called, not changed). `bosun/src/github/types.rs` belongs to track A: new typ
   `why` is "unknown", the row is not dropped; (4) a PR title with markdown and `@name` is
   neutralised; (5) `--md` prints one line per row; (6) no write call reaches the fake.
 - Steps: reuse `approve::board(gh, ctx, true)`; do not change `approve.rs` or `digest.rs`.
-  Add the row "resume" for a lease held by this session (`do`: `bosun status`, then the gate
-  loop of `bosun/AGENTS.md`).
+  Add the row "resume" for a lease held by this session (`do`: `bosun resume`).
 - Accept: `cargo test -p keel-bosun --locked --test cli_inbox --test cli_basics
   --test cli_schema_all`; by hand `time bosun inbox` under 5 s, under 15 GETs with `-v`.
 
@@ -394,9 +393,9 @@ Checks: as track A. `.claude/loop.md` is a trust-root file: flag in the PR.
 - Test first: run `cargo test -p keel-bosun --locked --test ci_minutes_in_ci` before and after;
   it pins the gate for-loop line and must stay green without edits. `bosun/src/cli/spawn.rs:572`
   needs the heading "The loop for one task": do not rename it.
-- Steps: `loop.md` (at most 12 lines): link; "after a restart: `bosun status` (your leases),
-  `git status`, run the gate loop again (stamps live in the git dir and are lost with the
-  container), then go on at the step you were in". Step 6: pack with `bosun review-pack`, a
+- Steps: `loop.md` (at most 12 lines): link; "after a restart: `bosun resume` (renews the join and your leases, lists
+  your PRs), check out the pushed branch, run the gate loop again (stamps live in the git dir
+  and are lost with the container), then go on at the step you were in". Step 6: pack with `bosun review-pack`, a
   reviewer subagent returns the verdict JSON, relay with `bosun verdict comment <pr> --from -`;
   name `verdict post` only for repos without `[checks]`; merge needs 0.9 here (D-028). Do not
   edit `bosun/channel/**` (track A owns it).
