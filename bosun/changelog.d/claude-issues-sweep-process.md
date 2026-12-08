@@ -1,0 +1,1 @@
+- `bosun pin` finds the monorepo setup script `bosun/docs/setup-script.sh`; `ci_ok` package.json no longer treats bare `git`/`http` or empty values as versions; `bosun followups` dedupes against items written before `@` neutralising.

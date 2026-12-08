@@ -200,8 +200,28 @@ fn finish_note(r: &dyn Runner, dir: &Path) -> String {
     close_worktree(r, dir, &wt);
     match o.code {
         0 => "; migration finished (bosun migrate --finish)".into(),
-        _ => "; bosun migrate --finish did not finish yet (rerun after the PR merges)".into(),
+        _ => finish_failure(&o),
     }
+}
+
+/// Why `bosun migrate --finish` did not finish. Exit 3 is bosun's "PR not merged yet"; any other
+/// failure (exit 1: missing GITHUB_TOKEN, a failed plan amend; an old bosun) shows bosun's own
+/// first message line, so the user gets the real fix.
+fn finish_failure(o: &crate::exec::Out) -> String {
+    if o.code == 3 {
+        return "; bosun migrate --finish did not finish yet (rerun after the PR merges)".into();
+    }
+    let line = o
+        .stderr
+        .lines()
+        .chain(o.stdout.lines())
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("no output");
+    format!(
+        "; bosun migrate --finish did not finish (exit {}): {line}",
+        o.code
+    )
 }
 
 /// `bosun gate-app advance`: the step, whether the owner's run is finished, and the human item
@@ -328,7 +348,11 @@ fn open_worktree(
     } else {
         dir.join(common)
     };
-    let wt = common.join("keel").join(format!("up-v{target}"));
+    let wt = common.join("keel").join(if target == "finish" {
+        "up-finish".into()
+    } else {
+        format!("up-v{target}")
+    });
     let _ = git(&["worktree", "remove", "--force", &wt.display().to_string()]);
     let _ = git(&["worktree", "prune"]);
     let _ = std::fs::create_dir_all(wt.parent().unwrap_or(&common));
@@ -397,10 +421,13 @@ fn open_default_worktree(
     let mut branch = settings.to_string();
     let mut reuse = false;
     if on_origin(&branch)? {
-        let open = gh::repo_of_dir(r, dir)
-            .ok()
-            .and_then(|repo| gh::pr_view(r, dir, &repo, &branch))
-            .is_some_and(|p| p.state == "OPEN");
+        // A failed lookup (gh not logged in, no network) must not make an open branch look stale:
+        // that would open another `-N` branch and PR on every rerun. Reuse it instead.
+        let open =
+            match gh::repo_of_dir(r, dir).and_then(|repo| gh::pr_lookup(r, dir, &repo, &branch)) {
+                Ok(pr) => pr.is_some_and(|p| p.state == "OPEN"),
+                Err(_) => true,
+            };
         if open {
             reuse = true;
         } else {
@@ -442,7 +469,11 @@ fn worktree_path(r: &dyn Runner, dir: &Path, target: &str) -> Result<std::path::
     } else {
         dir.join(common)
     };
-    let wt = common.join("keel").join(format!("up-v{target}"));
+    let wt = common.join("keel").join(if target == "finish" {
+        "up-finish".into()
+    } else {
+        format!("up-v{target}")
+    });
     let wts = wt.display().to_string();
     let _ = r.run(&Cmd::new("git", &["worktree", "remove", "--force", &wts]).dir(dir));
     let _ = r.run(&Cmd::new("git", &["worktree", "prune"]).dir(dir));
@@ -1119,5 +1150,26 @@ mod tests {
         assert_eq!(v["data"]["path"], "bootstrap");
         assert!(v["data"]["reason"].as_str().unwrap().contains("bootstrap"));
         assert_eq!(v["command"], "up");
+    }
+
+    #[test]
+    fn the_finish_worktree_has_its_own_name_and_a_failure_names_its_cause() {
+        let d = dir(false);
+        let r = crate::exec::FakeRunner::new().on(
+            &["git", "rev-parse", "--git-common-dir"],
+            crate::exec::Out::ok(".git\n"),
+        );
+        let p = worktree_path(&r, d.path(), "finish").unwrap();
+        assert!(p.ends_with("keel/up-finish"), "{p:?}");
+        let p = worktree_path(&r, d.path(), "0.25.0").unwrap();
+        assert!(p.ends_with("keel/up-v0.25.0"), "{p:?}");
+        let token = crate::exec::Out::with(1, "", "bosun migrate: --finish needs GitHub\nmore");
+        let msg = finish_failure(&token);
+        assert!(
+            msg.contains("exit 1") && msg.contains("--finish needs GitHub"),
+            "{msg}"
+        );
+        let open = crate::exec::Out::with(3, "", "bosun migrate: PR #7 not merged yet");
+        assert!(finish_failure(&open).contains("rerun after the PR merges"));
     }
 }

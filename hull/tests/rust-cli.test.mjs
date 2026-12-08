@@ -33,7 +33,7 @@ const DEPENDENCIES = {
   clap_mangen: "0.3.3",
   thiserror: "2.0.21",
   serde: "1.0.229",
-  serde_json: "1.0.154",
+  serde_json: "1.0.157",
   tracing: "0.1.44",
   "tracing-subscriber": "0.3.23",
 };
