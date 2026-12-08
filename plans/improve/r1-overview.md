@@ -33,8 +33,6 @@ Measured on a repo with 3 open PRs and 26 open issues; `--help` takes 8 ms, so t
   The owner has no table or one-line-per-item view.
 - F1.7 Slack is the only push channel and is not configured in this repo (`bosun doctor` output).
   `notify` has no kind for "release waits" or "PR waits more than N hours".
-- F1.8 `status` reads the `BOSUN_HALT` variable, gets 403 with the session token, and hides it.
-- F1.9 `-v` logged no API calls; only `BOSUN_VERBOSE=1` did. `--help` does not say so.
 
 ### F2. Approvals need an explanation each time
 
@@ -138,20 +136,18 @@ Measured on a repo with 3 open PRs and 26 open issues; `--help` takes 8 ms, so t
 Impact 1-5 (5 = removes a daily owner or agent cost). Effort S (under 1 day), M (1-3 days),
 L (more than 3 days). The top 5 are marked **TOP**.
 
-### O-01 **TOP**: `bosun inbox`, one view of what waits on whom
-- Problem: F1. Four commands, 6-25 s each, and none lists everything.
+### O-01 **TOP**: `bosun inbox`, one view of what waits on whom (F1)
 - Proposal: one read-only command. Rows: `who` (owner, signer, CI, reviewer, agent), `what` (PR,
   release run, red main, ask, stale bot issue), `age`, `why` (one line), `do` (exact command or URL).
   It reuses `approve::board`, adds `pending_deployments` for the release run, the main-red issue with
   its class (O-03) and asks. `--for owner|agent`, `--md` table, JSON as the default. `digest` and the
   Slack digest then render the same rows.
 - Impact 5. Effort M. Risk: one more command; lower it by making `digest` a thin wrapper.
-- Folders: bosun.
+  Folders: bosun.
 - Measure: the owner answers "what do I need to do now" with 1 command, under 5 s and under 15 API
   calls on this repo (today: 3 commands, 50 s, 106 calls, and the release tap is still missing).
 
-### O-02 **TOP**: Actions-policy preflight and a `startup_failure` explainer
-- Problem: F3. The owner found the `pull_request_target` policy settings alone; 14 silent failures.
+### O-02 **TOP**: Actions-policy preflight and a `startup_failure` explainer (F3)
 - Proposal: (a) a `doctor` step, also run by `keel` preflight, that reads `actions/permissions`,
   `selected-actions`, `actions/permissions/workflow` (including `can_approve_pull_request_reviews`)
   and the fork-PR approval policy. It compares them with the actions that the workflow files use and
@@ -161,12 +157,11 @@ L (more than 3 days). The top 5 are marked **TOP**.
   `startup_failure`, and opens one deduplicated `bosun:process-fix` issue with the likely causes.
   (d) The `waiting[].why` text for "risk-check pending" names a recent `startup_failure` when one exists.
 - Impact 5. Effort M. Risk: the policy endpoints need admin scope; degrade to "not checked (needs admin)".
-- Folders: bosun, keel, hoist (shared reader), `.github/workflows` (owner approval, R-ci).
+  Folders: bosun, keel, hoist (shared reader), `.github/workflows` (owner approval, R-ci).
 - Measure: a fresh repo with a restrictive policy fails `bosun doctor` with a click-path before the
   first PR; startup failures with no report within 10 minutes go to zero.
 
-### O-03 **TOP**: classify red runs (infra or real) and rerun infra once
-- Problem: F4. A post-step timeout looked like a real failure and blocked a consumer main.
+### O-03 **TOP**: classify red runs (infra or real) and rerun infra once (F4)
 - Proposal: `bosun main-health` reads `run_attempt_jobs` and sets a class: `test` (a named step
   failed), `infra-timeout` (all named steps passed and the job was cancelled or timed out in a post
   step), `infra-startup`, `infra-runner`, `cancelled`. For the infra classes it reruns the failed
@@ -174,172 +169,134 @@ L (more than 3 days). The top 5 are marked **TOP**.
   the last 30 log lines and the next step. `heal` uses the same classifier for PR heads, so an infra
   failure does not cost an agent round.
 - Impact 5. Effort M. Risk: a rerun can hide a flaky test; lower it by rerunning only infra classes
+  Folders: bosun, `.github/workflows/main-health.yml`, bosun channel templates.
   and counting reruns in `bosun metrics`.
-- Folders: bosun, `.github/workflows/main-health.yml`, bosun channel templates.
 - Measure: main-red issues opened for infra causes go to zero; time from red to "cause known" drops
   from a manual click-through to zero; rerun count per week is visible.
 
-### O-04 **TOP**: approval items that explain themselves
-- Problem: F2. Each approval needed a chat explanation of the sha and the rule.
+### O-04 **TOP**: approval items that explain themselves (F2)
 - Proposal: (a) the risk-check summary prints, per rule: id, `why`, and up to 5 evidence paths.
   (b) `approve --list` adds per item: `age`, `url`, `rules[{id, why, paths}]`, and one copy-paste
   line with the full sha. (c) A signer refusal posts one sticky PR comment (edited in place) and a
   step summary: head sha, reason, fix. (d) `message` shows the full sha where the owner must type it.
 - Impact 4. Effort S. Risk: low; rule text on the PR is public to PR readers (it already is in logs).
-- Folders: bosun, `.github/workflows/signer.yml` (R-ci).
+  Folders: bosun, `.github/workflows/signer.yml` (R-ci).
 - Measure: approvals that need a chat explanation go to zero; `owner_touches` per PR in `bosun metrics`.
 
-### O-05 **TOP**: issue hygiene in code, so no manual sweeps
-- Problem: F5.1, F5.2, F5.4. 59 issues closed by hand in one PR.
+### O-05 **TOP**: issue hygiene in code, so no manual sweeps (F5.1, F5.2, F5.4)
 - Proposal: (a) auto-close: `fix-task` when its PR merges or closes; `process-fix` when a merged PR
   references the incident marker; the lesson issue when the lesson is recorded or rejected. (b) `reap`
   gains a stale report: bot issues older than N days, `state/ready` issues older than N days, draft
   bot PRs with no activity. The rows go into `inbox` (O-01); nothing is closed without a rule.
   (c) `status` gains counts per bot label with the oldest age.
 - Impact 4. Effort M. Risk: a wrong auto-close; lower it by closing only on a merged-PR link and
+  Folders: bosun.
   always with a comment that names the PR.
-- Folders: bosun.
 - Measure: open bot issues older than 7 days stay under 5 with no sweep PR; issues closed by a human
   per week.
 
-### O-06: make `status` and `digest` fast
-- Problem: F1.1. 52 serial calls and 24.5 s for 26 issues.
+### O-06: make `status` and `digest` fast (F1.1)
 - Proposal: one `list_issues(state=open)` call, grouped locally by label; fetch comments only for
   leased issues; run the per-PR reads on 4-8 threads; cache per head sha within one process.
 - Impact 4. Effort M. Risk: label parsing must match the per-state queries; cover with the existing tests.
-- Folders: bosun.
+  Folders: bosun.
 - Measure: `status` under 3 s and under 10 calls; `digest` under 5 s, on this repo.
 
-### O-07: followups with date, sha, folder and a `done` command
-- Problem: F5.3. 48 items, none can be aged or grouped.
+### O-07: followups with date, sha, folder and a `done` command (F5.3)
 - Proposal: entry format gains `YYYY-MM-DD`, short sha and a folder derived from the path; `list`
   groups by folder and sorts by severity and age; `followups done <id> --pr N` ticks an item and
   moves it to a "done" comment, so history is kept; `add` warns on items older than 30 days.
 - Impact 3. Effort S. Risk: migration of the 48 existing lines (parse old format as "undated").
-- Folders: bosun.
+  Folders: bosun.
 - Measure: every item has an age; items older than 30 days are a visible count.
 
-### O-08: cross-repo scope
-- Problem: F1.2. keelstack and anu need separate runs in separate checkouts.
+### O-08: cross-repo scope (F1.2)
 - Proposal: `[fleet] repos = [...]` in `.bosun/bosun.toml` and `--repo o/r` / `--fleet` on the
   read-only commands (`inbox`, `approve --list`, `digest`). Each row gains `repo`. Writes stay
   single-repo.
 - Impact 4. Effort M. Risk: token scope differs per repo; print "not readable" per repo and continue.
-- Folders: bosun. Depends on O-01.
+  Folders: bosun. Depends on O-01.
 - Measure: one command lists the owner's waiting items for 2 or more repos.
 
-### O-09: bound the cache save in the templates
-- Problem: F4.6, F4.8. The job timeout is the only bound; headroom is about 1 minute at p90.
+### O-09: bound the cache save in the templates (F4.6, F4.8)
 - Proposal: in `hull/template-rust`, split rust-cache into restore plus a separate save step with
   `timeout-minutes: 3` and `continue-on-error: true`, or skip the save on PR runs. `ci-ok` treats
   "cancelled with all named steps green" as a warning line, not a failure, by reading the jobs API.
   hoard logs save duration and bytes in its job summary.
 - Impact 4. Effort S. Risk: `ci-ok` reading the jobs API needs `actions: read`; a soft cache save
+  Folders: hull, hoard, `.github/workflows/ci.yml`.
   can leave caches cold (visible through the hoard summary).
-- Folders: hull, hoard, `.github/workflows/ci.yml`.
 - Measure: zero red `ci-ok` runs where every named step passed.
 
-### O-10: `ci-ok` step summary
-- Problem: F4.7. A red check needs several clicks to find the step.
+### O-10: `ci-ok` step summary (F4.7)
 - Proposal: `ci-ok` writes a table to `$GITHUB_STEP_SUMMARY`: job, result, duration, first failed
   step, class (from O-03), link. `bosun ci-log` returns the same structure for agents.
-- Impact 3. Effort S. Risk: low.
-- Folders: `.github/workflows/ci.yml`, hull templates, bosun.
+- Impact 3. Effort S. Risk: low. Folders: `.github/workflows/ci.yml`, hull templates, bosun.
 - Measure: clicks from a red check to the failing step: 1.
 
-### O-11: decision index that an agent can filter
-- Problem: F6.1, F6.2. 28.6 KB read per task; dead ids.
+### O-11: decision index that an agent can filter (F6.1, F6.2)
 - Proposal: index rows of at most 160 chars; add `Status` (active, amended-by D-x) and `Folders`
   columns; keep superseded ids in a short "ended" list (id, replaced by); `check-index.sh` limits
   bytes per row and fails on a cited id (in any `AGENTS.md` or `CLAUDE.md`) that is in neither list.
 - Impact 3. Effort M. Risk: rewriting 23 rows needs care; the rationale files do not change.
-- Folders: decisions (D-002 PR), root notes.
+  Folders: decisions (D-002 PR), root notes.
 - Measure: index under 6 KB; "decisions for folder X" is one grep; zero dead ids.
 
-### O-12: owner page
-- Problem: F6.5. Duties in 6+ places.
+### O-12: owner page (F6.5)
 - Proposal: `docs/owner.md`, at most 60 lines: daily (run `bosun inbox`), per PR (how to approve,
   the rule table with one line each), per release (the tap), on red main, monthly (rotation, budget).
   Other docs link to it and stop repeating it. Issue #38 closes into it.
 - Impact 3. Effort S. Risk: one more doc to keep true; keep it to pointers and commands.
-- Folders: docs, root notes.
+  Folders: docs, root notes.
 - Measure: one file answers "what must the owner do"; duplicate paragraphs removed.
 
-### O-13: SessionStart shows the state of this branch
-- Problem: F6.7. An agent starts without its PR state.
+### O-13: SessionStart shows the state of this branch (F6.7)
 - Proposal: add 2-3 lines: the open PR for the current branch with `ci-ok`, verdict and risk state;
   the count of owner-held PRs; red main with its class. Limit: 2 API calls, 2 s timeout, silent on failure.
-- Impact 3. Effort S. Risk: slower session start; the timeout bounds it.
-- Folders: bosun (hooks).
+- Impact 3. Effort S. Risk: slower session start; the timeout bounds it. Folders: bosun (hooks).
 - Measure: first-turn `bosun status` calls by agents drop; the hook stays under 2 s.
 
-### O-14: group `bosun --help`; make `-v` work
-- Problem: F6.4, F1.9. 61 flat commands.
+### O-14: group `bosun --help`; make `-v` work (F6.4, F1.9)
 - Proposal: `help_heading` groups (Owner, Task loop, Review and gates, Setup, Reports, Internal);
   hide hook and internal commands; a 5-line "start here" in `long_about`; `-v` turns on the API log.
-- Impact 2. Effort S. Risk: none.
-- Folders: bosun.
+- Impact 2. Effort S. Risk: none. Folders: bosun.
 - Measure: `--help` shows 6 groups and at most 30 visible commands.
 
-### O-15: generated repo map for agents
-- Problem: F6.3, F6.8. No machine-readable "where is what".
+### O-15: generated repo map for agents (F6.3, F6.8)
 - Proposal: extend the site facts generator to publish `agents/map.json`: folders, crates, check
   commands, bosun command list (from clap), active decisions with folders (after O-11). Root
   `AGENTS.md` gains one line each for `SYSTEM.md`, `REVIEW.md`, `governance/`, `plans/`.
 - Impact 2. Effort M. Risk: a second source of truth unless it is generated and drift-tested like the facts.
-- Folders: site, root notes.
+  Folders: site, root notes.
 - Measure: the drift test covers the map; root notes name every top-level path.
 
-### O-16: CI usage report
-- Problem: F7.1, F7.2. 35% of `ci` runs cancelled and nobody sees it.
+### O-16: CI usage report (F7.1, F7.2)
 - Proposal: `bosun metrics --ci`: per workflow runs, minutes, cancelled share, `startup_failure`
   count, p50/p90 duration against the job cap, pushes per PR (counts `synchronize` events, measures
   D-007). A weekly line goes into the digest.
-- Impact 3. Effort M. Risk: the runs API is paged; cap at 7 days.
-- Folders: bosun.
+- Impact 3. Effort M. Risk: the runs API is paged; cap at 7 days. Folders: bosun.
 - Measure: the weekly digest carries the cancelled share and pushes per PR.
 
-### O-17: budget report where people look
-- Problem: F7.3. A side branch and a 15-day-old draft PR.
-- Proposal: post the monthly totals as one edited comment on a pinned `bosun:report` issue (or into
-  the digest); close draft PR #63; drop the long-lived branch. Fill or remove `tokens`.
-- Impact 2. Effort S. Risk: loses the file history; the JSON can be a workflow artifact.
-- Folders: bosun, `.github/workflows/budget-report.yml` (R-ci).
-- Measure: zero long-lived bot PRs; the budget is one click from the inbox.
-
-### O-18: release-waiting notice
-- Problem: F1.5. The release tap depends on a GitHub email.
+### O-17: release-waiting notice (F1.5)
 - Proposal: `release.yml` (in a job before `publish`) or `notify` posts "release vX.Y.Z waits for
   your tap: <run URL>" to the release PR and to Slack when configured. `inbox` shows the same row.
 - Impact 3. Effort S. Risk: low. Depends partly on O-01.
-- Folders: bosun, `.github/workflows/release.yml` (owner approval).
+  Folders: bosun, `.github/workflows/release.yml` (owner approval).
 - Measure: time from "run waits" to tap; the row appears in `inbox`.
 
-### O-19: plugin and notes drift check
-- Problem: F6.6, F6.9.
-- Proposal: `doctor` reports when an enabled plugin is not loaded in the session, with the fix
-  (allow the host, or vendor the plugin); the session rules say what to do without them. Fix or
-  delete the stale notes; add a link check for paths cited in `AGENTS.md` and `CLAUDE.md` to `ci-repo`.
-- Impact 2. Effort S. Risk: low.
-- Folders: bosun, site, root notes, `.github/workflows/ci.yml`.
-- Measure: zero dead paths in notes; a session without plugins says so in its first message.
+### Minor (one line each)
+- O-18 Budget report (F7.3): post monthly totals on one pinned issue or in the digest; close draft
+  PR #63 and drop the long-lived branch. Impact 2, S, bosun + `budget-report.yml`.
+- O-19 Plugin and notes drift (F6.6, F6.9): `doctor` says when an enabled plugin is not loaded; link
+  check for paths cited in notes in `ci-repo`; fix `site/CLAUDE.md`. Impact 2, S.
+- O-20 Error fixes (F7.5): a test fails on a `fix` with no command, path or URL (shrinking
+  allowlist); check the empty fix in release builds too. Impact 2, M, bosun.
 
-### O-20: enforce useful error fixes
-- Problem: F7.5.
-- Proposal: a test that walks the error sites and fails on a `fix` with no backtick command, path or
-  URL, with an allowlist that can only shrink; make the empty-fix check a release-build check.
-- Impact 2. Effort M. Risk: churn across about 520 sites; start with the 30% generic ones.
-- Folders: bosun.
-- Measure: share of fixes that carry a command or path goes from about 70% to over 95%.
+## 3. Order
 
-## 3. Order and dependencies
+1. O-04 and O-09 (small; they remove today's two repeated pains). 2. O-03, then O-10 (same
+classifier). 3. O-02 (one batched owner approval for workflow files). 4. O-06, then O-01, then O-08
+and O-17 (the inbox needs fast reads). 5. O-05, O-07, O-11, O-12, then the rest.
 
-1. O-04 and O-09 first (small, and they remove today's two repeated pains).
-2. O-03, then O-10 (same classifier).
-3. O-02 (needs one batched owner approval for workflow files).
-4. O-06, then O-01, then O-08 and O-18 (the inbox needs fast reads; the fleet view needs the inbox).
-5. O-05 and O-07 (issue hygiene), then O-11, O-12 and the rest.
-
-Dropped as too vague or low value: a web dashboard on the site (the inbox command covers it and the
-site is public), a GraphQL rewrite of the client (O-06 gets most of the gain with REST), and
-per-agent activity timelines (no evidence of need yet).
+Dropped: a web dashboard on the site (the inbox covers it; the site is public), a GraphQL rewrite
+of the client (O-06 gets most of the gain with REST), per-agent timelines (no evidence of need).
