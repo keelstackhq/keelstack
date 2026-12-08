@@ -310,6 +310,16 @@ fn encode(s: &str) -> String {
 /// The PR of `branch`, if any, over REST: `gh api repos/R/pulls?head=OWNER:BRANCH&state=all`
 /// (an open one wins over a closed one). `state` is `OPEN`, `MERGED` or `CLOSED`.
 pub fn pr_view(r: &dyn Runner, dir: &std::path::Path, repo: &str, branch: &str) -> Option<Pr> {
+    pr_lookup(r, dir, repo, branch).ok().flatten()
+}
+
+/// Like [`pr_view`], but a failed `gh` call (not logged in, no network) is `Err`, not "no PR".
+pub fn pr_lookup(
+    r: &dyn Runner,
+    dir: &std::path::Path,
+    repo: &str,
+    branch: &str,
+) -> Result<Option<Pr>, String> {
     let owner = repo.split('/').next().unwrap_or("");
     let o = r.run(
         &Cmd::new(
@@ -325,9 +335,13 @@ pub fn pr_view(r: &dyn Runner, dir: &std::path::Path, repo: &str, branch: &str) 
         .dir(dir),
     );
     if o.code != 0 {
-        return None;
+        return Err(o.stderr.trim().to_string());
     }
-    let v = json(&o)?;
+    Ok(parse_pr(&o))
+}
+
+fn parse_pr(o: &Out) -> Option<Pr> {
+    let v = json(o)?;
     let list = v.as_array()?;
     let v = list
         .iter()
@@ -451,6 +465,15 @@ mod tests {
                 Out::ok(r#"{"plan":{"name":"pro"}}"#),
             );
         assert_eq!(plan_name(&r, "ada", false).as_deref(), Some("pro"));
+    }
+
+    #[test]
+    fn pr_lookup_tells_a_failed_call_from_no_pr() {
+        let d = std::path::Path::new(".");
+        let r = FakeRunner::new().on(&["gh", "api"], Out::with(1, "", "not logged in"));
+        assert!(pr_lookup(&r, d, "o/n", "b").is_err());
+        let r = FakeRunner::new().on(&["gh", "api"], Out::ok("[]"));
+        assert_eq!(pr_lookup(&r, d, "o/n", "b"), Ok(None));
     }
 
     #[test]
