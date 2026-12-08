@@ -53,10 +53,20 @@ fn tools(dir: &Path) {
     for t in [
         "bash", "timeout", "rm", "ln", "cat", "pwd", "mkdir", "node", "base64", "printf",
     ] {
-        // From the host PATH: runners keep node outside /usr/bin (e.g. a tool cache).
+        // Node comes from the host PATH (runners keep it outside /usr/bin, e.g. a tool cache);
+        // everything else from the system dirs first, so a wrapper earlier on PATH (a guard
+        // script for `rm`) does not stand in for the real tool.
         let path = std::env::var_os("PATH").unwrap_or_default();
-        let real = std::env::split_paths(&path)
-            .chain(["/usr/bin".into(), "/bin".into()])
+        let sys = ["/usr/bin".into(), "/bin".into()];
+        let dirs: Vec<std::path::PathBuf> = if t == "node" {
+            std::env::split_paths(&path).chain(sys).collect()
+        } else {
+            sys.into_iter()
+                .chain(std::env::split_paths(&path))
+                .collect()
+        };
+        let real = dirs
+            .into_iter()
             .map(|d| d.join(t))
             .find(|p| p.is_file())
             .unwrap_or_else(|| panic!("{t} is not on PATH"));

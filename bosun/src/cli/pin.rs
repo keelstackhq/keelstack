@@ -1,5 +1,6 @@
-//! `bosun pin --latest`: move the tool pins in this repo to the newest npm release of splice,
-//! hoist, berth and bosun, after checking every tarball against npm's `dist.integrity` (spec D35).
+//! `bosun pin --latest` (or `--to X.Y.Z`, an exact release): move the tool pins in this repo to
+//! the newest (or that) npm release of splice, hoist, berth and bosun, after checking every
+//! tarball against npm's `dist.integrity` (spec D35).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -15,10 +16,21 @@ use crate::output::{BosunError, CmdResult, Outcome};
 
 const DEFAULT_REGISTRY: &str = "https://registry.npmjs.org";
 const SCRIPT: &str = "docs/setup-script.sh";
+/// The monorepo keeps the setup script under `bosun/`; used when `docs/setup-script.sh` is absent.
+const MONO_SCRIPT: &str = "bosun/docs/setup-script.sh";
 const TEMPLATE: &str = "channel/pieces/core/files/docs/setup-script.sh.jinja";
 const VERSION_FILE: &str = ".bosun/version";
 const CHANNEL: &str = ".splice/channels/bosun.toml";
 const BRANCH: &str = "bosun/pin";
+
+/// The setup script of `root`: `docs/setup-script.sh`, else the monorepo's `bosun/docs/...`.
+fn script_rel(root: &Path) -> &'static str {
+    if !root.join(SCRIPT).exists() && root.join(MONO_SCRIPT).exists() {
+        MONO_SCRIPT
+    } else {
+        SCRIPT
+    }
+}
 
 /// A failed registry request; `not_found` is HTTP 404 (typed, never read back from a message).
 struct Fetch {
@@ -206,8 +218,9 @@ fn inspect<'a>(
             "run `splice update --channel bosun` (the splice update bot opens that PR); `bosun pin` is for the bosun repo",
         ));
     }
-    let script = std::fs::read_to_string(root.join(SCRIPT))
-        .map_err(|e| io_err("read", &root.join(SCRIPT), e))?;
+    let script_path = script_rel(root);
+    let script = std::fs::read_to_string(root.join(script_path))
+        .map_err(|e| io_err("read", &root.join(script_path), e))?;
     let tools: Vec<&str> = ["splice", "hoist", "berth", "bosun"]
         .into_iter()
         .filter(|t| only.is_empty() || only.iter().any(|x| x == t))
@@ -219,8 +232,8 @@ fn inspect<'a>(
         let key = &keys(t)[0];
         let cur = get_line(&script, key).ok_or_else(|| {
             BosunError::error(
-                format!("{SCRIPT}: {key}= must appear exactly once"),
-                format!("fix {SCRIPT} by hand"),
+                format!("{script_path}: {key}= must appear exactly once"),
+                format!("fix {script_path} by hand"),
             )
         })?;
         let m = match want {
@@ -375,7 +388,7 @@ pub fn run(dir: Option<&Path>, a: &PinArgs) -> CmdResult {
                 BosunError::error(format!("{file}: {e}"), format!("fix {file} by hand"))
             })
         };
-        script_new = edit(&script_new, SCRIPT)?;
+        script_new = edit(&script_new, script_rel(&root))?;
         if *t == "bosun" {
             version_new = Some(format!("{}\n", m.version));
         } else if let Some(text) = &tpl {
@@ -384,7 +397,7 @@ pub fn run(dir: Option<&Path>, a: &PinArgs) -> CmdResult {
     }
     let mut files = Vec::new();
     let mut outs = vec![
-        (SCRIPT, Some(script_new)),
+        (script_rel(&root), Some(script_new)),
         (TEMPLATE, tpl.filter(|_| !latest.is_empty())),
     ];
     if root.join(VERSION_FILE).exists() {
@@ -569,7 +582,7 @@ pub fn update_check(dir: &Path) -> Check {
     let root: PathBuf =
         git_out(dir, &["rev-parse", "--show-toplevel"]).map_or(dir.to_path_buf(), PathBuf::from);
     let channel = root.join(CHANNEL).exists();
-    if !channel && !root.join(SCRIPT).exists() {
+    if !channel && !root.join(script_rel(&root)).exists() {
         return Check::Skipped(
             format!("no {SCRIPT}: not a repo with tool pins"),
             format!("add {SCRIPT} (bosun adopt does), or ignore"),

@@ -62,7 +62,7 @@ test("root ci.yml ci-hull installs nextest and cargo-deny at the .bosun/pins.tom
   const out = join(await mkdtemp(join(tmpdir(), "pins-")), "out");
   const r = spawnSync("bash", ["-euo", "pipefail", "-c", pins.run], {
     cwd: wd.startsWith("/") ? wd : join(root, wd),
-    env: { ...process.env, GITHUB_OUTPUT: out },
+    env: { ...process.env, GITHUB_OUTPUT: out, RUNNER_TEMP: tmpdir() },
     encoding: "utf8",
   });
   assert.equal(r.status, 0, r.stderr);

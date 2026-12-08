@@ -100,10 +100,12 @@ pub fn append(body: &str, texts: &[String]) -> (String, Vec<String>) {
     let kept: Vec<&str> = body.lines().filter(|l| !is_done(l)).collect();
     let body = kept.join("\n");
     let body = body.as_str();
-    let have = open_items(body);
+    // Items written before `@` was neutralised hold a raw `@name`: compare without the spaces.
+    let plain = |s: &str| s.replace('\u{200b}', "");
+    let have: Vec<String> = open_items(body).into_iter().map(plain).collect();
     let mut fresh: Vec<String> = Vec::new();
     for t in texts {
-        if !have.contains(&t.as_str()) && !fresh.contains(t) {
+        if !have.contains(&plain(t)) && !fresh.iter().any(|f| plain(f) == plain(t)) {
             fresh.push(t.clone());
         }
     }

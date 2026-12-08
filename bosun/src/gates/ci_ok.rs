@@ -132,8 +132,7 @@ fn cargo_key(text: &str) -> Option<&str> {
 
 /// Whether a package.json string value is a dependency version or spec, not a command.
 fn looks_like_version(v: &str) -> bool {
-    v.is_empty()
-        || v.starts_with(|c: char| c.is_ascii_digit() || "^~<>=*".contains(c))
+    v.starts_with(|c: char| c.is_ascii_digit() || "^~<>=*".contains(c))
         || [
             "workspace:",
             "catalog:",
@@ -141,8 +140,11 @@ fn looks_like_version(v: &str) -> bool {
             "file:",
             "link:",
             "portal:",
-            "git",
-            "http",
+            "git+",
+            "git://",
+            "git@",
+            "http://",
+            "https://",
             "github:",
         ]
         .iter()
