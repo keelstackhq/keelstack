@@ -204,22 +204,24 @@ fn finish_note(r: &dyn Runner, dir: &Path) -> String {
     }
 }
 
-/// Why `bosun migrate --finish` did not finish: its own first message line when it printed one
-/// (missing GITHUB_TOKEN, an old bosun), else the usual "a PR is still open".
+/// Why `bosun migrate --finish` did not finish. Exit 3 is bosun's "PR not merged yet"; any other
+/// failure (exit 1: missing GITHUB_TOKEN, a failed plan amend; an old bosun) shows bosun's own
+/// first message line, so the user gets the real fix.
 fn finish_failure(o: &crate::exec::Out) -> String {
+    if o.code == 3 {
+        return "; bosun migrate --finish did not finish yet (rerun after the PR merges)".into();
+    }
     let line = o
         .stderr
         .lines()
         .chain(o.stdout.lines())
         .map(str::trim)
-        .find(|l| !l.is_empty());
-    match line {
-        Some(l) if o.code != 1 => format!(
-            "; bosun migrate --finish did not finish (exit {}): {l}",
-            o.code
-        ),
-        _ => "; bosun migrate --finish did not finish yet (rerun after the PR merges)".into(),
-    }
+        .find(|l| !l.is_empty())
+        .unwrap_or("no output");
+    format!(
+        "; bosun migrate --finish did not finish (exit {}): {line}",
+        o.code
+    )
 }
 
 /// `bosun gate-app advance`: the step, whether the owner's run is finished, and the human item
@@ -1161,9 +1163,13 @@ mod tests {
         assert!(p.ends_with("keel/up-finish"), "{p:?}");
         let p = worktree_path(&r, d.path(), "0.25.0").unwrap();
         assert!(p.ends_with("keel/up-v0.25.0"), "{p:?}");
+        let token = crate::exec::Out::with(1, "", "bosun migrate: --finish needs GitHub\nmore");
+        let msg = finish_failure(&token);
         assert!(
-            finish_failure(&crate::exec::Out::with(3, "", "export GITHUB_TOKEN\nmore"))
-                .contains("export GITHUB_TOKEN")
+            msg.contains("exit 1") && msg.contains("--finish needs GitHub"),
+            "{msg}"
         );
+        let open = crate::exec::Out::with(3, "", "bosun migrate: PR #7 not merged yet");
+        assert!(finish_failure(&open).contains("rerun after the PR merges"));
     }
 }
