@@ -572,7 +572,7 @@ export const RUST_CI_PLAN = Object.freeze(
         "        continue-on-error: true",
         "        run: |",
         "          secs=$(( $(date +%s) - ${CI_START:-$(date +%s)} ))",
-        '          echo "ci job: ${secs} s (cold build up to the job timeout; measure with `node scripts/ci-timing.mjs`)" >> "$GITHUB_STEP_SUMMARY"',
+        '          echo "ci job: ${secs} s (cold build up to the job timeout; measure with gh run list, see README)" >> "$GITHUB_STEP_SUMMARY"',
       ),
       circleci: yml(
         ...ccRun(

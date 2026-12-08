@@ -135,7 +135,9 @@ test("ci.yml: the rust cache is saved on main only and the budget text is honest
   const cache = wf.jobs.ci.steps.find((s) => s.uses?.startsWith("Swatinem/rust-cache"));
   assert.equal(cache.with["save-if"], "${{ github.ref == 'refs/heads/main' }}");
   assert.ok(!text.includes("45 s"));
-  assert.match(text, /ci-timing\.mjs/);
+  const dur = wf.jobs.ci.steps.find((s) => s.name === "Job duration");
+  assert.ok(!dur.run.includes("`"), "no backtick (command substitution) in the duration line");
+  assert.match(dur.run, /gh run list/);
 });
 
 test("release.yml: every job has a timeout", async () => {
