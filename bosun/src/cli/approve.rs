@@ -285,7 +285,7 @@ pub fn run(dir: Option<&Path>, args: &ApproveArgs) -> CmdResult {
         return via_signer(dir, args);
     }
     if let Some(key) = &args.sign_key {
-        return sign(dir, args, key);
+        return sign(dir, args, key).inspect_err(|e| step_summary(args, e));
     }
     let mut targets = Vec::new();
     for a in &args.prs {
@@ -742,6 +742,29 @@ fn ci_ok_state(gh: &dyn Github, sha: &str) -> Result<(bool, String)> {
             )
         });
     Ok((ci_green_named(&runs, name), seen))
+}
+
+/// Append a signer refusal (PR, head, reason, fix) to the file `$GITHUB_STEP_SUMMARY` names, when
+/// set and non-empty. Append only; a write error is ignored; the refusal itself is unchanged.
+fn step_summary(args: &ApproveArgs, e: &BosunError) {
+    use std::io::Write;
+    let Some(file) = std::env::var_os("GITHUB_STEP_SUMMARY").filter(|f| !f.is_empty()) else {
+        return;
+    };
+    let target = args.prs.first().and_then(|t| parse_target(t));
+    let (pr, head) = target.map_or(("?".to_string(), String::new()), |(n, h)| {
+        (n.to_string(), h)
+    });
+    let text = format!(
+        "### bosun signer refused PR #{pr}\n\n- head: `{head}`\n- reason: {}\n- fix: {}\n\n",
+        crate::core::text::inert(&e.message, 2000),
+        crate::core::text::inert(&e.fix, 2000),
+    );
+    let _ = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(file)
+        .and_then(|mut f| f.write_all(text.as_bytes()));
 }
 
 /// `bosun approve <pr>@<head> --sign-key <pem>`: the signer (the orchestrator session
