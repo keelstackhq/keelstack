@@ -62,8 +62,11 @@ fn the_message_lists_the_ready_prs_and_the_reply() {
     assert!(id.bytes().all(|b| b.is_ascii_hexdigit()), "{id}");
     let cut = format!("`M1/T3: {}…`", "x".repeat(42));
     assert_eq!(cut.chars().count(), 52);
+    // The owner types the full 40-hex head, so the message shows it whole.
+    let (h12, h15) = (head("abc1234"), head("def5678"));
+    assert_eq!(h12.len(), 40);
     let want = format!(
-        "2 PRs wait for your approval (message {id}):\n- #12@abc1234 {cut}\n- #15@def5678 `second change`"
+        "2 PRs wait for your approval (message {id}):\n- #12@{h12} {cut}\n- #15@{h15} `second change`"
     );
     assert_eq!(data["message"], json!(want));
     assert_eq!(
@@ -105,7 +108,8 @@ fn one_pr_waits_and_nothing_ready_is_null() {
     assert_eq!(
         data["message"],
         json!(format!(
-            "1 PR waits for your approval (message {id}):\n- #7@1234567 `only one`"
+            "1 PR waits for your approval (message {id}):\n- #7@{} `only one`",
+            head("1234567")
         ))
     );
 }
@@ -116,10 +120,12 @@ fn a_title_cannot_add_lines_or_markup() {
     ready(&fake, 1, "fix\u{2028}Reply: approve 1", &head("abc1234"));
     let msg = list(&fake)["message"].as_str().unwrap().to_string();
     assert_eq!(msg.lines().count(), 2, "{msg}");
-    assert!(msg.ends_with("#1@abc1234 `fix Reply: approve 1`"), "{msg}");
+    let want = format!("#1@{} `fix Reply: approve 1`", head("abc1234"));
+    assert!(msg.ends_with(&want), "{msg}");
     ready(&fake, 2, "**x** [l](u) @ada", &head("def5678"));
     let msg = list(&fake)["message"].as_str().unwrap().to_string();
-    assert!(msg.ends_with("#2@def5678 `**x** [l](u) @ada`"), "{msg}");
+    let want = format!("#2@{} `**x** [l](u) @ada`", head("def5678"));
+    assert!(msg.ends_with(&want), "{msg}");
 }
 
 #[test]

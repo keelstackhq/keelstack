@@ -49,6 +49,8 @@ pub(crate) struct Ready {
     pub(crate) files: Vec<String>,
     /// The newest Actions `review-verdict` description on the head.
     pub(crate) verdict: String,
+    /// When the PR was opened (RFC 3339), as the pull list says; the base of `age_hours`.
+    pub(crate) created_at: Option<String>,
 }
 
 /// GitHub's compare API lists at most this many files and does not say when it cut the list.
@@ -243,6 +245,7 @@ fn board_of(gh: &dyn Github, ctx: &Ctx, pulls: Vec<Pull>) -> Result<Board> {
                     .unwrap_or_default(),
                 pr: p.number,
                 title: p.title.clone(),
+                created_at: p.created_at.clone(),
                 files: gh
                     .compare_files(&p.base_sha, &p.head_sha)?
                     .into_iter()
@@ -263,6 +266,7 @@ fn ready_of(gh: &dyn Github, p: Pull, risk: Vec<String>, verdict: String) -> Res
         verdict,
         pr: p.number,
         title: p.title.clone(),
+        created_at: p.created_at.clone(),
         files: files.into_iter().map(|f| f.filename).collect(),
         head_sha: p.head_sha,
         base_sha: p.base_sha,
@@ -365,7 +369,7 @@ fn exec(
             "message_id": message_id,
             "message": message,
             "message_pairs": message_pairs,
-            "ready": b.ready.iter().map(ready_json).collect::<Vec<_>>(),
+            "ready": b.ready.iter().map(|r| ready_json(gh, ctx, r)).collect::<Vec<_>>(),
             "held": held.iter().map(|r| json!({"pr": r.pr, "head_sha": r.head_sha}))
                 .collect::<Vec<_>>(),
             "waiting": b.waiting.iter().map(|(pr, why)| json!({"pr": pr, "why": why}))
@@ -375,12 +379,22 @@ fn exec(
             "auth": if tokenless { "none" } else { "owner-token" },
             "skipped": b.skipped.iter().map(|(pr, why)| json!({"pr": pr, "why": why}))
                 .collect::<Vec<_>>(),
-            "hint": if cloud {
-                format!("{LIST_HINT}; in a Claude cloud session an approval posted here never counts: {CLOUD_FIX}")
+        });
+        // Nothing to approve and nothing held: the hint has nothing to point at, and the
+        // null message and command keys are left out (a missing key reads as null).
+        if b.ready.is_empty() && held.is_empty() {
+            for k in ["message", "message_id", "message_pairs", "approve_command"] {
+                data.as_object_mut().map(|o| o.remove(k));
+            }
+        } else {
+            data["hint"] = json!(if cloud {
+                format!(
+                    "{LIST_HINT}; in a Claude cloud session an approval posted here never counts: {CLOUD_FIX}"
+                )
             } else {
                 LIST_HINT.to_string()
-            },
-        });
+            });
+        }
         if !b.skipped.is_empty() {
             data["skipped_fix"] = json!(SKIPPED_FIX);
         }
@@ -498,10 +512,43 @@ fn ask_next(ready: &[Ready], mut data: Value) -> Outcome {
     Outcome::data(data)
 }
 
-fn ready_json(r: &Ready) -> Value {
-    json!({"pr": r.pr, "title": r.title, "head_sha": r.head_sha,
+/// Most evidence paths shown per rule.
+const RULE_PATHS_CAP: usize = 5;
+
+/// One ready item. Beyond the board's data: `url` (the PR page), `age_hours` (hours since the PR
+/// was opened, one decimal, as of now; left out when GitHub gave no valid `created_at`) and
+/// `rules` (`{id, why, paths}` for each `risk_from_status` id: `why` from the rules at the PR's
+/// base, `"unknown rule"` for an id they lack or when they cannot be read, never an error;
+/// `paths` the changed files that match the rule's path globs, at most [`RULE_PATHS_CAP`]).
+fn ready_json(gh: &dyn Github, ctx: &Ctx, r: &Ready) -> Value {
+    let rules = crate::cli::risk_check::base_rules(gh, &r.base_sha).ok();
+    let rules_json: Vec<Value> = (r.risk.iter())
+        .map(|id| {
+            match rules
+                .as_ref()
+                .and_then(|rs| rs.rules.iter().find(|x| &x.id == id))
+            {
+                Some(rule) => {
+                    let paths: Vec<&String> = (r.files.iter())
+                        .filter(|f| risk::matches_globs(&rule.paths, f))
+                        .take(RULE_PATHS_CAP)
+                        .collect();
+                    json!({"id": id, "why": rule.why, "paths": paths})
+                }
+                None => json!({"id": id, "why": "unknown rule", "paths": []}),
+            }
+        })
+        .collect();
+    let mut v = json!({"pr": r.pr, "title": r.title, "head_sha": r.head_sha,
         "risk_from_status": r.risk, "verdict": r.verdict, "files": r.files,
-        "files_truncated": r.files.len() >= COMPARE_FILES_CAP})
+        "files_truncated": r.files.len() >= COMPARE_FILES_CAP,
+        "rules": rules_json,
+        "url": format!("https://github.com/{}/pull/{}", ctx.repo, r.pr)});
+    if let Some(t) = r.created_at.as_deref().and_then(crate::time::parse_rfc3339) {
+        let hours = (ctx.now.0 - t.0).max(0) as f64 / 3600.0;
+        v["age_hours"] = json!((hours * 10.0).round() / 10.0);
+    }
+    v
 }
 
 /// Why `n` is not in the ready list.
