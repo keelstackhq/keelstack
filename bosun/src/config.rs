@@ -920,10 +920,31 @@ impl Config {
     /// Read `<root>/.bosun/bosun.toml`; a missing file gives the defaults.
     pub fn load(root: &Path) -> Result<Config, BosunError> {
         match read_optional(&root.join(CONFIG_FILE), CONFIG_FILE)? {
-            Some(t) => Config::parse(&t, CONFIG_FILE),
+            Some(t) => Config::parse(&t, CONFIG_FILE).map_err(|e| pin_hint(e, root)),
             None => Ok(Config::default()),
         }
     }
+}
+
+/// An unknown-key error in a repo whose `.bosun/version` pins a newer release than this binary:
+/// the key is probably fine for the pinned release, so the fix says to run that one. Anything
+/// else (no pin, `unreleased`, an equal or older pin, another kind of error) is returned as is.
+fn pin_hint(mut e: BosunError, root: &Path) -> BosunError {
+    if !e.message.contains("unknown field") {
+        return e;
+    }
+    let Ok(Some(text)) = read_optional(&root.join(".bosun/version"), ".bosun/version") else {
+        return e;
+    };
+    let pin = text.trim();
+    let running = env!("CARGO_PKG_VERSION");
+    if crate::core::migrate::semver_lt(running, pin) {
+        e.fix = format!(
+            "{} (this repo pins bosun {pin}, you run {running}: run the pinned version, `bosun pin`)",
+            e.fix
+        );
+    }
+    e
 }
 
 impl Limits {

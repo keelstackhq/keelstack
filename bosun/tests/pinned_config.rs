@@ -8,6 +8,8 @@
 //! @keelstackhq/bosun@unreleased` fallback fails instead of running a release that cannot read
 //! the config. Pin a release only once it knows every key here; these tests then hold it to that.
 
+mod common;
+
 /// The top-level keys each pinned release accepts. Add a release only when it accepts new keys
 /// (see `known_for`).
 const KNOWN: &[(&str, &[&str])] = &[
@@ -740,4 +742,48 @@ fn bosun_repo_is_known_from_0_22_0() {
     let has = |v: &str| known_for(KNOWN_APPROVALS, v).is_some_and(|k| k.contains(&"bosun_repo"));
     assert!(!has("0.21.0"));
     assert!(has("0.22.0"));
+}
+
+/// `bosun gate x` in a git repo whose `.bosun/bosun.toml` has an unknown key and whose
+/// `.bosun/version` is `pin` (None: no file): the exit code and `error.fix`.
+fn unknown_key_run(pin: Option<&str>) -> (i32, String) {
+    let repo = common::git_tempdir();
+    std::fs::create_dir_all(repo.path().join(".bosun")).unwrap();
+    std::fs::write(repo.path().join(".bosun/bosun.toml"), "future_key = 1\n").unwrap();
+    if let Some(p) = pin {
+        std::fs::write(repo.path().join(".bosun/version"), format!("{p}\n")).unwrap();
+    }
+    let out = common::bosun()
+        .current_dir(repo.path())
+        .args(["gate", "lint"])
+        .output()
+        .unwrap();
+    let v = common::one_object(&out.stdout);
+    (
+        out.status.code().unwrap(),
+        v["error"]["fix"].as_str().unwrap().to_string(),
+    )
+}
+
+#[test]
+fn an_unknown_key_under_a_newer_pin_names_the_pin() {
+    let (code, fix) = unknown_key_run(Some("9.9.9"));
+    assert_eq!(code, 1, "config errors exit 1 (the plan says 3)");
+    assert!(fix.contains("this repo pins bosun 9.9.9"), "{fix}");
+    assert!(fix.contains(env!("CARGO_PKG_VERSION")), "{fix}");
+    assert!(fix.contains("bosun pin"), "{fix}");
+}
+
+#[test]
+fn an_unknown_key_keeps_todays_fix_otherwise() {
+    let today = "edit .bosun/bosun.toml: remove or rename the key named in this message, or fix the TOML syntax; valid keys are in docs/spec.md";
+    for pin in [
+        Some(env!("CARGO_PKG_VERSION")),
+        Some("unreleased"),
+        Some("0.0.1"),
+        None,
+    ] {
+        let (_, fix) = unknown_key_run(pin);
+        assert_eq!(fix, today, "pin {pin:?}");
+    }
 }

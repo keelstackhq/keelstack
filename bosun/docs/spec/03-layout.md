@@ -38,6 +38,9 @@ REVIEW.md                 review rules for the verdict
 
 A channel version is a bosun release tag (`v<x.y.z>`), and the channel writes that version into
 `.bosun/version`, so the update bot moves the channel files and the pinned binary in one R-gov PR.
+An unknown key in `.bosun/bosun.toml` stays an error. When `.bosun/version` pins a release newer
+than the running binary, `error.fix` adds "this repo pins bosun X, you run Y: run the pinned
+version (`bosun pin`)"; with an equal, older, `unreleased` or missing pin the fix text is unchanged.
 A branch or sha ref has no release version; such a consumer sets the template var `bosun_version`.
 
 The channel's workflows run the release pinned in `.bosun/version` from npm, never bosun built
