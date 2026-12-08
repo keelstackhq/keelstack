@@ -1,0 +1,62 @@
+{
+  "month": "2026-12",
+  "rows": [
+    {
+      "issue": null,
+      "merged_at": "2026-12-01T08:37:44Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 156,
+      "sessions": null,
+      "title": "fix(site): picker leaves single-instance pieces unnamed; hero rows show rendered paths",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-01T12:06:59Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 157,
+      "sessions": null,
+      "title": "feat: free private repos (local enforcement), keel in cloud sessions, review follow-ups",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-01T14:38:08Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 160,
+      "sessions": null,
+      "title": "chore: release 0.27.0",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": null,
+      "models": null,
+      "outcome": "open",
+      "pr": 161,
+      "sessions": null,
+      "title": "fix(keel): free-private detection without a readable plan; commit the preset writes",
+      "tokens": null,
+      "usd": null
+    }
+  ],
+  "totals": {
+    "cost_per_held_usd": null,
+    "cost_per_merged_usd": null,
+    "held": 3,
+    "held_with_spend": 0,
+    "merged": 3,
+    "merged_with_spend": 0,
+    "prs": 4,
+    "prs_with_spend": 0,
+    "reverted": 0,
+    "top_prs": [],
+    "usd": 0.0
+  }
+}
