@@ -25,6 +25,7 @@ pub fn run(g: &GlobalArgs, a: &DiffArgs) -> Result<Report> {
     let prep = prepare(g, target, &IndexMap::new(), false, false)?;
     let mut report = Report::new("diff");
     report.messages = prep.messages;
+    report.migrations = prep.migrations.iter().map(ToString::to_string).collect();
     for c in &prep.plan.changes {
         report.push(&c.path, c.action, c.class);
         if let Some(n) = &c.note {

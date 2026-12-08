@@ -538,6 +538,8 @@ export const RUST_CI_PLAN = Object.freeze(
         `        if: ${NOT_DOCS}`,
         "        with:",
         "          key: ${{ hashFiles('rust-toolchain.toml') }}",
+        // PR and merge-queue runs only restore: a cache save in the post step cannot cancel a green job.
+        "          save-if: ${{ github.ref == 'refs/heads/main' }}",
       ),
       circleci: CIRCLECI["rust-cache"],
     },
@@ -563,7 +565,15 @@ export const RUST_CI_PLAN = Object.freeze(
     },
     {
       id: "duration",
-      github: GITHUB_STEPS.at(-1).github,
+      // No fixed budget for Rust yet: a cold build runs up to the job timeout.
+      github: yml(
+        "      - name: Job duration",
+        "        if: always()",
+        "        continue-on-error: true",
+        "        run: |",
+        "          secs=$(( $(date +%s) - ${CI_START:-$(date +%s)} ))",
+        '          echo "ci job: ${secs} s (cold build up to the job timeout; measure with `node scripts/ci-timing.mjs`)" >> "$GITHUB_STEP_SUMMARY"',
+      ),
       circleci: yml(
         ...ccRun(
           "Job duration",

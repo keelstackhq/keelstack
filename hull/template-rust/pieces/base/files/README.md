@@ -19,7 +19,7 @@ Tool versions: `pins.toml`.
 
 ## Measure CI time
 
-Budget for job `ci`: 45 s on a typical PR, 15 s docs-only. With GitHub CI (no `circleci-only`
+Budget for job `ci`: a cold build runs up to the job timeout (15 min); no typical-PR number is measured yet. With GitHub CI (no `circleci-only`
 piece), measure the last 20 runs:
 
 ```bash
@@ -38,8 +38,8 @@ CircleCI pipeline (budget there: 75 s on a typical PR, 30 s docs-only).
 
 ## Secrets
 
-Create the `splice-bot` and `release-pr` environments first (Deployment branches = Selected →
-`main`); a first run would auto-create unprotected ones. Then store `SPLICE_BOT_TOKEN`
+Run `hoist apply` first: it creates the `splice-bot` and `release-pr` environments with a
+`main` branch policy (a workflow run would auto-create unprotected ones). Then store `SPLICE_BOT_TOKEN`
 (`splice.yml`) and `HOIST_RELEASE_TOKEN` (`release.yml`, job `prepare`) only as secrets of those
 environments. Never store them as repository secrets: any pull request that edits a workflow
 could read those.

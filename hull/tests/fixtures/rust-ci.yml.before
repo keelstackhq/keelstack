@@ -54,6 +54,7 @@ jobs:
         if: steps.affected.outputs.skip != 'true'
         with:
           key: ${{ hashFiles('rust-toolchain.toml') }}
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
         if: steps.affected.outputs.skip != 'true'
         with:
@@ -81,7 +82,7 @@ jobs:
         continue-on-error: true
         run: |
           secs=$(( $(date +%s) - ${CI_START:-$(date +%s)} ))
-          echo "ci job: ${secs} s (budget: 45 s typical PR, 15 s docs-only)" >> "$GITHUB_STEP_SUMMARY"
+          echo "ci job: ${secs} s (cold build up to the job timeout; measure with `node scripts/ci-timing.mjs`)" >> "$GITHUB_STEP_SUMMARY"
 
   ci-ok:
     needs: [ci]

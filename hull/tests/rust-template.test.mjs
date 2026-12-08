@@ -129,6 +129,24 @@ test("RUST_CI_STEPS parity: ci.yml, AGENTS.md, verify skill and the index list t
   );
 });
 
+test("ci.yml: the rust cache is saved on main only and the budget text is honest", async () => {
+  const text = await ciText();
+  const wf = YAML.parse(text);
+  const cache = wf.jobs.ci.steps.find((s) => s.uses?.startsWith("Swatinem/rust-cache"));
+  assert.equal(cache.with["save-if"], "${{ github.ref == 'refs/heads/main' }}");
+  assert.ok(!text.includes("45 s"));
+  assert.match(text, /ci-timing\.mjs/);
+});
+
+test("release.yml: every job has a timeout", async () => {
+  const wf = YAML.parse(await readFile(join(BASE, ".github/workflows/release.yml"), "utf8"));
+  const want = { detect: 15, advisories: 15, build: 30, publish: 20, prepare: 15 };
+  assert.deepEqual(Object.keys(wf.jobs).sort(), Object.keys(want).sort());
+  for (const [id, job] of Object.entries(wf.jobs)) {
+    assert.equal(job["timeout-minutes"], want[id], id);
+  }
+});
+
 test("ci.yml: one job + ci-ok, every later step checks skip, no Node setup, no path filters", async () => {
   const wf = YAML.parse(await ciText());
   assert.deepEqual(Object.keys(wf.jobs), ["ci", "ci-ok"]);
