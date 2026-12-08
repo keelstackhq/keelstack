@@ -68,4 +68,7 @@ folders and has one required check, `ci-ok` (D-007: run it locally first, push o
   short form. Subagents: `.claude/agents/` (explorer haiku, implementer sonnet, reviewer opus,
   ci-fixer sonnet).
 - Secrets (who holds what, how to rotate, what agents may not do): `docs/secrets.md`.
+- Owner: `docs/owner.md` (what you must do). Credentials list: `SYSTEM.md`, generated from
+  `system.toml`. Review rules read into every review: `REVIEW.md`. Approvers: `governance/`.
+- Bosun repo settings (pins, limits, risk, approvers, session rules): `.bosun/`. Plans: `plans/`.
 - Import history and old repos: `MIGRATION.md`, `MIGRATION-ARCHIVE.md`.
