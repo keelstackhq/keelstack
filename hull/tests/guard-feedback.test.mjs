@@ -2,15 +2,15 @@
 // scratchpad and ran them with `bash`, which hid the commands from the guard. Both directions:
 // the safe commands pass, and a script a command runs is checked like the command itself.
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { decide, decideHead } from "../template/pieces/base/files/.claude/hooks/guard.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
-const dir = mkdtempSync(join(tmpdir(), "guard-feedback-"));
-const scratch = mkdtempSync(join(tmpdir(), "guard-scratch-"));
+const dir = mkTmp("guard-feedback-");
+const scratch = mkTmp("guard-scratch-");
 const ctx = { projectDir: dir };
 const put = (root, rel, text, mode = 0o644) => {
   mkdirSync(join(root, rel, ".."), { recursive: true });

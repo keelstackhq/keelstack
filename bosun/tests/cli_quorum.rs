@@ -473,7 +473,8 @@ fn verdicts_relayed_by_one_session_count_once() {
 }
 
 fn sign(fake: &FakeGithub, k: &Key, session: &str) -> (i32, Value) {
-    let dir = tempfile::tempdir().unwrap().keep();
+    let _guard = tempfile::tempdir().unwrap();
+    let dir = _guard.path().to_path_buf();
     let path = dir.join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     let out = bosun()
@@ -1136,7 +1137,8 @@ fn approve_refuses_any_signature_on_the_quorum_trust_root() {
     let k = key();
     let fake = pr(&k, "src/feature/b.rs", "quorum");
     fake.content("src/cli/risk_check.rs", BASE, "// marker");
-    let dir = tempfile::tempdir().unwrap().keep();
+    let _guard = tempfile::tempdir().unwrap();
+    let dir = _guard.path().to_path_buf();
     let path = dir.join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     for extra in [&["--bootstrap"][..], &[][..]] {
@@ -1200,7 +1202,8 @@ fn a_base_config_that_does_not_parse_makes_every_path_quorum_trust_root() {
 #[test]
 fn approve_with_a_base_config_that_does_not_parse_signs_nothing() {
     let k = key();
-    let dir = tempfile::tempdir().unwrap().keep();
+    let _guard = tempfile::tempdir().unwrap();
+    let dir = _guard.path().to_path_buf();
     let path = dir.join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     for extra in [&["--bootstrap"][..], &[][..]] {
@@ -1234,7 +1237,8 @@ fn approve_with_a_base_config_that_does_not_parse_signs_nothing() {
 
 /// `approve --sign-key` without `--bootstrap` (the owner's plain signature), with `extra` args.
 fn sign_plain(fake: &FakeGithub, k: &Key, extra: &[&str]) -> (i32, Value) {
-    let dir = tempfile::tempdir().unwrap().keep();
+    let _guard = tempfile::tempdir().unwrap();
+    let dir = _guard.path().to_path_buf();
     let path = dir.join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     let out = bosun()

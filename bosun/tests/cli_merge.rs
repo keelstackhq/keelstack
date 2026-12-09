@@ -360,6 +360,71 @@ fn merge_child_refused() {
     assert!(merge_puts(&fake).is_empty());
 }
 
+/// A root session whose registry record lapsed is told to rejoin, not to hand the PR off.
+#[test]
+fn merge_root_with_expired_record_is_told_to_join() {
+    let (fake, dir) = setup(false, Some(NO_CI));
+    verdict(&fake);
+    assert_eq!(ready(&fake, dir.path()).0, 0);
+    fake.comment(
+        REG,
+        "{\"bosun\":\"join\",\"session\":\"session_lapsed\",\"origin\":\"local\",\"depth\":1,\"expires\":\"2026-11-10T09:00:00Z\"}",
+    );
+    let (code, v) = run_as(&fake, dir.path(), "session_lapsed", &["merge", "20"]);
+    assert_eq!(code, 5, "{v}");
+    let fix = v["error"]["fix"].as_str().unwrap();
+    assert!(fix.contains("bosun join"), "{v}");
+    assert!(!fix.contains("handoff-pr"), "{v}");
+    assert!(merge_puts(&fake).is_empty());
+}
+
+/// A spawned session (parent set, depth > 0) keeps the hand-off text, even with a lapsed record.
+#[test]
+fn merge_spawned_with_expired_record_is_told_to_hand_off() {
+    let (fake, dir) = setup(false, Some(NO_CI));
+    verdict(&fake);
+    assert_eq!(ready(&fake, dir.path()).0, 0);
+    fake.comment(
+        REG,
+        &format!(
+            "{{\"bosun\":\"join\",\"session\":\"session_old_kid\",\"origin\":\"spawned\",\"depth\":2,\"parent\":\"{ORCH}\",\"expires\":\"2026-11-10T09:00:00Z\"}}"
+        ),
+    );
+    for s in ["session_old_kid", "session_kid"] {
+        let (code, v) = run_as(&fake, dir.path(), s, &["merge", "20"]);
+        assert_eq!(code, 5, "{s}: {v}");
+        let fix = v["error"]["fix"].as_str().unwrap();
+        assert!(fix.contains("handoff-pr"), "{v}");
+        assert!(!fix.contains("bosun join"), "{v}");
+    }
+    assert!(merge_puts(&fake).is_empty());
+}
+
+/// The merge runs under a 300 s HTTP budget, not the 120 s default (nor a smaller env value): a
+/// 1 s budget would refuse the 1.5 s retry sleep after one 500, a 300 s one waits and merges.
+#[test]
+fn merge_runs_under_a_300_second_http_budget() {
+    let (fake, dir) = setup(false, Some(NO_CI));
+    verdict(&fake);
+    assert_eq!(ready(&fake, dir.path()).0, 0);
+    fake.fail_next(500, 1);
+    let out = bosun()
+        .env("BOSUN_GITHUB_API", fake.url())
+        .env("BOSUN_SESSION", ORCH)
+        .env("BOSUN_GIT_URL", dir.path())
+        .env("BOSUN_NOW", NOW)
+        .env("BOSUN_HTTP_BUDGET_SECS", "1")
+        .env("BOSUN_HTTP_MAX_SLEEP_MS", "1500")
+        .arg("-C")
+        .arg(dir.path())
+        .args(["merge", "20"])
+        .output()
+        .unwrap();
+    let v = one_object(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    assert!(fake.merged(20));
+}
+
 #[test]
 fn merge_halted_exit4() {
     let (fake, dir) = setup(false, Some(NO_CI));
@@ -1047,7 +1112,8 @@ fn profile(fmt: &str, lint: &str) -> String {
 /// Gates execute the head's code, so they run last: an unapproved high-risk PR never reaches them.
 #[test]
 fn merge_runs_no_gate_before_the_owner_approves() {
-    let marker = tempfile::tempdir().unwrap().keep().join("ran");
+    let _guard = tempfile::tempdir().unwrap();
+    let marker = _guard.path().join("ran");
     let (fake, dir) = setup(true, Some(NO_CI));
     fake.content(
         ".bosun/profiles/rust.toml",

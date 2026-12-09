@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -12,6 +11,7 @@ import { RUST_GITHUB_CI_PATH, rustGithubCi, rustGithubCiTemplate } from "../scri
 import { loadCombos } from "../scripts/lib/combos.mjs";
 import { renderString } from "../scripts/lib/render-file.mjs";
 import { renderNew } from "../scripts/render.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const RUST = fileURLToPath(new URL("../template-rust", import.meta.url));
 const PIECE = join(RUST, "pieces/circleci-only");
@@ -24,7 +24,7 @@ const sha = (text) => createHash("sha256").update(text).digest("hex");
 const wfs = (dir) => readdirSync(join(dir, ".github/workflows")).sort();
 
 async function render(pieces) {
-  const out = join(await mkdtemp(join(tmpdir(), "hull-rust-only-")), "out");
+  const out = join(mkTmp("hull-rust-only-"), "out");
   const result = await renderNew({ template: RUST, out, pieces, vars: {} });
   return { out, result };
 }

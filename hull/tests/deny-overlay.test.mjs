@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mkTmp } from "./helpers.mjs";
 
 const SCRIPT = fileURLToPath(
   new URL("../template/pieces/base/files/scripts/deny.mjs", import.meta.url),
@@ -42,7 +42,7 @@ test("mergeAllow rejects an overlay with a table it cannot merge", () => {
 });
 
 async function shim() {
-  const bin = await mkdtemp(join(tmpdir(), "deny-bin-"));
+  const bin = mkTmp("deny-bin-");
   const log = join(bin, "log.txt");
   await writeFile(
     join(bin, "cargo"),
@@ -71,7 +71,7 @@ const future = "2999-01-01";
 
 test("deny.mjs: without deny.local.toml it runs cargo deny with the arguments unchanged", async () => {
   const { bin, log } = await shim();
-  const d = await mkdtemp(join(tmpdir(), "deny-proj-"));
+  const d = mkTmp("deny-proj-");
   await writeFile(join(d, "deny.toml"), BASE);
   run(d, bin, ["--locked", "check", "bans", "licenses", "sources"]);
   assert.equal((await readFile(log, "utf8")).trim(), "deny --locked check bans licenses sources");
@@ -79,7 +79,7 @@ test("deny.mjs: without deny.local.toml it runs cargo deny with the arguments un
 
 test("deny.mjs: with deny.local.toml it passes a merged --config", async () => {
   const { bin, log } = await shim();
-  const d = await mkdtemp(join(tmpdir(), "deny-proj-"));
+  const d = mkTmp("deny-proj-");
   await writeFile(join(d, "deny.toml"), BASE);
   await writeFile(join(d, "deny.local.toml"), `[licenses]\nallow = ["MPL-2.0"]\n`);
   run(d, bin, ["--locked", "check", "licenses"]);
@@ -90,7 +90,7 @@ test("deny.mjs: with deny.local.toml it passes a merged --config", async () => {
 
 test("deny.mjs: an explicit --config picks the overlay next to it", async () => {
   const { bin, log } = await shim();
-  const d = await mkdtemp(join(tmpdir(), "deny-proj-"));
+  const d = mkTmp("deny-proj-");
   await mkdir(join(d, "crates/x"), { recursive: true });
   await writeFile(join(d, "crates/x/deny.toml"), BASE);
   await writeFile(join(d, "crates/x/deny.local.toml"), `[licenses]\nallow = ["BSL-1.0"]\n`);
@@ -148,7 +148,7 @@ test("mergeOverlay rejects an ignore without reason or valid expires, or expired
 
 test("deny.mjs: no arguments run all four checks with --locked", async () => {
   const { bin, log } = await shim();
-  const d = await mkdtemp(join(tmpdir(), "deny-proj-"));
+  const d = mkTmp("deny-proj-");
   await writeFile(join(d, "deny.toml"), BASE);
   run(d, bin, []);
   assert.equal(
@@ -159,14 +159,18 @@ test("deny.mjs: no arguments run all four checks with --locked", async () => {
 
 test("deny.mjs: on a push to the default branch advisories are dropped from the default list", async () => {
   const { bin, log } = await shim();
-  const d = await mkdtemp(join(tmpdir(), "deny-proj-"));
+  const d = mkTmp("deny-proj-");
   await writeFile(join(d, "deny.toml"), BASE);
   const want = "deny --locked check bans licenses sources";
   run(d, bin, [], { GITHUB_EVENT_NAME: "push" });
   assert.equal((await readFile(log, "utf8")).trim(), want);
   run(d, bin, [], { CIRCLECI: "true", CIRCLE_BRANCH: "main" });
   assert.equal((await readFile(log, "utf8")).trim(), want);
-  run(d, bin, [], { CIRCLECI: "true", CIRCLE_BRANCH: "trunk", DENY_DEFAULT_BRANCH: "trunk" });
+  run(d, bin, [], {
+    CIRCLECI: "true",
+    CIRCLE_BRANCH: "trunk",
+    DENY_DEFAULT_BRANCH: "trunk",
+  });
   assert.equal((await readFile(log, "utf8")).trim(), want);
   for (const env of [
     { GITHUB_EVENT_NAME: "pull_request" },
@@ -183,13 +187,15 @@ test("deny.mjs: on a push to the default branch advisories are dropped from the 
     run(d, bin, [], env);
     assert.match(await readFile(log, "utf8"), /check advisories bans/);
   }
-  run(d, bin, ["--locked", "check", "advisories"], { GITHUB_EVENT_NAME: "push" });
+  run(d, bin, ["--locked", "check", "advisories"], {
+    GITHUB_EVENT_NAME: "push",
+  });
   assert.equal((await readFile(log, "utf8")).trim(), "deny --locked check advisories");
 });
 
 test("deny.mjs: an expired ignore exits 1 naming the id before cargo deny runs", async () => {
   const { bin, log } = await shim();
-  const d = await mkdtemp(join(tmpdir(), "deny-proj-"));
+  const d = mkTmp("deny-proj-");
   await writeFile(join(d, "deny.toml"), BASE);
   await writeFile(
     join(d, "deny.local.toml"),
@@ -208,7 +214,10 @@ test("hull: the owned deny.toml keeps no advisory ignores and no file names a ba
   const { RUST_CI_STEPS } = await import("../scripts/lib/ci-tasks.mjs");
   assert.ok(RUST_CI_STEPS.includes("node scripts/deny.mjs"));
   const { execFileSync: ex } = await import("node:child_process");
-  const hits = ex("grep", ["-rIl", "cargo deny", "."], { cwd: root, encoding: "utf8" })
+  const hits = ex("grep", ["-rIl", "cargo deny", "."], {
+    cwd: root,
+    encoding: "utf8",
+  })
     .split("\n")
     .filter((f) => f && f !== "./scripts/deny.mjs");
   assert.deepEqual(hits, []);
@@ -218,7 +227,7 @@ test("hull: the owned deny.toml keeps no advisory ignores and no file names a ba
 
 test("an expired ignore only fails when advisories is among the checks run", async () => {
   const { bin, log } = await shim();
-  const d = await mkdtemp(join(tmpdir(), "deny-proj-"));
+  const d = mkTmp("deny-proj-");
   await writeFile(join(d, "deny.toml"), BASE);
   await writeFile(
     join(d, "deny.local.toml"),

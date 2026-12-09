@@ -17,6 +17,9 @@ pub fn bosun() -> Command {
     let mut cmd = Command::cargo_bin("bosun").expect("bosun binary");
     // An empty directory, so no test reads this repo's own .bosun/ files.
     cmd.current_dir(empty_dir());
+    // The empty dir lives under target/, inside this repo: stop git looking above it, so no test
+    // reads this repo's own .bosun/ files.
+    cmd.env("GIT_CEILING_DIRECTORIES", env!("CARGO_TARGET_TMPDIR"));
     cmd.env_remove("GH_TOKEN")
         .env_remove("BOSUN_APP_TOKEN")
         .env("GITHUB_TOKEN", TOKEN_CANARY)
@@ -136,11 +139,22 @@ pub mod stamps;
 pub fn empty_dir() -> std::path::PathBuf {
     static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();
     DIR.get_or_init(|| {
-        let dir = std::env::temp_dir().join(format!("bosun-test-empty-{}", std::process::id()));
+        let dir = std::path::PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("bosun-test-empty-{}", std::process::id()));
         std::fs::create_dir_all(&dir).expect("create the empty test dir");
         dir
     })
     .clone()
+}
+
+/// A fresh scratch directory inside `target/` (cleaned with it, never in `TMPDIR`), for helpers
+/// that hand a path back to the test and cannot hold a `TempDir`.
+pub fn scratch_dir() -> std::path::PathBuf {
+    tempfile::Builder::new()
+        .prefix("bosun-scratch-")
+        .tempdir_in(env!("CARGO_TARGET_TMPDIR"))
+        .expect("scratch dir")
+        .keep()
 }
 
 pub mod anthropic;

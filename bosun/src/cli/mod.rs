@@ -24,6 +24,7 @@ pub mod handoff_pr;
 pub mod heal;
 pub mod heartbeat;
 pub mod hold;
+pub mod inbox;
 pub mod init;
 pub mod intake;
 pub mod intake_file;
@@ -124,6 +125,7 @@ impl Cli {
         match &mut self.command {
             Command::Doctor(a) => a.full = true,
             Command::Progress(a) => a.full = true,
+            Command::Wait(a) => a.full = true,
             Command::Plan(p) => match p {
                 PlanCmd::Import(a) => a.full = true,
                 PlanCmd::Amend(a) => a.full = true,
@@ -190,6 +192,8 @@ pub enum Command {
     Heal(HealArgs),
     /// The owner's daily digest; `--answer` parses the owner's reply into approvals.
     Digest(DigestArgs),
+    /// What waits on whom (owner, ci, reviewer, agent): read-only rows `{who, what, ref, age_hours, why, do}`.
+    Inbox(InboxArgs),
     /// Red-CI rate, lead time, cost and owner touches over the last N days.
     Metrics(MetricsArgs),
     /// Ask the owner a question on an issue (sets needs-human).
@@ -294,6 +298,7 @@ pub const COMMANDS: &[&str] = &[
     "mode",
     "heal",
     "digest",
+    "inbox",
     "metrics",
     "ask",
     "hold",
@@ -327,6 +332,12 @@ pub const COMMANDS: &[&str] = &[
     "migrate",
     "setup-snippet",
     "schema",
+    "enforcement",
+    "followups",
+    "keygen",
+    "merge",
+    "owners",
+    "rules",
 ];
 
 impl Command {
@@ -362,12 +373,14 @@ impl Command {
             Command::Rules(_) => "rules",
             Command::Heal(_) => "heal",
             Command::Digest(_) => "digest",
+            Command::Inbox(_) => "inbox",
             Command::Metrics(_) => "metrics",
             Command::Ask(_) => "ask",
             Command::Hold(_) => "hold",
             Command::Answer(_) => "answer",
             Command::Followups(FollowupsCmd::Add(_)) => "followups add",
-            Command::Followups(FollowupsCmd::List) => "followups list",
+            Command::Followups(FollowupsCmd::List(_)) => "followups list",
+            Command::Followups(FollowupsCmd::Done(_)) => "followups done",
             Command::Lesson(LessonCmd::Add(_)) => "lesson add",
             Command::Lesson(LessonCmd::Hit(_)) => "lesson hit",
             Command::Lesson(LessonCmd::Capture(_)) => "lesson capture",
@@ -573,6 +586,16 @@ pub struct DigestArgs {
 }
 
 #[derive(Debug, Args)]
+pub struct InboxArgs {
+    /// Only the rows an `owner` acts on, or the rest (`agent`: everything that is not the owner's).
+    #[arg(long = "for", value_name = "WHO", value_parser = ["owner", "agent"])]
+    pub for_who: Option<String>,
+    /// Also print the rows as a markdown table in `data.md`, one line per row.
+    #[arg(long)]
+    pub md: bool,
+}
+
+#[derive(Debug, Args)]
 pub struct MetricsArgs {
     /// The window in days.
     #[arg(long, default_value_t = 30)]
@@ -605,6 +628,9 @@ pub struct WaitArgs {
     /// Read the current state once and return at once (a status check; same as `--timeout 0`).
     #[arg(long, conflicts_with = "timeout")]
     pub once: bool,
+    /// Set from the global `--full`: `--once` prints the full check map.
+    #[arg(skip)]
+    pub full: bool,
 }
 
 #[derive(Debug, Args)]
@@ -625,7 +651,12 @@ pub struct GateArgs {
     /// read-only: it checks that the gate App posted each gate on the PR head (spec §15). `ci-ok`
     /// mirrors ci.yml's `ci-ok` job on the PR head as the gate App's check run (the CI signer's
     /// input, spec §8); it needs `BOSUN_APP_TOKEN`.
-    pub name: String,
+    #[arg(required_unless_present = "set")]
+    pub name: Option<String>,
+    /// Run several gates in order (comma list, or `ready` for the ready set); stop at the first
+    /// failure; skip a gate whose stamp is valid for the tree (not with CI, `--base` or `--all`).
+    #[arg(long, value_name = "NAME,...", conflicts_with = "name")]
+    pub set: Option<String>,
     /// Base ref for the diff (default: the PR base or origin/main).
     #[arg(long)]
     pub base: Option<String>,
@@ -681,9 +712,10 @@ pub struct RiskCheckArgs {
 pub struct MergeArgs {
     /// The PR number.
     pub pr: u64,
-    /// GitHub merge method.
-    #[arg(long, value_parser = ["squash", "merge", "rebase"], default_value = "squash")]
-    pub method: String,
+    /// GitHub merge method (default: squash, or merge when the base config's
+    /// `[merge] keep_commits_when_changed` matches a changed path).
+    #[arg(long, value_parser = ["squash", "merge", "rebase"])]
+    pub method: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -991,7 +1023,25 @@ pub enum FollowupsCmd {
     /// `bosun:followups` issue (opened when none is).
     Add(FollowupsAddArgs),
     /// The open items of the rolling issue.
-    List,
+    List(FollowupsListArgs),
+    /// Tick one item of the rolling issue as done.
+    Done(FollowupsDoneArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct FollowupsListArgs {
+    /// Only items whose path starts with this folder.
+    #[arg(long)]
+    pub area: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct FollowupsDoneArgs {
+    /// The item id.
+    pub id: String,
+    /// The PR that closed it.
+    #[arg(long)]
+    pub pr: Option<u64>,
 }
 
 #[derive(Debug, Args)]

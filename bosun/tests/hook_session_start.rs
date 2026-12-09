@@ -222,3 +222,44 @@ fn the_adopted_check_runs_git_non_interactively() {
     assert!(line.contains("prompt=0"), "{line}");
     assert!(line.contains("credential.interactive=never"), "{line}");
 }
+
+fn on_branch(dir: &Path, name: &str) {
+    let o = Command::new("git")
+        .arg("-C")
+        .arg(dir)
+        .args(["switch", "-q", "-c", name])
+        .output()
+        .unwrap();
+    assert!(o.status.success());
+}
+
+#[test]
+fn the_branchs_pr_is_one_line_with_a_neutralised_title() {
+    let (fake, tmp) = (FakeGithub::start(), repo());
+    on_branch(tmp.path(), "feat/x");
+    fake.pull(7, "Fix `it` @bob\nnext", "feat/x", "b");
+    let text = start(&fake.url(), tmp.path(), "2026-10-22T10:00:00Z");
+    assert!(
+        text.contains("PR #7: open (`Fix ˋitˋ @bob next`)"),
+        "{text}"
+    );
+    fake.pull_set(7, "draft", json!(true));
+    let text = start(&fake.url(), tmp.path(), "2026-10-22T10:00:00Z");
+    assert!(text.contains("PR #7: draft ("), "{text}");
+    fake.pull_set(7, "state", json!("closed"));
+    fake.pull_set(7, "merged_at", json!("2026-10-22T09:00:00Z"));
+    let text = start(&fake.url(), tmp.path(), "2026-10-22T10:00:00Z");
+    assert!(text.contains("PR #7: merged ("), "{text}");
+}
+
+#[test]
+fn a_failing_pr_read_leaves_the_context_as_it_was() {
+    let (fake, tmp) = (FakeGithub::start(), repo());
+    let before = start(&fake.url(), tmp.path(), "2026-10-22T10:00:00Z");
+    on_branch(tmp.path(), "feat/x");
+    fake.pull(7, "t", "feat/x", "b");
+    fake.fail_path("/pulls", 500);
+    let after = start(&fake.url(), tmp.path(), "2026-10-22T10:00:00Z");
+    assert!(!after.contains("PR #"), "{after}");
+    assert_eq!(after, before);
+}

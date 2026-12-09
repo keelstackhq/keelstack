@@ -1,7 +1,7 @@
-import test from "node:test";
+import test, { after } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -10,6 +10,7 @@ import { binaryPath, packageFor } from "../lib/platform.js";
 const launcher = fileURLToPath(new URL("../bin/splice.js", import.meta.url));
 const posix = process.platform !== "win32";
 const scratch = mkdtempSync(join(tmpdir(), "splice-launcher-"));
+after(() => rmSync(scratch, { recursive: true, force: true }));
 
 function fakeScript(body, name = "fake") {
   const path = join(scratch, name);

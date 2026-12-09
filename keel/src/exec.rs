@@ -589,17 +589,22 @@ mod tests {
     /// (written while it shuts down) is still read within the grace, not dropped at once.
     #[test]
     fn after_a_forwarded_signal_the_trailing_output_is_still_read() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
         let (tx, rx) = mpsc::channel::<()>();
+        let signalled = Arc::new(AtomicBool::new(false));
+        let flag = Arc::clone(&signalled);
         std::thread::spawn(move || {
             std::thread::sleep(Duration::from_millis(150));
+            flag.store(true, Ordering::SeqCst);
             let _ = tx.send(());
         });
-        let started = Instant::now();
         let eof = wait_eof(&rx, Instant::now() + Duration::from_secs(2), &|| {
             interruptible_wait(true)
         });
         assert!(eof, "the trailing output's EOF arrived within the grace");
-        assert!(started.elapsed() >= Duration::from_millis(150));
+        // Ordering fact, not a clock comparison: the read returned only after the sender signalled.
+        assert!(signalled.load(Ordering::SeqCst));
         // After a normal exit, an interrupt stops the wait at once.
         let (_tx, rx) = mpsc::channel::<()>();
         let started = Instant::now();

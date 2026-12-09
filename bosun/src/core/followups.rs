@@ -94,6 +94,77 @@ pub fn item_pr(text: &str) -> Option<u64> {
         .ok()
 }
 
+/// The path of an item text (`#PR path[:line] [severity] claim`), or `None` when it names none (`-`).
+pub fn item_path(text: &str) -> Option<&str> {
+    let at = text.split_whitespace().nth(1)?;
+    if at == "-" {
+        return None;
+    }
+    // `path:line`: drop the line when what follows the last colon is a number.
+    Some(match at.rsplit_once(':') {
+        Some((p, l)) if !l.is_empty() && l.bytes().all(|b| b.is_ascii_digit()) => p,
+        _ => at,
+    })
+}
+
+/// A short stable id of an item: 8 hex digits (FNV-1a) of its text without the zero-width
+/// spaces that neutralise `@`, so the id does not change with that escaping.
+pub fn item_id(text: &str) -> String {
+    let mut h: u32 = 0x811c_9dc5;
+    for b in text.replace('\u{200b}', "").bytes() {
+        h ^= u32::from(b);
+        h = h.wrapping_mul(0x0100_0193);
+    }
+    format!("{h:08x}")
+}
+
+/// Whether `path` is the folder `area` or lies under it (`bosun` matches `bosun/a.rs`, not `bosunx/a.rs`).
+pub fn in_area(path: &str, area: &str) -> bool {
+    let area = area.trim_end_matches('/');
+    area.is_empty() || path == area || path.starts_with(&format!("{area}/"))
+}
+
+/// The top-level folder of a path (the whole name for a root file).
+pub fn top_area(path: &str) -> &str {
+    path.split('/').next().unwrap_or(path)
+}
+
+/// `body` with the item `id` ticked (`- [x]`, with ` (done in #N)` when `pr` is given): the new
+/// body and whether it changed. `None` when no item (open or ticked) has that id. A ticked item
+/// is left as is.
+pub fn tick(body: &str, id: &str, pr: Option<u64>) -> Option<(String, bool)> {
+    let mut found = false;
+    let mut changed = false;
+    let mut out: Vec<String> = Vec::new();
+    for line in body.lines() {
+        let open = line.strip_prefix(OPEN);
+        let item = open
+            .or_else(|| line.strip_prefix(DONE))
+            .or_else(|| line.strip_prefix(DONE_UPPER));
+        match item {
+            Some(t) if !found && item_id(t.split(" (done in #").next().unwrap_or(t)) == id => {
+                found = true;
+                if open.is_some() {
+                    changed = true;
+                    let note = pr.map(|n| format!(" (done in #{n})")).unwrap_or_default();
+                    out.push(format!("{DONE}{t}{note}"));
+                    continue;
+                }
+                out.push(line.to_string());
+            }
+            _ => out.push(line.to_string()),
+        }
+    }
+    if !found {
+        return None;
+    }
+    let mut text = out.join("\n");
+    if body.ends_with('\n') {
+        text.push('\n');
+    }
+    Some((text, changed))
+}
+
 /// `body` with the ticked items dropped and the items of `texts` not yet open in it appended,
 /// and the texts that were new. A ticked item is done: adding its verdict again re-adds it.
 pub fn append(body: &str, texts: &[String]) -> (String, Vec<String>) {

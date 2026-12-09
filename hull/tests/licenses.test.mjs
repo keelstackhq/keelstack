@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile, appendFile, rm } from "node:fs/promises";
+import { mkdir, readFile, writeFile, appendFile, rm } from "node:fs/promises";
 import { readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadTemplate } from "../scripts/lib/manifest.mjs";
 import { CI_PLAN, RUST_CI_PLAN } from "../scripts/lib/ci-tasks.mjs";
 import { rustComboSteps, comboSteps } from "../scripts/dogfood.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const SCRIPT = fileURLToPath(
   new URL("../template/pieces/base/files/scripts/licenses.mjs", import.meta.url),
@@ -32,7 +32,7 @@ const crate = (name, version, extra = "") =>
 // Cargo workspace with path deps outside it (no network): app -> a (MIT) -> c -> d (license-file);
 // app -dev-> b (none)
 async function cargoFixture() {
-  const d = await mkdtemp(join(tmpdir(), "lic-"));
+  const d = mkTmp("lic-");
   const ws = join(d, "ws");
   await put(
     d,
@@ -62,7 +62,10 @@ async function cargoFixture() {
       '[dependencies]\na = { path = "../../../a" }\n[dev-dependencies]\nb = { path = "../../../b" }\n',
     ),
   );
-  const r = spawnSync("cargo", ["generate-lockfile", "--offline"], { cwd: ws, encoding: "utf8" });
+  const r = spawnSync("cargo", ["generate-lockfile", "--offline"], {
+    cwd: ws,
+    encoding: "utf8",
+  });
   assert.equal(r.status, 0, r.stderr);
   return ws;
 }
@@ -147,7 +150,10 @@ test("--check fails when the script changed since the list was written", async (
   const ws = await cargoFixture();
   await put(ws, "scripts/licenses.mjs", readFileSync(SCRIPT, "utf8"));
   const run = (...a) =>
-    spawnSync("node", ["scripts/licenses.mjs", ...a], { cwd: ws, encoding: "utf8" });
+    spawnSync("node", ["scripts/licenses.mjs", ...a], {
+      cwd: ws,
+      encoding: "utf8",
+    });
   assert.equal(run().status, 0);
   assert.equal(run("--check").status, 0);
   await appendFile(join(ws, "scripts/licenses.mjs"), "// changed\n");
@@ -157,7 +163,7 @@ test("--check fails when the script changed since the list was written", async (
 });
 
 test("fails, writing nothing, when every license is UNKNOWN (a broken read)", async () => {
-  const d = await mkdtemp(join(tmpdir(), "lic-"));
+  const d = mkTmp("lic-");
   for (const c of ["x", "y"]) {
     await put(d, `${c}/Cargo.toml`, crate(c, "1.0.0"));
     await put(d, `${c}/src/lib.rs`, "");
@@ -179,7 +185,7 @@ test("fails, writing nothing, when every license is UNKNOWN (a broken read)", as
 });
 
 test("npm: fails, writing nothing, when node_modules is missing", async () => {
-  const d = await mkdtemp(join(tmpdir(), "lic-"));
+  const d = mkTmp("lic-");
   await put(d, "pnpm-lock.yaml", "lockfileVersion: '9.0'\n");
   const r = lic(d);
   assert.equal(r.status, 1);
@@ -249,16 +255,21 @@ test("platformBuilds: cpu/os/libc lockfile packages mapped to their optionalDepe
 });
 
 test("--check passes with no lockfile and no list", async () => {
-  const d = await mkdtemp(join(tmpdir(), "lic-"));
+  const d = mkTmp("lic-");
   assert.equal(lic(d, "--check").status, 0);
 });
 
 test("npm: prod and dev deps from pnpm, direct flagged", async () => {
-  const d = await mkdtemp(join(tmpdir(), "lic-"));
+  const d = mkTmp("lic-");
   await put(
     d,
     "a/package.json",
-    JSON.stringify({ name: "a", version: "1.0.0", license: "MIT", homepage: "https://a.example" }),
+    JSON.stringify({
+      name: "a",
+      version: "1.0.0",
+      license: "MIT",
+      homepage: "https://a.example",
+    }),
   );
   await put(d, "b/package.json", JSON.stringify({ name: "b", version: "2.0.0" }));
   const ws = join(d, "ws");
@@ -272,7 +283,10 @@ test("npm: prod and dev deps from pnpm, direct flagged", async () => {
       devDependencies: { b: "file:../b" },
     }),
   );
-  const i = spawnSync("pnpm", ["install", "--offline"], { cwd: ws, encoding: "utf8" });
+  const i = spawnSync("pnpm", ["install", "--offline"], {
+    cwd: ws,
+    encoding: "utf8",
+  });
   assert.equal(i.status, 0, i.stderr + i.stdout);
   assert.equal(lic(ws).status, 0);
   const j = JSON.parse(await readFile(join(ws, "third-party-licenses.json"), "utf8"));

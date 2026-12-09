@@ -8,6 +8,14 @@ use std::time::{Duration, Instant};
 
 pub type Result<T> = std::result::Result<T, BosunError>;
 
+/// The global `-v`: clients built after `set_verbose(true)` log their calls (as `BOSUN_VERBOSE=1`).
+static VERBOSE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Turn call logging on for every client built from now on (called once, from `main`).
+pub fn set_verbose(on: bool) {
+    VERBOSE.store(on, Ordering::Relaxed);
+}
+
 const MAX_ATTEMPTS: u32 = 3;
 const DEFAULT_MAX_SLEEP_MS: u64 = 60_000;
 /// All GitHub calls of one command may take this long (`BOSUN_HTTP_BUDGET_SECS`, 0 = no limit).
@@ -148,7 +156,8 @@ impl Http {
             token: token.to_string(),
             agent,
             max_sleep_ms,
-            verbose: std::env::var("BOSUN_VERBOSE").is_ok_and(|v| v == "1"),
+            verbose: VERBOSE.load(Ordering::Relaxed)
+                || std::env::var("BOSUN_VERBOSE").is_ok_and(|v| v == "1"),
             used_ms: AtomicU64::new(0),
             budget_ms: AtomicU64::new(
                 budget_secs(
@@ -270,6 +279,11 @@ impl Http {
     /// Like `get_all`, but reads at most `max` pages; the flag says that a next page was left.
     pub fn get_pages(&self, path: &str, max: usize) -> Result<(Vec<Value>, bool)> {
         self.pages_capped(path, None, max, None)
+    }
+
+    /// Like `get_all_in`, but reads at most `max` pages; the flag says that a next page was left.
+    pub fn get_pages_in(&self, path: &str, key: &str, max: usize) -> Result<(Vec<Value>, bool)> {
+        self.pages_capped(path, Some(key), max, None)
     }
 
     fn pages_capped(

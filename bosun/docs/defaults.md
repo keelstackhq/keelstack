@@ -32,6 +32,7 @@ changes this file in the same PR.
 | `sessions.max_live_sessions` | 4 | Estimate: 3 areas plus the root. Each live session holds a container and a lease set. |
 | `sessions.max_children` | 3 | max_live_sessions minus the root. |
 | `waves.max_parallel` | 6 | Estimate. Each wave agent gets a berth port block of 10 ports and its own database; 6 agents fit the default berth port window and a 4-core container. |
+| `[[stack]] deps` | `enforce` | `report` makes the deps gate pass and return advisories plus a warning, for stacks whose CI does not enforce the audit. Add the key only once `.bosun/version` pins a bosun that knows it. |
 | `waves.relay_waves` | 6 | Estimate (spec §5.2). About the number of waves after which a root's context nears the point where reports are summarized; the root then relays to a fresh root. Add the key to `.bosun/limits.toml` only once `.bosun/version` pins a bosun that knows it (the pinned bosun refuses unknown keys; the same holds for `[cloud]` in `bosun.toml`); 0 is refused. |
 | `turns.build` / `build_cap` | 100 / 150 | Estimate; no turn counts were recorded yet. The cap gives one extension of 50 %. |
 | `turns.review` / `fix_round` | 40 / 40 | Estimate. A review reads the diff, the task and the UCs once. |
@@ -64,7 +65,7 @@ A model name matches a built-in price when it contains `haiku`, `sonnet` or `opu
 
 | Value | Default | Evidence |
 | ----- | ------- | -------- |
-| Approve confidence | >= 0.85 | Estimate (Q4). Below it, a second look is cheaper than a bad merge. Review with mode (a) data. |
+| Approve confidence | >= 0.85 | Estimate (Q4). Below it, a second look is cheaper than a bad merge. With `verdicts_needed = 1`, merge needs >= 0.9 (D-028). Review with mode (a) data. |
 | Mode (b) agreement | 18 of 20 | Estimate (Q4). 90 % agreement on recorded PRs before the CI review may replace the subagent. |
 | PR run budget | 10 min | A wave of 6 agents waits on CI; 10 min keeps a fix round under an hour. Estimate. |
 | Merge queue budget | 15 min | It runs the full test suite and mutants; one queue entry per 15 min still merges a day's tasks. |

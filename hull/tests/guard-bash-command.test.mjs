@@ -7,7 +7,9 @@ import { test } from "node:test";
 
 const COPIES = ["template", "template-rust"];
 const ALLOWED = "gh api -X POST repos/o/r/pulls -f title=t -F body=@pr.md";
-const legacy = { judgeRaw: () => ({ decision: "deny", reason: "legacy says no" }) };
+const legacy = {
+  judgeRaw: () => ({ decision: "deny", reason: "legacy says no" }),
+};
 const head = () => null;
 const raw = (command) => JSON.stringify({ tool_name: "Bash", tool_input: { command } });
 

@@ -62,6 +62,10 @@ pub struct Config {
     /// `[main_health]` (D-028): whether a red main blocks. Release ordering as for `intake`.
     #[serde(skip_serializing_if = "MainHealth::is_default")]
     pub main_health: MainHealth,
+    /// `[merge]` (plan r5 G4): how `bosun merge` merges. Read only from the default branch's
+    /// config, never the PR head. Release ordering as for `intake`.
+    #[serde(skip_serializing_if = "Merge::is_default")]
+    pub merge: Merge,
 }
 
 /// `intake` is the zero-touch flag (`intake = true`) or the `[intake]` table (its keys are read by
@@ -202,6 +206,7 @@ impl Default for Config {
             ci: Ci::default(),
             folders: Vec::new(),
             main_health: MainHealth::default(),
+            merge: Merge::default(),
         }
     }
 }
@@ -211,6 +216,39 @@ impl Default for Config {
 pub struct Stack {
     pub path: String,
     pub profile: String,
+    /// `deps = "enforce"` (default) fails the deps gate on advisories; `"report"` runs the same
+    /// command, passes, and returns the advisories as data plus one warning (for a stack whose CI
+    /// does not enforce the audit). Release ordering: a pinned release rejects unknown keys, so
+    /// set it only once `.bosun/version` pins a bosun that reads it.
+    #[serde(
+        deserialize_with = "deps_mode",
+        skip_serializing_if = "DepsMode::is_enforce"
+    )]
+    pub deps: DepsMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DepsMode {
+    #[default]
+    Enforce,
+    Report,
+}
+
+impl DepsMode {
+    pub fn is_enforce(&self) -> bool {
+        *self == DepsMode::Enforce
+    }
+}
+
+fn deps_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DepsMode, D::Error> {
+    match String::deserialize(d)?.as_str() {
+        "enforce" => Ok(DepsMode::Enforce),
+        "report" => Ok(DepsMode::Report),
+        other => Err(serde::de::Error::custom(format!(
+            "unknown deps mode `{other}`: use \"enforce\" or \"report\"; set `deps` only once `.bosun/version` pins a bosun that reads it (a pinned release rejects unknown keys)"
+        ))),
+    }
 }
 
 impl Default for Stack {
@@ -218,6 +256,7 @@ impl Default for Stack {
         Stack {
             path: ".".into(),
             profile: "rust".into(),
+            deps: DepsMode::Enforce,
         }
     }
 }
@@ -280,6 +319,22 @@ pub struct MainHealth {
     /// True (default): a red main blocks `main-open`, approvals, spawns and leases. False: it only
     /// warns.
     pub block: bool,
+}
+
+/// `[merge]`: `keep_commits_when_changed` lists touch globs; a PR that changes a matching path is
+/// merged with a merge commit (its commits stay on the default branch) unless `--method` says
+/// otherwise, and `bosun pr --ready` leaves it to the orchestrator's `bosun merge`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct Merge {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keep_commits_when_changed: Vec<String>,
+}
+
+impl Merge {
+    fn is_default(&self) -> bool {
+        *self == Merge::default()
+    }
 }
 
 impl Default for MainHealth {
@@ -755,6 +810,14 @@ impl Config {
             }
         }
         c.session.resolve(file)?;
+        if let Err(e) = crate::core::glob::parse_all(&c.merge.keep_commits_when_changed) {
+            return Err(BosunError::error(
+                format!("{file}: merge.keep_commits_when_changed: {e}"),
+                format!(
+                    "edit {file}: list repo paths or globs (* ? ** only) in merge.keep_commits_when_changed"
+                ),
+            ));
+        }
         if c.mode.policy.is_some() {
             return Err(BosunError::error(
                 format!("{file}: policy is not a [mode] key"),
@@ -920,10 +983,31 @@ impl Config {
     /// Read `<root>/.bosun/bosun.toml`; a missing file gives the defaults.
     pub fn load(root: &Path) -> Result<Config, BosunError> {
         match read_optional(&root.join(CONFIG_FILE), CONFIG_FILE)? {
-            Some(t) => Config::parse(&t, CONFIG_FILE),
+            Some(t) => Config::parse(&t, CONFIG_FILE).map_err(|e| pin_hint(e, root)),
             None => Ok(Config::default()),
         }
     }
+}
+
+/// An unknown-key error in a repo whose `.bosun/version` pins a newer release than this binary:
+/// the key is probably fine for the pinned release, so the fix says to run that one. Anything
+/// else (no pin, `unreleased`, an equal or older pin, another kind of error) is returned as is.
+fn pin_hint(mut e: BosunError, root: &Path) -> BosunError {
+    if !e.message.contains("unknown field") {
+        return e;
+    }
+    let Ok(Some(text)) = read_optional(&root.join(".bosun/version"), ".bosun/version") else {
+        return e;
+    };
+    let pin = text.trim();
+    let running = env!("CARGO_PKG_VERSION");
+    if crate::core::migrate::semver_lt(running, pin) {
+        e.fix = format!(
+            "{} (this repo pins bosun {pin}, you run {running}: run the pinned version, `bosun pin`)",
+            e.fix
+        );
+    }
+    e
 }
 
 impl Limits {

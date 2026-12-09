@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -8,6 +7,7 @@ import { parse as parseToml } from "smol-toml";
 import { loadTemplate } from "../scripts/lib/manifest.mjs";
 import { renderNew } from "../scripts/render.mjs";
 import { checkCrates, parsePins } from "../template-rust/pieces/base/files/scripts/pins.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const RUST = fileURLToPath(new URL("../template-rust", import.meta.url));
 const t = await loadTemplate(RUST);
@@ -16,7 +16,7 @@ const read = (dir, rel) => readFile(join(dir, rel), "utf8");
 const lines = (text) => text.split("\n").length - 1;
 
 async function render(pieces, vars = {}) {
-  const dir = join(await mkdtemp(join(tmpdir(), "hull-rust-service-")), "out");
+  const dir = join(mkTmp("hull-rust-service-"), "out");
   const result = await renderNew({ template: RUST, out: dir, pieces, vars });
   return { dir, result };
 }

@@ -283,19 +283,21 @@ fn without_delegate_rules_the_mode_is_off() {
     assert_eq!(v["data"]["requirement"], "owner");
 }
 
-fn key_file(pem: &str) -> std::path::PathBuf {
-    let dir = tempfile::tempdir().unwrap().keep();
+fn key_file(pem: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let guard = tempfile::tempdir().unwrap();
+    let dir = guard.path().to_path_buf();
     let path = dir.join("key.pem");
     std::fs::write(&path, pem).unwrap();
-    path
+    (guard, path)
 }
 
 fn sign(fake: &FakeGithub, pem: &str, extra: &[&str]) -> (i32, Value) {
+    let (_key_guard, key) = key_file(pem);
     let out = bosun()
         .env("BOSUN_GITHUB_API", fake.url())
         .env("CCR_AGENT_PROXY_ENABLED", "1")
         .args(["approve", &format!("1@{HEAD}"), "--print", "--sign-key"])
-        .arg(key_file(pem))
+        .arg(key)
         .args(extra)
         .output()
         .unwrap();

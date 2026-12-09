@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mkTmp } from "./helpers.mjs";
 
 const SCRIPT = fileURLToPath(
   new URL("../template-rust/pieces/base/files/scripts/proxy-ca.sh", import.meta.url),
@@ -13,8 +13,10 @@ const PIECE = fileURLToPath(new URL("../template-rust/pieces/base/piece.toml", i
 
 /** Runs the script with a fake `docker` that prints its arguments, one per line. */
 function run(args, env) {
-  const bin = mkdtempSync(join(tmpdir(), "proxy-ca-bin-"));
-  writeFileSync(join(bin, "docker"), '#!/bin/sh\nprintf "%s\\n" "$@"\n', { mode: 0o755 });
+  const bin = mkTmp("proxy-ca-bin-");
+  writeFileSync(join(bin, "docker"), '#!/bin/sh\nprintf "%s\\n" "$@"\n', {
+    mode: 0o755,
+  });
   return spawnSync("bash", [SCRIPT, ...args], {
     encoding: "utf8",
     env: { PATH: `${bin}:/usr/bin:/bin`, ...env },
@@ -28,7 +30,7 @@ test("proxy-ca: without a proxy CA, docker build runs unchanged", () => {
 });
 
 test("proxy-ca: behind the proxy, docker build gets host network, proxy args and the CA context", () => {
-  const ca = join(mkdtempSync(join(tmpdir(), "proxy-ca-")), "ca.crt");
+  const ca = join(mkTmp("proxy-ca-"), "ca.crt");
   writeFileSync(ca, "CERT\n");
   const r = run(["docker", "build", "-t", "x", "."], {
     SSL_CERT_FILE: ca,
@@ -52,8 +54,8 @@ test("proxy-ca: install is a no-op without a CA, and the script is owned by base
 });
 
 test("proxy-ca install: only PROXY_CA_BUNDLE or the agent proxy CA, copied once", () => {
-  const store = mkdtempSync(join(tmpdir(), "proxy-ca-store-"));
-  const ca = join(mkdtempSync(join(tmpdir(), "proxy-ca-")), "ca.crt");
+  const store = mkTmp("proxy-ca-store-");
+  const ca = join(mkTmp("proxy-ca-"), "ca.crt");
   writeFileSync(ca, "CERT\n");
   const env = {
     HTTPS_PROXY: "http://127.0.0.1:9",
@@ -71,8 +73,8 @@ test("proxy-ca install: only PROXY_CA_BUNDLE or the agent proxy CA, copied once"
 });
 
 test("proxy-ca install: a failed trust-store update leaves no copy, so a later run retries", () => {
-  const store = mkdtempSync(join(tmpdir(), "proxy-ca-store-"));
-  const ca = join(mkdtempSync(join(tmpdir(), "proxy-ca-")), "ca.crt");
+  const store = mkTmp("proxy-ca-store-");
+  const ca = join(mkTmp("proxy-ca-"), "ca.crt");
   writeFileSync(ca, "CERT\n");
   const r = run(["install"], {
     HTTPS_PROXY: "http://127.0.0.1:9",

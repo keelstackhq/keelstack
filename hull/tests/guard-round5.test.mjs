@@ -3,21 +3,14 @@
 // or runner is refused; `find -exec {}` and `xargs <wrapper>` with no literal program are refused;
 // a method-override header on a `gh api` write is refused whatever `-X` says. Both directions.
 import assert from "node:assert/strict";
-import {
-  chmodSync,
-  copyFileSync,
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  writeFileSync,
-} from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { mkTmp } from "./helpers.mjs";
 
 const COPIES = ["template", "template-rust"];
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
-const dir = mkdtempSync(join(tmpdir(), "guard-r5-"));
+const dir = mkTmp("guard-r5-");
 const ctx = { projectDir: dir };
 const put = (rel, text, mode = 0o755) => {
   mkdirSync(join(dir, rel, ".."), { recursive: true });

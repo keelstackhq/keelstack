@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cp, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { GITHUB_CI_PATH, circleciOk, githubCi, githubCiTemplate } from "../scripts/gen-ci.mjs";
 import { renderString } from "../scripts/lib/render-file.mjs";
 import { CI_PLAN } from "../scripts/lib/ci-tasks.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const genCi = fileURLToPath(new URL("../scripts/gen-ci.mjs", import.meta.url));
 const fixture = fileURLToPath(new URL("./fixtures/ci.yml.before", import.meta.url));
@@ -63,7 +63,7 @@ test("step ids in ci.yml equal CI_PLAN ids in order", async () => {
 });
 
 test("gen-ci --check run through a symlinked checkout still reports drift", async (t) => {
-  const tmp = await mkdtemp(join(tmpdir(), "hull-gen-ci-"));
+  const tmp = mkTmp("hull-gen-ci-");
   t.after(() => rm(tmp, { recursive: true, force: true }));
   const real = join(tmp, "real");
   await cp(fileURLToPath(new URL("../scripts/", import.meta.url)), join(real, "scripts"), {
@@ -81,7 +81,7 @@ test("gen-ci --check run through a symlinked checkout still reports drift", asyn
 });
 
 test("gen-ci --check also reports a drifted .circleci ci-ok.yml", async (t) => {
-  const tmp = await mkdtemp(join(tmpdir(), "hull-gen-ci-ok-"));
+  const tmp = mkTmp("hull-gen-ci-ok-");
   t.after(() => rm(tmp, { recursive: true, force: true }));
   await cp(fileURLToPath(new URL("../scripts/", import.meta.url)), join(tmp, "scripts"), {
     recursive: true,

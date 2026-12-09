@@ -1,16 +1,16 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { TemplateError } from "../scripts/lib/errors.mjs";
 import { loadTemplate } from "../scripts/lib/manifest.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/template", import.meta.url));
 
 async function mutate(file, fn) {
-  const dir = await mkdtemp(join(tmpdir(), "hull-manifest-"));
+  const dir = mkTmp("hull-manifest-");
   await cp(FIXTURE, dir, { recursive: true });
   const path = join(dir, file);
   await writeFile(path, fn(await readFile(path, "utf8")));

@@ -1,0 +1,1 @@
+- The `hoist/release` action warns when the `sha256` input is empty; the Rust template docs say `hoist apply` creates the `splice-bot` and `release-pr` environments.

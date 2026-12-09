@@ -99,6 +99,65 @@ pub fn readiness(statuses: &[Stat], runs: &[Run]) -> Readiness {
     Readiness::Ready(risk_ids(&risk.description))
 }
 
+/// Whether the head has a `risk-check` status from the Actions token (`statuses` newest first).
+/// Without one, the risk workflow may never have started: see [`startup_failures`].
+pub fn has_risk_check(statuses: &[Stat]) -> bool {
+    status(statuses, "risk-check").is_some()
+}
+
+/// Why a PR waits when its head has no `risk-check` status and a gate workflow never started.
+pub const NO_RISK_CHECK: &str = "no risk-check on this head";
+
+/// Whether `path` is a gate workflow: a workflow file of [`TRUST_FILES`] (risk, verdict, signer,
+/// main-open, review).
+pub fn is_gate_workflow(path: &str) -> bool {
+    path.starts_with(".github/workflows/") && TRUST_FILES.contains(&path)
+}
+
+/// One workflow run on a head, as [`startup_failures`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadRun<'a> {
+    /// The workflow file (`.github/workflows/risk.yml`).
+    pub path: &'a str,
+    /// The workflow's display name; untrusted.
+    pub name: &'a str,
+    pub conclusion: &'a str,
+}
+
+/// The gate workflows whose newest run (`runs` newest first, as GitHub lists them) ended with
+/// `startup_failure`: each name (the path when the name is empty) inert in a code span, sorted,
+/// each once.
+pub fn startup_failures(runs: &[HeadRun]) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    let mut names = std::collections::BTreeSet::new();
+    for r in runs {
+        if !is_gate_workflow(r.path) || !seen.insert(r.path) {
+            continue;
+        }
+        if r.conclusion == "startup_failure" {
+            let name = if r.name.trim().is_empty() {
+                r.path
+            } else {
+                r.name
+            };
+            names.insert(crate::core::text::inert(name, 80));
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// `why` with the workflows that never started named (`names` from [`startup_failures`]);
+/// `why` alone when there are none.
+pub fn startup_text(why: &str, names: &[String]) -> String {
+    if names.is_empty() {
+        return why.to_string();
+    }
+    format!(
+        "{why}; workflow {} had `startup_failure` on this head: the owner checks Settings > Actions > General > Policies (allow pull_request_target runs)",
+        names.join(", ")
+    )
+}
+
 /// `<pr>@<40-hex head sha>` -> (pr, lowercase sha).
 pub fn parse_target(arg: &str) -> Option<(u64, String)> {
     let (pr, sha) = arg.split_once('@')?;
@@ -157,9 +216,9 @@ pub fn batch_message(ready: &[(u64, String, String)]) -> Option<BatchMessage> {
         format!("{} PRs wait for your approval (message {id}):", ready.len())
     };
     for (pr, head, title) in shown {
-        let short: String = head.chars().take(7).collect();
+        // The full head: it is what the owner types (display only; `pairs` are unchanged).
         let title = crate::core::text::inert(title, MESSAGE_TITLE);
-        text.push_str(&format!("\n- #{pr}@{short}"));
+        text.push_str(&format!("\n- #{pr}@{head}"));
         if !title.is_empty() {
             text.push(' ');
             text.push_str(&title);
@@ -1440,7 +1499,8 @@ mod tests {
         let m = batch_message(&[item(1, &h, "`**x**`"), item(2, &h, " ")]).unwrap();
         assert_eq!(m.pairs, vec![format!("1@{h}"), format!("2@{h}")]);
         assert_eq!(m.id, message_id(&m.pairs));
-        assert!(m.text.ends_with("\n- #1@abcdef0 `ˋ**x**ˋ`\n- #2@abcdef0"));
+        // The full head is shown: it is what the owner types.
+        assert!(m.text.ends_with(&format!("\n- #1@{h} `ˋ**x**ˋ`\n- #2@{h}")));
         // D-025: no chat reply is asked for.
         assert!(!m.text.contains("Reply") && !m.text.contains("approve 1 2"));
         let many: Vec<_> = (1..=11).map(|n| item(n, &h, "t")).collect();

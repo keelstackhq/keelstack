@@ -9,7 +9,7 @@
 //   error.json     clean tree, `update --to v3.0.0` (v3 has min_splice = "99.0.0")
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -173,7 +173,10 @@ function runCli(messages, { dirty }) {
     encoding: "utf8",
     env: { ...process.env, GITHUB_OUTPUT: output, RUNNER_TEMP: out },
   });
-  return { ...r, output: readFileSync(output, "utf8") };
+  const result = { ...r, output: readFileSync(output, "utf8") };
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(out, { recursive: true, force: true });
+  return result;
 }
 
 test("CLI: channel-only repo, up to date, is current without a main lock", () => {

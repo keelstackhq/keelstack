@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -7,14 +8,39 @@ import { renderNew } from "../scripts/render.mjs";
 
 export const REAL_TEMPLATE = fileURLToPath(new URL("../template", import.meta.url));
 
+const made = new Set();
+const sweep = () => {
+  for (const p of made) rmSync(p, { recursive: true, force: true });
+  made.clear();
+};
+// Not `after()`: a test file with top-level `await` between tests lets the root context finish
+// early, which would delete dirs that later tests still read. The sync exit hook runs once, last.
+process.on("exit", sweep);
+
 /**
- * Render the real template into a fresh temp dir.
+ * Make a temp dir under `os.tmpdir()` that is removed when the test file's process exits.
+ * @param {string} [prefix]
+ * @returns {string}
+ */
+export function mkTmp(prefix = "hull-") {
+  const dir = mkdtempSync(join(tmpdir(), prefix));
+  made.add(dir);
+  return dir;
+}
+
+/**
+ * Render the real template into a fresh temp dir (removed with the file's other temp dirs).
  * @param {string[]} pieces
  * @param {Record<string, string>} [vars]
  */
 export async function renderCombo(pieces, vars = {}) {
-  const dir = join(await mkdtemp(join(tmpdir(), "hull-combo-")), "out");
-  const result = await renderNew({ template: REAL_TEMPLATE, out: dir, pieces, vars });
+  const dir = join(mkTmp("hull-combo-"), "out");
+  const result = await renderNew({
+    template: REAL_TEMPLATE,
+    out: dir,
+    pieces,
+    vars,
+  });
   return { dir, result };
 }
 

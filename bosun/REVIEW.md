@@ -1,8 +1,9 @@
 # Review rules
 
 The reviewer gets `bosun review-pack <pr>` (diff, task, UCs, matching lessons, this file) and
-returns one JSON verdict for `bosun verdict post` (or `bosun verdict comment`). Approve needs confidence >= 0.85 and no
-blocker finding (spec §7).
+returns one JSON verdict for `bosun verdict post` (or `bosun verdict comment`). Approve needs
+confidence >= 0.85 and no blocker finding (spec §7); a repo with `verdicts_needed = 1` merges only
+at >= 0.9, so give 0.9 or request changes.
 
 ## Severity
 

@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -11,10 +11,15 @@ const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 function run(files: Record<string, string>, outputs: Record<string, string>) {
   const dir = mkdtempSync(join(tmpdir(), "vbs-"));
   for (const [n, c] of Object.entries(files)) writeFileSync(join(dir, n), c);
-  const r = spawnSync("bash", [script, dir], {
-    encoding: "utf8",
-    env: { PATH: process.env.PATH, BUILD_OUTPUTS: JSON.stringify(outputs) },
-  });
+  let r: ReturnType<typeof spawnSync>;
+  try {
+    r = spawnSync("bash", [script, dir], {
+      encoding: "utf8",
+      env: { PATH: process.env.PATH, BUILD_OUTPUTS: JSON.stringify(outputs) },
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   return { code: r.status, out: r.stdout + r.stderr };
 }
 

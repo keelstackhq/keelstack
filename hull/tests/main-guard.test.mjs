@@ -1,19 +1,18 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { readdirSync, readFileSync, statSync, symlinkSync } from "node:fs";
-import { mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { renderNew } from "../scripts/render.mjs";
-import { renderCombo } from "./helpers.mjs";
+import { renderCombo, mkTmp } from "./helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const RUST = join(ROOT, "template-rust");
 
 async function renderRust(t) {
-  const base = await mkdtemp(join(tmpdir(), "hull-rust-main-"));
+  const base = mkTmp("hull-rust-main-");
   t.after(() => rm(base, { recursive: true, force: true }));
   const dir = join(base, "out");
   await renderNew({ template: RUST, out: dir, pieces: [], vars: {} });
@@ -21,14 +20,17 @@ async function renderRust(t) {
 }
 
 async function link(dir, t) {
-  const base = await mkdtemp(join(tmpdir(), "hull-link-"));
+  const base = mkTmp("hull-link-");
   t.after(() => rm(base, { recursive: true, force: true }));
   const l = join(base, "link");
   symlinkSync(dir, l);
   return l;
 }
 
-const denyInput = JSON.stringify({ tool_name: "Bash", tool_input: { command: "npm publish" } });
+const denyInput = JSON.stringify({
+  tool_name: "Bash",
+  tool_input: { command: "npm publish" },
+});
 
 function assertDenies(dir, nodeOptions) {
   const r = spawnSync("node", [join(dir, ".claude/hooks/guard.mjs")], {
@@ -62,7 +64,9 @@ test("agents-index.mjs writes its index through a symlink", async (t) => {
   const { dir } = await renderCombo([]);
   t.after(() => rm(join(dir, ".."), { recursive: true, force: true }));
   const l = await link(dir, t);
-  const r = spawnSync("node", [join(l, "scripts/agents-index.mjs")], { encoding: "utf8" });
+  const r = spawnSync("node", [join(l, "scripts/agents-index.mjs")], {
+    encoding: "utf8",
+  });
   assert.equal(r.status, 0, r.stderr);
   assert.match(
     readFileSync(join(dir, "docs/agents/index.md"), "utf8"),

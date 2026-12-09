@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,6 +18,7 @@ import { RUST_CI_PLAN, RUST_CI_STEPS } from "../scripts/lib/ci-tasks.mjs";
 import { loadCombos } from "../scripts/lib/combos.mjs";
 import { renderString } from "../scripts/lib/render-file.mjs";
 import { renderNew } from "../scripts/render.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const RUST = fileURLToPath(new URL("../template-rust", import.meta.url));
 const PIECE = join(RUST, "pieces/circleci");
@@ -28,10 +28,12 @@ const stepLine = /^ *# step: .*\n/gm;
 const ids = (text) => [...text.matchAll(/^ *# step: (\S+)$/gm)].map((m) => m[1]);
 const planIds = RUST_CI_PLAN.map((s) => s.id);
 
-const github = renderString(await readFile(RUST_GITHUB_CI_PATH, "utf8"), { pieces: ["base"] });
+const github = renderString(await readFile(RUST_GITHUB_CI_PATH, "utf8"), {
+  pieces: ["base"],
+});
 const ciOk = await read("src/jobs/ci-ok.yml");
 const rendered = await (async () => {
-  const out = join(await mkdtemp(join(tmpdir(), "hull-rust-circleci-")), "out");
+  const out = join(mkTmp("hull-rust-circleci-"), "out");
   const result = await renderNew({
     template: RUST,
     out,
@@ -109,7 +111,9 @@ test("cache: save only on main, restore skipped on main, no ~/.cargo/bin, keyed 
   const restores = whens.filter((s) => s.when.steps.some((x) => x.restore_cache));
   assert.equal(saves.length, 1);
   assert.equal(restores.length, 1);
-  assert.deepEqual(saves[0].when.condition, { equal: ["main", "<< pipeline.git.branch >>"] });
+  assert.deepEqual(saves[0].when.condition, {
+    equal: ["main", "<< pipeline.git.branch >>"],
+  });
   assert.deepEqual(restores[0].when.condition, {
     not: { equal: ["main", "<< pipeline.git.branch >>"] },
   });

@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { renderString } from "../scripts/lib/render-file.mjs";
 import { referencedNames } from "../scripts/lib/subset.mjs";
-import { renderCombo } from "./helpers.mjs";
+import { renderCombo, mkTmp } from "./helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const UNTRUSTED = [
@@ -150,9 +150,7 @@ test("rendered combos: no pull_request_target, issue_comment or status workflow 
 
 test("rendered template-rust circleci-only: the status workflow has no secrets, environment or untrusted leak", async () => {
   const { renderNew } = await import("../scripts/render.mjs");
-  const { mkdtemp } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const out = join(await mkdtemp(join(tmpdir(), "hull-rust-wf-")), "out");
+  const out = join(mkTmp("hull-rust-wf-"), "out");
   await renderNew({
     template: join(ROOT, "template-rust"),
     out,
@@ -176,7 +174,10 @@ test("rendered template-rust circleci-only: the status workflow has no secrets, 
 });
 
 test("the untrusted-trigger check catches each kind of leak", () => {
-  const wf = (job, on = { pull_request: null }) => ({ on, jobs: { j: { steps: [], ...job } } });
+  const wf = (job, on = { pull_request: null }) => ({
+    on,
+    jobs: { j: { steps: [], ...job } },
+  });
   const leaks = [
     { env: { T: "${{ secrets.NPM_TOKEN }}" } },
     { env: { CLOUDFLARE_API_TOKEN: "x" } },
@@ -208,14 +209,23 @@ test("the untrusted-trigger check reads expressions in names and flags remote re
 });
 
 test("the untrusted-trigger check follows local reusable workflows into the callee", () => {
-  const caller = { on: { pull_request: null }, jobs: { c: { uses: "./.github/workflows/x.yml" } } };
-  const callee = (job) => ({ on: { workflow_call: null }, jobs: { j: { steps: [], ...job } } });
+  const caller = {
+    on: { pull_request: null },
+    jobs: { c: { uses: "./.github/workflows/x.yml" } },
+  };
+  const callee = (job) => ({
+    on: { workflow_call: null },
+    jobs: { j: { steps: [], ...job } },
+  });
   const load = (job) => (p) => (p === ".github/workflows/x.yml" ? callee(job) : undefined);
   for (const job of [{ environment: "prod" }, { env: { T: "${{ secrets.NPM_TOKEN }}" } }])
     assert.ok(untrustedViolations("x", caller, load(job)).length > 0, JSON.stringify(job));
   assert.deepEqual(untrustedViolations("x", caller, load({ steps: [{ run: "true" }] })), []);
   assert.ok(untrustedViolations("x", caller, () => undefined).length > 0);
-  const loop = { on: { workflow_call: null }, jobs: { c: { uses: "./.github/workflows/x.yml" } } };
+  const loop = {
+    on: { workflow_call: null },
+    jobs: { c: { uses: "./.github/workflows/x.yml" } },
+  };
   assert.deepEqual(
     untrustedViolations("x", caller, () => loop),
     [],
@@ -338,7 +348,10 @@ test("the environment check catches each form of secret use", () => {
   assert.deepEqual(envlessSecretJobs("x", job({ env: { T: "${{ Secrets.github_token }}" } })), []);
   assert.deepEqual(envlessSecretJobs("x", job({ steps: [{ run: 'echo "no secrets"' }] })), []);
   assert.deepEqual(envlessSecretJobs("x", job({ steps: [{ name: "rotate secrets" }] })), []);
-  const wide = { env: { T: "${{ secrets.X }}" }, jobs: { a: {}, b: { environment: "e" } } };
+  const wide = {
+    env: { T: "${{ secrets.X }}" },
+    jobs: { a: {}, b: { environment: "e" } },
+  };
   assert.equal(envlessSecretJobs("x", wide).length, 1);
   assert.deepEqual(envlessSecretJobs("x", job({ environment: "e", secrets: "inherit" })), []);
   assert.deepEqual(

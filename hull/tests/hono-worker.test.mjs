@@ -49,7 +49,9 @@ test("wrangler.jsonc carries the contract values", async () => {
 });
 
 test("scripts, name and catalog deps", async () => {
-  const { dir } = await renderCombo(["base", "hono-worker:api"], { scope: "acme" });
+  const { dir } = await renderCombo(["base", "hono-worker:api"], {
+    scope: "acme",
+  });
   const pkg = JSON.parse(await read(dir, "apps/api/package.json"));
   assert.equal(pkg.name, "@acme/api");
   for (const task of CI_TASKS) assert.ok(pkg.scripts[task], task);
@@ -60,7 +62,10 @@ test("scripts, name and catalog deps", async () => {
   assert.equal(pkg.scripts.deploy, "wrangler deploy");
   assert.equal(pkg.scripts.test, "vp test run");
   assert.equal(pkg.scripts["deploy:preview"], undefined);
-  for (const v of Object.values({ ...pkg.dependencies, ...pkg.devDependencies }))
+  for (const v of Object.values({
+    ...pkg.dependencies,
+    ...pkg.devDependencies,
+  }))
     assert.equal(v, "catalog:");
   assert.ok(pkg.dependencies.hono);
   assert.ok(pkg.dependencies["@sentry/cloudflare"]);

@@ -1,12 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process";
-import { cpSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { cpSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { affectedCombos } from "../scripts/affected-combos.mjs";
 import { loadCombos } from "../scripts/lib/combos.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const combos = [
   { name: "base", pieces: ["base"] },
@@ -77,7 +77,9 @@ test("CLI --all prints every non-scheduled combo", () => {
 });
 
 test("CLI with an unknown base warns and prints every combo", () => {
-  const r = spawnSync("node", [cli, "--base", "deadbeef-not-a-ref"], { encoding: "utf8" });
+  const r = spawnSync("node", [cli, "--base", "deadbeef-not-a-ref"], {
+    encoding: "utf8",
+  });
   assert.equal(r.status, 0);
   assert.deepEqual(JSON.parse(r.stdout), names);
   assert.match(r.stderr, /warning/);
@@ -85,7 +87,7 @@ test("CLI with an unknown base warns and prints every combo", () => {
 
 test("CLI run from the monorepo root diffs hull-relative paths", () => {
   // A throwaway monorepo: <root>/hull/scripts is a copy of hull's scripts.
-  const root = mkdtempSync(join(tmpdir(), "affected-"));
+  const root = mkTmp("affected-");
   cpSync(fileURLToPath(new URL("../scripts/", import.meta.url)), join(root, "hull/scripts"), {
     recursive: true,
   });
@@ -97,7 +99,9 @@ test("CLI run from the monorepo root diffs hull-relative paths", () => {
   git("init", "-q", "-b", "main");
   git("add", "-A");
   git("commit", "-qm", "base");
-  mkdirSync(join(root, "hull/template/pieces/astro-site/files"), { recursive: true });
+  mkdirSync(join(root, "hull/template/pieces/astro-site/files"), {
+    recursive: true,
+  });
   writeFileSync(join(root, "hull/template/pieces/astro-site/files/x"), "x\n");
   writeFileSync(join(root, "README.md"), "outside hull\n");
   git("add", "-A");
@@ -116,7 +120,7 @@ test("CLI run from the monorepo root diffs hull-relative paths", () => {
 });
 
 test("CLI: a file moved between two pieces selects the combos of both (--no-renames)", () => {
-  const root = mkdtempSync(join(tmpdir(), "affected-mv-"));
+  const root = mkTmp("affected-mv-");
   cpSync(fileURLToPath(new URL("../scripts/", import.meta.url)), join(root, "hull/scripts"), {
     recursive: true,
   });
@@ -126,11 +130,15 @@ test("CLI: a file moved between two pieces selects the combos of both (--no-rena
       encoding: "utf8",
     });
   git("init", "-q", "-b", "main");
-  mkdirSync(join(root, "hull/template/pieces/astro-site/files"), { recursive: true });
+  mkdirSync(join(root, "hull/template/pieces/astro-site/files"), {
+    recursive: true,
+  });
   writeFileSync(join(root, "hull/template/pieces/astro-site/files/moved.txt"), "a\nb\nc\nd\n");
   git("add", "-A");
   git("commit", "-qm", "base");
-  mkdirSync(join(root, "hull/template/pieces/secrets/files"), { recursive: true });
+  mkdirSync(join(root, "hull/template/pieces/secrets/files"), {
+    recursive: true,
+  });
   git(
     "mv",
     "hull/template/pieces/astro-site/files/moved.txt",
@@ -204,7 +212,12 @@ test("real combos: hono-worker selects web, astro-site selects site and site-web
 const mixed = [
   { name: "base", pieces: ["base"] },
   { name: "cli", pieces: ["base", "rust-cli:cli"] },
-  { name: "rust", template: "template-rust", pieces: ["base", "rust-cli:cli"], vars: {} },
+  {
+    name: "rust",
+    template: "template-rust",
+    pieces: ["base", "rust-cli:cli"],
+    vars: {},
+  },
   { name: "rust-lib", template: "template-rust", pieces: ["base"], vars: {} },
 ];
 

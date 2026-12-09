@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { renderNew } from "../scripts/render.mjs";
 import { comboTemplate, comboVars, loadCombos } from "../scripts/lib/combos.mjs";
 import { check, skipsDraft } from "./ci-minutes-gate.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const { vars, combos } = loadCombos();
@@ -44,7 +44,7 @@ test("check: ci-ok that skips drafts or lacks always() is flagged; the allow mar
 
 for (const combo of combos) {
   test(`bosun ci-minutes rules hold for every workflow of combo ${combo.name}`, async () => {
-    const out = join(await mkdtemp(join(tmpdir(), "cim-")), "out");
+    const out = join(mkTmp("cim-"), "out");
     await renderNew({
       template: join(ROOT, comboTemplate(combo)),
       out,

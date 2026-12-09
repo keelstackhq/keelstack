@@ -3,14 +3,14 @@
 // entries (venv activate), and runners that take a command (git rebase --exec, bisect run,
 // submodule foreach, npm exec, at, expect -c, nix-shell --run). Both directions.
 import assert from "node:assert/strict";
-import { chmodSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, copyFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { mkTmp } from "./helpers.mjs";
 
 const COPIES = ["template", "template-rust"];
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
-const dir = mkdtempSync(join(tmpdir(), "guard-r4-"));
+const dir = mkTmp("guard-r4-");
 const ctx = { projectDir: dir };
 const put = (rel, text, mode = 0o755) => {
   mkdirSync(join(dir, rel, ".."), { recursive: true });

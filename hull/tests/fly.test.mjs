@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn, spawnSync } from "node:child_process";
-import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -12,6 +11,7 @@ import { loadTemplate } from "../scripts/lib/manifest.mjs";
 import { renderNew } from "../scripts/render.mjs";
 import { parsePins } from "../template-rust/pieces/base/files/scripts/pins.mjs";
 import { check } from "./ci-minutes-gate.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const RUST = fileURLToPath(new URL("../template-rust", import.meta.url));
 const FILES = join(RUST, "pieces/fly/files");
@@ -21,7 +21,7 @@ const t = await loadTemplate(RUST);
 const read = (dir, rel) => readFile(join(dir, rel), "utf8");
 
 async function render(vars = {}) {
-  const dir = join(await mkdtemp(join(tmpdir(), "hull-fly-")), "out");
+  const dir = join(mkTmp("hull-fly-"), "out");
   const result = await renderNew({
     template: RUST,
     out: dir,
@@ -216,7 +216,7 @@ const MUTATING =
   /^(fly (apps create|volumes create|machine run|ips allocate|certs add|secrets import|tokens create|deploy)|gh secret set)/;
 
 async function sandbox({ fly = true } = {}) {
-  const dir = await mkdtemp(join(tmpdir(), "hull-fly-stub-"));
+  const dir = mkTmp("hull-fly-stub-");
   const bin = join(dir, "bin");
   await mkdir(bin);
   if (fly) {
@@ -226,7 +226,9 @@ async function sandbox({ fly = true } = {}) {
   await writeFile(join(bin, "gh"), STUB_GH);
   await chmod(join(bin, "gh"), 0o755);
   for (const tool of ["bash", "cat", "grep", "env", "mkdir", "awk"]) {
-    const found = spawnSync("sh", ["-c", `command -v ${tool}`], { encoding: "utf8" }).stdout.trim();
+    const found = spawnSync("sh", ["-c", `command -v ${tool}`], {
+      encoding: "utf8",
+    }).stdout.trim();
     await symlink(found, join(bin, tool)).catch(() => {});
   }
   const run = (args, { input = "", env = {} } = {}) =>
@@ -295,7 +297,9 @@ test("fly-setup.sh: secret values and the deploy token reach stdin only, never a
 test("fly-setup.sh: only keys not yet set are imported", async () => {
   const s = await sandbox();
   assert.equal(s.run(FULL.concat("--secrets-stdin"), { input: "A_ONE=1\n" }).status, 0);
-  const r = s.run(FULL.concat("--secrets-stdin"), { input: "A_ONE=1\nB_TWO=2\n" });
+  const r = s.run(FULL.concat("--secrets-stdin"), {
+    input: "A_ONE=1\nB_TWO=2\n",
+  });
   assert.equal(r.status, 0, r.stderr);
   const log = await s.stdinLog();
   assert.equal(log.match(/A_ONE/g).length, 1);
@@ -359,7 +363,9 @@ function listen(status) {
 }
 const smoke = (env) =>
   new Promise((resolve) => {
-    const p = spawn("bash", [SMOKE], { env: { PATH: process.env.PATH, ...env } });
+    const p = spawn("bash", [SMOKE], {
+      env: { PATH: process.env.PATH, ...env },
+    });
     let err = "";
     p.stderr.on("data", (d) => (err += d));
     p.on("close", (code) => resolve({ code, err }));
@@ -412,7 +418,9 @@ test("fly-setup.sh --fix-volume-owner: opt-in, runs one throwaway chown machine,
   );
   assert.equal(s.run(["--app", "my-api", "--fix-volume-owner"]).status, 2);
   assert.equal(
-    s.run(FULL.concat("--fix-volume-owner"), { env: { STUB_FAIL: "machine run" } }).status,
+    s.run(FULL.concat("--fix-volume-owner"), {
+      env: { STUB_FAIL: "machine run" },
+    }).status,
     4,
   );
 });

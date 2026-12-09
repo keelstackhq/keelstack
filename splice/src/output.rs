@@ -105,6 +105,10 @@ pub struct Report {
     /// `pieces` only: the template's own name, version and variables.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub template: Option<TemplateInfo>,
+    /// `diff` only: the versions of the migrations `update` would run, oldest first (omitted
+    /// when none). Removals show up as `delete` changes.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub migrations: Vec<String>,
     /// Human-mode stdout lines that replace the default change lines (not in `--json`).
     #[serde(skip)]
     pub lines: Vec<String>,
@@ -120,6 +124,7 @@ impl Report {
             new_questions: Vec::new(),
             pieces: Vec::new(),
             template: None,
+            migrations: Vec::new(),
             lines: Vec::new(),
         }
     }

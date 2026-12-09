@@ -1,6 +1,7 @@
 # Rust workspace
 
-Generated from hull's `template-rust` (`splice new gh:keelstackhq/keelstack//hull/template-rust`): a Cargo
+Generated from hull's `template-rust`
+(`splice new gh:keelstackhq/keelstack//hull/template-rust`): a Cargo
 workspace with a pinned toolchain, cargo-deny, cargo-nextest, one CI job, releases through hoist
 and an AI layer (`AGENTS.md`, `CLAUDE.md`, `.claude/`). No Node toolchain is needed to build.
 
@@ -19,8 +20,8 @@ Tool versions: `pins.toml`.
 
 ## Measure CI time
 
-Budget for job `ci`: 45 s on a typical PR, 15 s docs-only. With GitHub CI (no `circleci-only`
-piece), measure the last 20 runs:
+Budget for job `ci`: a cold build runs up to the job timeout (15 min); no typical-PR number is
+measured yet. With GitHub CI (no `circleci-only` piece), measure the last 20 runs:
 
 ```bash
 gh run list -w ci.yml -L 20 --json databaseId
@@ -33,15 +34,16 @@ CircleCI pipeline (budget there: 75 s on a typical PR, 30 s docs-only).
 ## Releasing
 
 `release.yml` runs hoist on every push to `main`. It does nothing until the repository variable
-`HOIST_RELEASE` is `enabled`. A repo-specific step before publishing (toolchain setup, an npm build) goes in the seed
-`scripts/release-pre.sh`; the publish job runs it right before `hoist release publish`. One-time human steps are in `docs/agents/project.md` (Blocked).
+`HOIST_RELEASE` is `enabled`. A repo-specific step before publishing (toolchain setup, an npm
+build) goes in the seed `scripts/release-pre.sh`; the publish job runs it right before
+`hoist release publish`. One-time human steps are in `docs/agents/project.md` (Blocked).
 
 ## Secrets
 
-Create the `splice-bot` and `release-pr` environments first (Deployment branches = Selected →
-`main`); a first run would auto-create unprotected ones. Then store `SPLICE_BOT_TOKEN`
-(`splice.yml`) and `HOIST_RELEASE_TOKEN` (`release.yml`, job `prepare`) only as secrets of those
-environments. Never store them as repository secrets: any pull request that edits a workflow
+Run `hoist apply` first: it creates the `splice-bot` and `release-pr` environments with a
+`main` branch policy (a workflow run would auto-create unprotected ones). Then store
+`SPLICE_BOT_TOKEN` (`splice.yml`) and `HOIST_RELEASE_TOKEN` (`release.yml`, job `prepare`) only as
+secrets of those environments. Never store them as repository secrets: any pull request that edits a workflow
 could read those.
 
 ### Update bot and release PR: pick a token mode
@@ -71,7 +73,7 @@ item 6 (environments).
 
 `publish` pushes the release tags and creates the GitHub Release. With a tag ruleset covering them
 (`*-v*`, which matches `{name}-v{version}` tags and any crate name containing `-v`), put the App
-(the repository variable `HOIST_RELEASE_APP_CLIENT_ID` and the key in environment `release`) on the
-ruleset's bypass list, else the push is rejected: `github.token` cannot bypass a ruleset.
-The token is present in the `publish` step, where `cargo publish` runs your crates' build scripts, so
-the App gets Contents write only and goes only on the tag ruleset's bypass list.
+(the repository variable `HOIST_RELEASE_APP_CLIENT_ID` and the key in environment `release`) on
+the ruleset's bypass list, else the push is rejected: `github.token` cannot bypass a ruleset.
+The token is present in the `publish` step, where `cargo publish` runs your crates' build scripts,
+so the App gets Contents write only and goes only on the tag ruleset's bypass list.

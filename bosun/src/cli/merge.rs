@@ -10,18 +10,104 @@ use serde_json::json;
 
 use crate::app::{App, default_branch, kill_switch, sync_merged};
 use crate::cli::MergeArgs;
-use crate::config::CiProvider;
+use crate::config::{CONFIG_FILE, CiProvider, Config};
 use crate::core::approve::{is_orchestrator, parse_ready_summary};
+use crate::core::glob::parse_all;
 use crate::core::meta::linked_issues_in;
+use crate::core::text::inert;
 use crate::ctx::Origin;
 use crate::gates::main_open::judge_local;
 use crate::github::{Github, Pull};
 use crate::output::{BosunError, CmdResult, Exit, Outcome};
+use crate::time::Timestamp;
+
+/// All GitHub calls of one `bosun merge` may take at least this long (the default of other
+/// commands is 120 s): the gates and the merge make many calls.
+const MERGE_BUDGET_SECS: u64 = 300;
+
+/// The budget of `bosun merge` in seconds (0 = no limit), R1-04: an explicit
+/// `BOSUN_HTTP_BUDGET_SECS` of 0 is no limit and a value above 300 wins; a smaller one is raised
+/// to 300. Unset: no limit in CI (as for every command), else 300.
+pub fn merge_budget(explicit: Option<&str>, ci: bool) -> u64 {
+    match explicit.and_then(|v| v.trim().parse::<u64>().ok()) {
+        Some(0) => 0,
+        Some(s) => s.max(MERGE_BUDGET_SECS),
+        None if ci => 0,
+        None => MERGE_BUDGET_SECS,
+    }
+}
+
+/// The first path the PR changes (old or new name) that a `[merge] keep_commits_when_changed`
+/// glob of the default branch's config matches, as `(glob, path)`. Only the default branch's
+/// config counts, never the PR head's (a PR must not switch its own merge method); an absent or
+/// unreadable config has no rule.
+pub(crate) fn keep_commits_match(
+    gh: &dyn Github,
+    pr: u64,
+) -> Result<Option<(String, String)>, BosunError> {
+    let text = gh.file_at(CONFIG_FILE, &crate::app::default_ref(gh)?)?;
+    let Some(config) = text.and_then(|t| Config::parse(&t, CONFIG_FILE).ok()) else {
+        return Ok(None);
+    };
+    let globs = parse_all(&config.merge.keep_commits_when_changed).unwrap_or_default();
+    if globs.is_empty() {
+        return Ok(None);
+    }
+    for f in gh.pull_files(pr)? {
+        for path in std::iter::once(&f.filename).chain(f.previous_filename.as_ref()) {
+            if let Some(g) = globs.iter().find(|g| g.matches(path)) {
+                return Ok(Some((g.as_str().to_string(), path.clone())));
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The merge method and why: an explicit `--method` wins; else `merge` when the default
+/// branch's `[merge] keep_commits_when_changed` matches a changed path; else `squash`.
+fn choose_method(
+    gh: &dyn Github,
+    pr: u64,
+    explicit: Option<&str>,
+) -> Result<(String, String), BosunError> {
+    if let Some(m) = explicit {
+        return Ok((m.to_string(), format!("`--method {m}` was given")));
+    }
+    Ok(match keep_commits_match(gh, pr)? {
+        Some((glob, path)) => (
+            "merge".to_string(),
+            format!(
+                "PR #{pr} changes {} and the default branch's [merge] keep_commits_when_changed has {}: a merge commit keeps its commits",
+                inert(&path, 200),
+                inert(&glob, 200)
+            ),
+        ),
+        None => (
+            "squash".to_string(),
+            "the default: no changed path matches the default branch's [merge] keep_commits_when_changed".to_string(),
+        ),
+    })
+}
+
+/// The repository setting that allows `method`.
+fn method_setting(method: &str) -> &'static str {
+    match method {
+        "merge" => "Allow merge commits",
+        "rebase" => "Allow rebase merging",
+        _ => "Allow squash merging",
+    }
+}
 
 pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
     crate::ctx::trusted_identity()?;
     let app = App::load(dir)?;
     let gh = app.gh.as_ref();
+    // The gates and the merge make many calls: the 120 s default budget is too short here.
+    let ci = ["CI", "GITHUB_ACTIONS"]
+        .iter()
+        .any(|k| std::env::var(k).is_ok_and(|v| !v.is_empty() && v != "false"));
+    let explicit = std::env::var("BOSUN_HTTP_BUDGET_SECS").ok();
+    gh.set_budget(Some(merge_budget(explicit.as_deref(), ci)));
     let pr = args.pr;
     kill_switch(gh)?;
     let session = &app.ctx.session;
@@ -34,9 +120,25 @@ pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
         || child
         || !is_orchestrator(&members, session, app.ctx.now)
     {
+        // A root session (no parent, not spawned) whose record merely lapsed rejoins; anything
+        // else hands the PR to the orchestrator.
+        let lapsed_root = app.ctx.origin != Origin::Spawned
+            && !child
+            && !is_orchestrator(&members, session, app.ctx.now)
+            && is_orchestrator(&members, session, Timestamp(i64::MIN));
+        if lapsed_root {
+            return Err(BosunError::needs_human(
+                format!(
+                    "the registry record of session {} expired; only an orchestrator merges (spec D13)",
+                    crate::core::text::inert(session, 80)
+                ),
+                format!("run `bosun join` to renew the record, then rerun `bosun merge {pr}`"),
+            ));
+        }
         return Err(BosunError::needs_human(
             format!(
-                "session {session} is not an orchestrator in the registry; only an orchestrator merges (spec D13)"
+                "session {} is not an orchestrator in the registry; only an orchestrator merges (spec D13)",
+                crate::core::text::inert(session, 80)
             ),
             format!(
                 "hand PR #{pr} to the orchestrator with `bosun handoff-pr`; it runs `bosun merge {pr}`"
@@ -96,8 +198,21 @@ pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
             ),
         ));
     }
-    gh.merge_pull(pr, &head, &args.method)
+    let (method, method_why) = choose_method(gh, pr, args.method.as_deref())?;
+    gh.merge_pull(pr, &head, &method)
         .map_err(|e| match e.exit {
+            _ if http_status(&e.message, 405)
+                && e.message.to_lowercase().contains("not allowed") =>
+            {
+                let setting = method_setting(&method);
+                BosunError::needs_human(
+                    e.message,
+                    format!(
+                        "nothing was merged: the repository does not allow the {method} method ({method_why}); the owner turns on \"{setting}\" in the repository settings (General > Pull Requests), then rerun `bosun merge {pr}`"
+                    ),
+                )
+                .with_data(json!({"pr": pr, "head_sha": head, "method": method}))
+            }
             Exit::Conflict => e,
             _ if http_status(&e.message, 403) => BosunError::needs_human(
                 e.message,
@@ -109,7 +224,7 @@ pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
     fresh.merged = true;
     let tasks = sync_tasks(&app, &fresh)?;
     Ok(Outcome::data(json!({
-        "pr": pr, "head_sha": head, "merged": true, "method": args.method,
+        "pr": pr, "head_sha": head, "merged": true, "method": method, "method_why": method_why,
         "ci_provider": if provider == CiProvider::None { "none" } else { "ci" },
         "enforcement": if local { "local" } else { "github" }, "tasks": tasks,
     })))

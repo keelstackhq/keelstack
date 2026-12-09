@@ -7,7 +7,11 @@ const none = { owned: [], shared: [], seed: [] };
 test("outputPath strips .jinja", () =>
   assert.equal(outputPath("a/package.json.jinja"), "a/package.json"));
 test("classify order and default", () => {
-  const f = { owned: ["vite.config.ts"], shared: ["package.json"], seed: ["src/**"] };
+  const f = {
+    owned: ["vite.config.ts"],
+    shared: ["package.json"],
+    seed: ["src/**"],
+  };
   assert.equal(classify("src/a/b.ts", f), "seed");
   assert.equal(classify("package.json", f), "shared");
   assert.equal(classify("other.txt", f), "owned");
@@ -19,7 +23,10 @@ test("* stays in one segment, ** crosses (contract §9.1)", () => {
 });
 test("globs match the path without .jinja", () =>
   assert.equal(
-    classify(outputPath("package.json.jinja"), { ...none, shared: ["package.json"] }),
+    classify(outputPath("package.json.jinja"), {
+      ...none,
+      shared: ["package.json"],
+    }),
     "shared",
   ));
 test("dotfiles match", () =>

@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -8,13 +7,14 @@ import { parse as parseToml } from "smol-toml";
 import { loadTemplate } from "../scripts/lib/manifest.mjs";
 import { renderNew } from "../scripts/render.mjs";
 import { checkCrates, parsePins } from "../template-rust/pieces/base/files/scripts/pins.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const RUST = fileURLToPath(new URL("../template-rust", import.meta.url));
 const t = await loadTemplate(RUST);
 const read = (dir, rel) => readFile(join(dir, rel), "utf8");
 
 async function render(pieces, vars = {}) {
-  const dir = join(await mkdtemp(join(tmpdir(), "hull-rust-sqlite-")), "out");
+  const dir = join(mkTmp("hull-rust-sqlite-"), "out");
   const result = await renderNew({ template: RUST, out: dir, pieces, vars });
   return { dir, result };
 }
@@ -40,7 +40,9 @@ test("classes: db seed, strict test owned, Cargo.toml and main.rs stay rust-serv
 });
 
 test("Cargo.toml: sqlx no defaults, s3-backup optional crates, pins equal pins.toml [crates]", async () => {
-  const { dir } = await render(["base", "rust-service", "sqlite"], { service: "api" });
+  const { dir } = await render(["base", "rust-service", "sqlite"], {
+    service: "api",
+  });
   const text = await read(dir, "crates/api/Cargo.toml");
   const cargo = parseToml(text);
   assert.equal(cargo.dependencies.sqlx["default-features"], false);

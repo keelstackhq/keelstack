@@ -1,0 +1,1 @@
+- Bump the yanked `serde` 1.0.229 pin to 1.0.230 (workspace and rust-cli templates).

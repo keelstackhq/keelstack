@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { TemplateError, UsageError } from "../scripts/lib/errors.mjs";
 import { loadTemplate } from "../scripts/lib/manifest.mjs";
 import { buildPlan, resolveRequest } from "../scripts/lib/plan.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/template", import.meta.url));
 const t = await loadTemplate(FIXTURE);
@@ -86,11 +86,13 @@ test("unknown var → UsageError", () =>
     (e) => e instanceof UsageError && /nope/.test(e.message),
   ));
 test("missing requires → UsageError", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "hull-plan-"));
+  const dir = mkTmp("hull-plan-");
   await cp(FIXTURE, dir, { recursive: true });
   const p = join(dir, "pieces/app/piece.toml");
   await writeFile(p, (await readFile(p, "utf8")).replace('["base"]', '["base", "other"]'));
-  await cp(join(dir, "pieces/base"), join(dir, "pieces/other"), { recursive: true });
+  await cp(join(dir, "pieces/base"), join(dir, "pieces/other"), {
+    recursive: true,
+  });
   const o = join(dir, "pieces/other/piece.toml");
   await writeFile(o, (await readFile(o, "utf8")).replace('id = "base"', 'id = "other"'));
   const t2 = await loadTemplate(dir);
@@ -108,7 +110,10 @@ test("plan applies target and context", async () => {
   assert.equal(f.render, false);
   assert.deepEqual(f.context.pieces, ["base", "app"]);
   assert.deepEqual(f.context.piece, { id: "app", name: "admin" });
-  assert.deepEqual(f.context.template, { name: "fixture", version: "0.0.0-dev" });
+  assert.deepEqual(f.context.template, {
+    name: "fixture",
+    version: "0.0.0-dev",
+  });
   assert.equal(f.context.scope, "x");
   const pkg = p.find((f) => f.path === "package.json");
   assert.equal(pkg.class, "shared");
@@ -117,11 +122,13 @@ test("plan applies target and context", async () => {
   assert.equal(p.find((f) => f.path === "apps/admin/config.json").class, "owned");
 });
 test("pieces list is unique ids even with several instances", async () => {
-  const p = await buildPlan(t, req(["app:a", "app:b"]), { templateVersion: "0.0.0-dev" });
+  const p = await buildPlan(t, req(["app:a", "app:b"]), {
+    templateVersion: "0.0.0-dev",
+  });
   assert.deepEqual(p[0].context.pieces, ["base", "app"]);
 });
 test("two instances writing the same path → TemplateError", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "hull-plan-"));
+  const dir = mkTmp("hull-plan-");
   await cp(FIXTURE, dir, { recursive: true });
   const pt = join(dir, "pieces/app/piece.toml");
   await writeFile(pt, (await readFile(pt, "utf8")).replace(/^target = .*\n/m, ""));
@@ -134,7 +141,7 @@ test("two instances writing the same path → TemplateError", async () => {
   );
 });
 test("name var is set even when the piece declares none", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "hull-plan-"));
+  const dir = mkTmp("hull-plan-");
   await cp(FIXTURE, dir, { recursive: true });
   const pt = join(dir, "pieces/app/piece.toml");
   await writeFile(pt, (await readFile(pt, "utf8")).replace(/^\[vars\]\nname = .*\n/m, ""));
@@ -142,7 +149,7 @@ test("name var is set even when the piece declares none", async () => {
   const i = resolveRequest(t2, { pieces: ["app:x"], vars: {} });
   assert.equal(i[1].vars.name, "x");
 });
-const noPattern = await mkdtemp(join(tmpdir(), "hull-plan-"));
+const noPattern = mkTmp("hull-plan-");
 await cp(FIXTURE, noPattern, { recursive: true });
 {
   const pt = join(noPattern, "pieces/app/piece.toml");
@@ -157,23 +164,27 @@ for (const bad of ["", "a/b", "a\\b", "..", "con"]) {
     ));
 }
 test("unreadable files dir (not ENOENT) is rethrown", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "hull-plan-"));
+  const dir = mkTmp("hull-plan-");
   await cp(FIXTURE, dir, { recursive: true });
   await rm(join(dir, "pieces/app/files"), { recursive: true });
   await writeFile(join(dir, "pieces/app/files"), "x");
   const t2 = await loadTemplate(dir);
   await assert.rejects(
-    buildPlan(t2, resolveRequest(t2, { pieces: ["app"], vars: {} }), { templateVersion: "0" }),
+    buildPlan(t2, resolveRequest(t2, { pieces: ["app"], vars: {} }), {
+      templateVersion: "0",
+    }),
     (e) => e.code === "ENOTDIR",
   );
 });
 
 /** Fixture copy with extra pieces; `vars` maps piece id -> [vars] toml body. */
 async function withPieces(vars) {
-  const dir = await mkdtemp(join(tmpdir(), "hull-plan-"));
+  const dir = mkTmp("hull-plan-");
   await cp(FIXTURE, dir, { recursive: true });
   for (const [id, body] of Object.entries(vars)) {
-    await cp(join(dir, "pieces/app"), join(dir, "pieces", id), { recursive: true });
+    await cp(join(dir, "pieces/app"), join(dir, "pieces", id), {
+      recursive: true,
+    });
     await writeFile(
       join(dir, "pieces", id, "piece.toml"),
       `id = "${id}"\nrequires = ["base"]\ntarget = "apps/${id}"\n\n[vars]\n${body}\n\n[files]\nowned = ["config.json"]\n`,

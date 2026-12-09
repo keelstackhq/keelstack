@@ -292,3 +292,116 @@ fn diff_ref_matches_update_ref() {
         .assert()
         .code(2);
 }
+
+#[test]
+fn diff_json_lists_the_migrations_update_would_run() {
+    let tpl = template_repo(&["v1", "v2"]);
+    let repo = edited_repo(&tpl);
+    let out = splice_cmd()
+        .current_dir(repo.path())
+        .args(["diff", "--json"])
+        .assert()
+        .code(0)
+        .get_output()
+        .stdout
+        .clone();
+    let v = json(&out);
+    assert_eq!(v["migrations"], serde_json::json!(["2.0.0"]), "{v}");
+    assert_eq!(porcelain(&repo), "");
+    // `update` runs the same list; its JSON has no such key (an added key on diff only).
+    let upd = splice_cmd()
+        .current_dir(repo.path())
+        .args(["update", "--json", "--yes"])
+        .output()
+        .unwrap();
+    assert_eq!(upd.status.code(), Some(1), "the ci.yml conflict");
+    assert!(json(&upd.stdout).get("migrations").is_none());
+}
+
+#[test]
+fn diff_json_without_migrations_omits_the_key() {
+    let tpl = template_repo(&["v1"]);
+    let repo = tempfile::tempdir().unwrap();
+    splice_cmd()
+        .args([
+            "new",
+            tpl.path().to_str().unwrap(),
+            repo.path().to_str().unwrap(),
+        ])
+        .args([
+            "--ref",
+            "v1.0.0",
+            "--data",
+            "project=demo",
+            "--yes",
+            "--json",
+        ])
+        .assert()
+        .success();
+    commit_all(repo.path());
+    let out = splice_cmd()
+        .current_dir(repo.path())
+        .args(["diff", "--json"])
+        .assert()
+        .code(0)
+        .get_output()
+        .stdout
+        .clone();
+    assert!(json(&out).get("migrations").is_none());
+}
+
+#[test]
+fn diff_lists_the_migration_removal_as_a_delete_change() {
+    let tpl = template_repo(&["v1", "v2"]);
+    let repo = edited_repo(&tpl);
+    let out = splice_cmd()
+        .current_dir(repo.path())
+        .args(["diff", "--json"])
+        .assert()
+        .code(0)
+        .get_output()
+        .stdout
+        .clone();
+    let v = json(&out);
+    let changes = v["changes"].as_array().unwrap();
+    assert!(
+        changes
+            .iter()
+            .any(|c| c["path"] == "tool.config.mts" && c["action"] == "delete"),
+        "{v}"
+    );
+}
+
+#[test]
+fn diff_human_output_says_which_migrations_update_runs() {
+    let tpl = template_repo(&["v1", "v2"]);
+    let repo = edited_repo(&tpl);
+    let out = splice_cmd()
+        .current_dir(repo.path())
+        .arg("diff")
+        .assert()
+        .code(0)
+        .get_output()
+        .clone();
+    let stderr = String::from_utf8(out.stderr).unwrap();
+    assert!(
+        stderr.lines().any(|l| l == "update runs migrations: 2.0.0"),
+        "{stderr}"
+    );
+    // Under --json the line is not on stdout and no key is added beside `migrations`.
+    let out = splice_cmd()
+        .current_dir(repo.path())
+        .args(["diff", "--json"])
+        .assert()
+        .code(0)
+        .get_output()
+        .stdout
+        .clone();
+    let text = String::from_utf8(out.clone()).unwrap();
+    assert!(!text.contains("update runs migrations"), "{text}");
+    assert_eq!(text.trim().lines().count(), 1, "{text}");
+    let v = json(&out);
+    let mut keys: Vec<_> = v.as_object().unwrap().keys().cloned().collect();
+    keys.sort();
+    assert_eq!(keys, ["changes", "command", "messages", "migrations", "ok"]);
+}

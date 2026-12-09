@@ -89,7 +89,9 @@ runs:
         if ! [[ $want =~ ^[0-9a-f]{64}$ ]]; then
           echo "::error::SHA256SUMS of hoist v$version has no entry for hoist-$target"; exit 1
         fi
-        if [ -n "$INPUT_SHA256" ] && [ "$INPUT_SHA256" != "$want" ]; then
+        if [ -z "$INPUT_SHA256" ]; then
+          echo "::warning::the sha256 input is empty: the hoist binary is checked against SHA256SUMS of the same release, which guards against corruption, not a tampered release; pin the sha256 input"
+        elif [ "$INPUT_SHA256" != "$want" ]; then
           echo "::error::the sha256 input does not match SHA256SUMS of hoist v$version"; exit 1
         fi
         echo "$want  hoist-$target" | sha256sum -c - > /dev/null

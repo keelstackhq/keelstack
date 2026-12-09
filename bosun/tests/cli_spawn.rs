@@ -120,7 +120,8 @@ fn limits_come_from_the_default_branch_not_the_working_tree() {
         "main",
         "[sessions]\nmax_live_sessions = 2\n",
     );
-    let dir = std::env::temp_dir().join(format!("bosun-spawn-limits-{}", std::process::id()));
+    let td = tempfile::tempdir().unwrap();
+    let dir = td.path().to_path_buf();
     std::fs::create_dir_all(dir.join(".bosun")).unwrap();
     std::fs::write(
         dir.join(".bosun/limits.toml"),
@@ -248,7 +249,8 @@ fn model_flag_prompt_file_and_the_1m_ban() {
     assert_eq!(code, 2, "{v}");
     assert!(fake.comments_of(10).is_empty());
 
-    let dir = std::env::temp_dir().join(format!("bosun-spawn-{}", std::process::id()));
+    let td = tempfile::tempdir().unwrap();
+    let dir = td.path().to_path_buf();
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("prompt.txt");
     std::fs::write(&file, "custom prompt").unwrap();

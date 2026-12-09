@@ -86,10 +86,40 @@ pub fn run(dir: Option<&Path>, args: &WaitArgs) -> CmdResult {
         }
         delay = (delay * 2).min(cap);
     }
+    // `--once` is the status check: print the short check form in `after` (`before` is the same
+    // read, so it drops its `checks`) unless the global `--full` is given. Only the printed
+    // value is trimmed; the comparison above used the full snapshots.
+    let (before, after) = if timeout == 0 && !args.full {
+        let mut b = before;
+        if let Some(o) = b.as_object_mut() {
+            o.remove("checks");
+        }
+        (b, short_checks(after))
+    } else {
+        (before, after)
+    };
     Ok(Outcome::data(json!({
         "changed": changed, "polls": polls, "before": before, "after": after,
         "heartbeat": keepalive.json(),
     })))
+}
+
+/// A PR snapshot with `checks` as `{ok, failing: [names], pending: [names]}`. Anything else
+/// (an issue or child snapshot, "no checks yet") is returned unchanged.
+fn short_checks(mut snap: Value) -> Value {
+    let Some(map) = snap.get("checks").and_then(Value::as_object) else {
+        return snap;
+    };
+    let (mut ok, mut failing, mut pending) = (0u64, Vec::new(), Vec::new());
+    for (name, conclusion) in map {
+        match conclusion.as_str() {
+            None => pending.push(name.clone()),
+            Some("success" | "neutral" | "skipped") => ok += 1,
+            Some(_) => failing.push(name.clone()),
+        }
+    }
+    snap["checks"] = json!({"ok": ok, "failing": failing, "pending": pending});
+    snap
 }
 
 /// Seconds between two heartbeats of a wait: well inside the lease TTL and the 20-minute rule.

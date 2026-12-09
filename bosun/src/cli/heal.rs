@@ -19,8 +19,10 @@ use crate::cli::prereqs_gate::refuse_epic_if_held;
 use crate::cli::risk_check::{base_rules, revert_findings, review_models, verdict_inputs};
 use crate::cli::status::process_red;
 use crate::config::{CONFIG_FILE, Config};
+use crate::core::ci_class::{self, Class};
 use crate::core::heal::{
-    Action, MAX_ROUNDS, RedPr, capped, capped_main, decide, healed_heads, marker, since_green,
+    Action, MAX_ROUNDS, MainAction, RedMain, RedPr, capped, capped_main, decide, decide_main,
+    healed_heads, marker, since_green,
 };
 use crate::core::lease::{TTL_SECS, leases_of, members};
 use crate::core::meta::closing_issues;
@@ -64,6 +66,7 @@ pub fn run(dir: Option<&Path>, args: &HealArgs) -> CmdResult {
         env: config.cloud.environment_id.clone(),
         spawned: 0,
         out: Outcome::default(),
+        class: None,
     };
     let mut rows = Vec::new();
     if knob != HealPr::Off {
@@ -87,10 +90,27 @@ pub fn run(dir: Option<&Path>, args: &HealArgs) -> CmdResult {
         }
     }
     let err = |e: crate::output::BosunError| json!({"action": "error", "why": e.message});
-    let main = (args.pr.is_none()).then(|| run.main_inner().unwrap_or_else(err));
+    let mut main = (args.pr.is_none()).then(|| run.main_inner().unwrap_or_else(err));
+    let class = run.class.map(Class::as_str);
+    if let (Some(c), Some(m)) = (class, main.as_mut().and_then(Value::as_object_mut)) {
+        m.insert("class".into(), json!(c));
+    }
     let mut out = run.out;
     let brake = json!({"on": brake_on, "reasons": st.reasons});
+    let ask = main.as_ref().filter(|m| m["action"] == "ask-owner");
+    let why = ask.and_then(|m| m["why"].as_str()).map(str::to_string);
     out.data = json!({"knob": knob.as_str(), "brake": brake, "prs": rows, "main": main});
+    // A red main no code change fixes: the owner acts. Exit 5 only when `next` is empty, so a
+    // caller that stops on a non-zero exit never drops the PR rows' calls (their round markers
+    // are posted already); otherwise exit 0 and `data.main.action` says `ask-owner`.
+    if let Some(why) = why.filter(|_| out.next.is_empty()) {
+        let e = crate::output::BosunError::needs_human(
+            format!("main is red and {why}"),
+            "the owner fixes the workflow (or re-runs it), then reruns `bosun heal`; bosun opens no revert or mainfix for this class",
+        )
+        .with_data(out.data);
+        return Err(e);
+    }
     Ok(out)
 }
 
@@ -101,6 +121,8 @@ struct Run<'a> {
     env: Option<String>,
     spawned: u32, // fixers returned in this run, counted against the session limits
     out: Outcome,
+    /// The class of main's red run, once `main_inner` read it.
+    class: Option<Class>,
 }
 
 impl Run<'_> {
@@ -125,9 +147,22 @@ impl Run<'_> {
         let mut heads = Vec::new();
         for p in pulls.iter().take(10) {
             let sha = p.merge_commit_sha.as_deref().unwrap_or_default();
-            let ci = ci_head(&ci_runs(gh, sha)?, false);
+            let runs = ci_runs(gh, sha)?;
+            let ci = ci_head(&runs, false);
             if heads.is_empty() && !ci.as_ref().is_some_and(|h| h.failing) {
                 return skip("the newest merge is not red (yet)");
+            }
+            // The newest merge is red: what kind of red its ci-ok run is, before any revert
+            // candidate is looked for (no re-run).
+            if heads.is_empty() {
+                let (class, workflow) = red_class(gh, sha, never_started(&runs));
+                self.class = Some(class);
+                if let MainAction::AskOwner(why) = decide_main(&RedMain {
+                    class,
+                    workflow: &workflow,
+                }) {
+                    return Ok(json!({"action": "ask-owner", "why": why}));
+                }
             }
             let green = ci.is_some_and(|h| !h.failing);
             heads.push((p.number, green));
@@ -238,6 +273,14 @@ impl Run<'_> {
                 }
                 r => r?,
             }
+        }
+        // `[merge] keep_commits_when_changed` of the default branch: no squash auto-merge.
+        if let Some((glob, path)) = crate::cli::merge::keep_commits_match(gh, m)? {
+            return skip(format!(
+                "no auto-merge: revert PR #{m} changes {} and keep_commits_when_changed has {}; the orchestrator merges it with a merge commit (`bosun merge {m}`)",
+                crate::core::text::inert(&path, 200),
+                crate::core::text::inert(&glob, 200)
+            ));
         }
         match enable_auto_merge_any(gh, &pull) {
             Ok(_) => Ok(json!({"action": "ready", "pr": n, "revert_pr": m,
@@ -439,6 +482,50 @@ fn ci_runs(gh: &dyn Github, sha: &str) -> Result<Vec<CiRun>> {
             conclusion: r.conclusion,
         })
         .collect())
+}
+
+/// A red `ci-ok` of the Actions app that itself never started (`startup_failure`).
+fn never_started(runs: &[CiRun]) -> bool {
+    runs.iter().any(|r| {
+        r.app == crate::core::approve::TRUSTED_APP
+            && r.completed
+            && r.name == "ci-ok"
+            && r.conclusion.as_deref() == Some("startup_failure")
+    })
+}
+
+/// The class of the workflow run of main's merge commit `sha` that owns its red `ci-ok`, and its
+/// workflow (file path, else name). The owner is the red run whose jobs include the aggregator;
+/// when `ci_ok_never_started`, a red run that never started (no jobs). Other red runs on the sha
+/// (main-health, release, another workflow) are never read. Best effort: a failed read or no
+/// owner is `unknown`.
+fn red_class(gh: &dyn Github, sha: &str, ci_ok_never_started: bool) -> (Class, String) {
+    let red = |c: &str| matches!(c, "failure" | "timed_out" | "startup_failure");
+    let runs = gh.workflow_runs_of(sha).unwrap_or_default();
+    for run in runs.into_iter().filter(|r| red(&r.conclusion)) {
+        let Some(jobs) = crate::cli::main_health::job_inputs(gh, run.id, None) else {
+            continue;
+        };
+        let owns = jobs.iter().any(|j| aggregator(&j.name))
+            || (ci_ok_never_started && run.conclusion == "startup_failure" && jobs.is_empty());
+        if !owns {
+            continue;
+        }
+        let class = ci_class::classify(&run.conclusion, &jobs, false);
+        let workflow = if run.path.is_empty() {
+            run.name
+        } else {
+            run.path
+        };
+        return (class, workflow);
+    }
+    (Class::Unknown, String::new())
+}
+
+/// The `ci-ok` aggregator job, named as `core::ci_class` reads it.
+fn aggregator(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    n == "ci-ok" || n == "ci_ok" || n.ends_with("/ ci-ok")
 }
 
 /// The head fails `ci-ok` (a draft's lone red `ci-ok` is excused, as in `bosun metrics`).

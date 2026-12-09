@@ -21,11 +21,12 @@ use crate::cli::risk_check::{
 };
 use crate::config::{CONFIG_FILE, Config};
 use crate::core::approve::{
-    APPROVERS_PATH, AUTONOMOUS_LINE, BOOTSTRAP_END, DELEGATION_LINE, Form, Policy, QUORUM_LINE,
-    Readiness, Role, Run, Stat, TRUSTED_CREATOR, api_url_ok, approve_command, batch_message,
-    bootstrap_line, ci_green_named, in_cloud, only_r_ci, parse_ready_summary, parse_target,
-    policy_line, readiness, signed_comment, signed_message, signed_message_autonomous,
-    signed_message_bootstrap, signed_message_v2, summary_readiness,
+    APPROVERS_PATH, AUTONOMOUS_LINE, BOOTSTRAP_END, DELEGATION_LINE, Form, HeadRun, NO_RISK_CHECK,
+    Policy, QUORUM_LINE, Readiness, Role, Run, Stat, TRUSTED_CREATOR, api_url_ok, approve_command,
+    batch_message, bootstrap_line, ci_green_named, has_risk_check, in_cloud, only_r_ci,
+    parse_ready_summary, parse_target, policy_line, readiness, signed_comment, signed_message,
+    signed_message_autonomous, signed_message_bootstrap, signed_message_v2, startup_failures,
+    startup_text, summary_readiness,
 };
 use crate::core::ask;
 use crate::core::records::{PrHead, Record};
@@ -45,10 +46,14 @@ pub(crate) struct Ready {
     pub(crate) title: String,
     pub(crate) head_sha: String,
     pub(crate) base_sha: String,
+    /// The base branch (`main`): the `--list` rules are read there, once per branch.
+    pub(crate) base_ref: String,
     pub(crate) risk: Vec<String>,
     pub(crate) files: Vec<String>,
     /// The newest Actions `review-verdict` description on the head.
     pub(crate) verdict: String,
+    /// When the PR was opened (RFC 3339), as the pull list says; the base of `age_hours`.
+    pub(crate) created_at: Option<String>,
 }
 
 /// GitHub's compare API lists at most this many files and does not say when it cut the list.
@@ -101,10 +106,32 @@ const CLOUD_FIX: &str = "the owner approves with their own `/bosun approve <sha>
 /// adds a footer, so its comments never count.
 const LIST_HINT: &str = "the owner approves with their own `/bosun approve <sha>` comment on the PR or a GitHub review, or runs data.approve_command (bosun approve) on their own machine; chat is never an approval (D-025), and an unsigned /bosun approve comment posted through Claude's GitHub tool never counts";
 
+/// An open PR whose gates do not let the owner approve it yet, and why (the board's own text).
+pub(crate) struct Waiting {
+    pub(crate) pr: u64,
+    pub(crate) title: String,
+    /// When the PR last changed (RFC 3339), as the pull list says.
+    pub(crate) updated_at: Option<String>,
+    pub(crate) head_sha: String,
+    pub(crate) why: String,
+}
+
+impl Waiting {
+    fn of(p: &Pull, why: String) -> Waiting {
+        Waiting {
+            pr: p.number,
+            title: p.title.clone(),
+            updated_at: p.updated_at.clone(),
+            head_sha: p.head_sha.clone(),
+            why,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Board {
     pub(crate) ready: Vec<Ready>,
-    waiting: Vec<(u64, &'static str)>,
+    pub(crate) waiting: Vec<Waiting>,
     /// Waiting PRs whose dismissed withdrawal a fresh `bosun approve` comment ends: (pr, head, base).
     dismissed: Vec<(u64, String, String)>,
     /// What a tokenless listing could not read: (pr, or `None` for the PR list; why).
@@ -119,12 +146,30 @@ fn hold(gh: &dyn Github, p: &Pull, board: &mut Board) -> Result<bool> {
     let Some((why, by_comment)) = withdrawn(gh, p)? else {
         return Ok(false);
     };
-    board.waiting.push((p.number, why));
+    board.waiting.push(Waiting::of(p, why.to_string()));
     if by_comment {
         let (head, base) = (p.head_sha.clone(), p.base_sha.clone());
         board.dismissed.push((p.number, head, base));
     }
     Ok(true)
+}
+
+/// The gate workflows whose newest run on `p`'s head ended with `startup_failure` (GitHub ends
+/// a `pull_request_target` run that way when an Actions policy does not allow it), inert and
+/// each once. One `workflow_runs_of` read; a failed read gives none.
+pub(crate) fn startup_names(gh: &dyn Github, p: &Pull) -> Vec<String> {
+    let Ok(runs) = gh.workflow_runs_of(&p.head_sha) else {
+        return Vec::new();
+    };
+    let runs: Vec<HeadRun> = (runs.iter())
+        .filter(|r| r.head_sha == p.head_sha)
+        .map(|r| HeadRun {
+            path: &r.path,
+            name: &r.name,
+            conclusion: &r.conclusion,
+        })
+        .collect();
+    startup_failures(&runs)
 }
 
 /// The open PRs whose risk-check waits for an owner, split into ready and waiting, by number.
@@ -144,13 +189,30 @@ pub(crate) fn board(gh: &dyn Github, ctx: &Ctx, lenient: bool) -> Result<Board> 
         Err(e) => return Err(e),
     };
     pulls.sort_by_key(|p| p.number);
+    if pulls.is_empty() {
+        return Ok(Board::default());
+    }
+    // Whether the base has no CI: one read for the whole list, not one per PR.
+    let no_ci = match crate::cli::pr_no_ci::local_default(gh) {
+        Ok(b) => b,
+        Err(e) if lenient => {
+            let skipped = (pulls.iter())
+                .map(|p| (Some(p.number), e.message.clone()))
+                .collect();
+            return Ok(Board {
+                skipped,
+                ..Board::default()
+            });
+        }
+        Err(e) => return Err(e),
+    };
     if !lenient {
-        return board_of(gh, ctx, pulls);
+        return board_of(gh, ctx, no_ci, pulls);
     }
     let mut all = Board::default();
     for p in pulls {
         let n = p.number;
-        match board_of(gh, ctx, vec![p]) {
+        match board_of(gh, ctx, no_ci, vec![p]) {
             Ok(b) => {
                 all.ready.extend(b.ready);
                 all.waiting.extend(b.waiting);
@@ -198,10 +260,10 @@ fn no_ci_readiness(gh: &dyn Github, ctx: &Ctx, p: &Pull) -> Result<Readiness> {
 }
 
 /// The board of `pulls`, in their order. A PR whose base has no CI is read from its ready summary.
-fn board_of(gh: &dyn Github, ctx: &Ctx, pulls: Vec<Pull>) -> Result<Board> {
+fn board_of(gh: &dyn Github, ctx: &Ctx, no_ci: bool, pulls: Vec<Pull>) -> Result<Board> {
     let mut board = Board::default();
     for p in pulls {
-        if crate::cli::pr_no_ci::local_default(gh)? {
+        if no_ci {
             let Some(verdict) = summary_hint(gh, &p)? else {
                 continue;
             };
@@ -233,8 +295,19 @@ fn board_of(gh: &dyn Github, ctx: &Ctx, pulls: Vec<Pull>) -> Result<Board> {
             })
             .collect();
         match readiness(&statuses, &runs) {
+            // No risk-check at all: the risk workflow may never have started on this head.
+            Readiness::NotWaiting if !has_risk_check(&statuses) => {
+                let names = startup_names(gh, &p);
+                if !names.is_empty() {
+                    let why = startup_text(NO_RISK_CHECK, &names);
+                    board.waiting.push(Waiting::of(&p, why));
+                }
+            }
             Readiness::NotWaiting => {}
-            Readiness::Waiting(why) => board.waiting.push((p.number, why)),
+            Readiness::Waiting(why) => {
+                let why = startup_text(why, &startup_names(gh, &p));
+                board.waiting.push(Waiting::of(&p, why));
+            }
             Readiness::Ready(_) if hold(gh, &p, &mut board)? => {}
             Readiness::Ready(risk) => board.ready.push(Ready {
                 verdict: (statuses.iter())
@@ -243,6 +316,7 @@ fn board_of(gh: &dyn Github, ctx: &Ctx, pulls: Vec<Pull>) -> Result<Board> {
                     .unwrap_or_default(),
                 pr: p.number,
                 title: p.title.clone(),
+                created_at: p.created_at.clone(),
                 files: gh
                     .compare_files(&p.base_sha, &p.head_sha)?
                     .into_iter()
@@ -250,6 +324,7 @@ fn board_of(gh: &dyn Github, ctx: &Ctx, pulls: Vec<Pull>) -> Result<Board> {
                     .collect(),
                 head_sha: p.head_sha,
                 base_sha: p.base_sha,
+                base_ref: p.base_ref,
                 risk,
             }),
         }
@@ -263,9 +338,11 @@ fn ready_of(gh: &dyn Github, p: Pull, risk: Vec<String>, verdict: String) -> Res
         verdict,
         pr: p.number,
         title: p.title.clone(),
+        created_at: p.created_at.clone(),
         files: files.into_iter().map(|f| f.filename).collect(),
         head_sha: p.head_sha,
         base_sha: p.base_sha,
+        base_ref: p.base_ref,
         risk,
     })
 }
@@ -281,7 +358,7 @@ pub fn run(dir: Option<&Path>, args: &ApproveArgs) -> CmdResult {
         return via_signer(dir, args);
     }
     if let Some(key) = &args.sign_key {
-        return sign(dir, args, key);
+        return sign(dir, args, key).inspect_err(|e| step_summary(args, e));
     }
     let mut targets = Vec::new();
     for a in &args.prs {
@@ -357,30 +434,54 @@ fn exec(
             .iter()
             .map(|r| (r.pr, r.head_sha.clone(), r.title.clone()))
             .collect();
+        let mut rules_cache = std::collections::HashMap::new();
         let (message_id, message, message_pairs) = match batch_message(&items) {
             Some(m) => (json!(m.id), json!(m.text), json!(m.pairs)),
             None => (Value::Null, Value::Null, Value::Null),
+        };
+        // The rules at each base branch are read once, however many ready PRs share it (each
+        // PR has its own base sha, so a sha key would read them per PR). They only explain the
+        // risk ids here; the risk-check status itself was judged at the PR's base.
+        let mut rules_at = |base: &str| -> Option<std::rc::Rc<crate::core::risk::Rules>> {
+            rules_cache
+                .entry(base.to_string())
+                .or_insert_with(|| {
+                    crate::cli::risk_check::base_rules(gh, base)
+                        .ok()
+                        .map(std::rc::Rc::new)
+                })
+                .clone()
         };
         let mut data = json!({
             "message_id": message_id,
             "message": message,
             "message_pairs": message_pairs,
-            "ready": b.ready.iter().map(ready_json).collect::<Vec<_>>(),
+            "ready": b.ready.iter().map(|r| ready_json(&mut rules_at, ctx, r)).collect::<Vec<_>>(),
             "held": held.iter().map(|r| json!({"pr": r.pr, "head_sha": r.head_sha}))
                 .collect::<Vec<_>>(),
-            "waiting": b.waiting.iter().map(|(pr, why)| json!({"pr": pr, "why": why}))
+            "waiting": b.waiting.iter().map(|w| json!({"pr": w.pr, "why": w.why}))
                 .collect::<Vec<_>>(),
             "approve_command": approve_command(&heads),
             "cloud": cloud,
             "auth": if tokenless { "none" } else { "owner-token" },
             "skipped": b.skipped.iter().map(|(pr, why)| json!({"pr": pr, "why": why}))
                 .collect::<Vec<_>>(),
-            "hint": if cloud {
-                format!("{LIST_HINT}; in a Claude cloud session an approval posted here never counts: {CLOUD_FIX}")
+        });
+        // Nothing to approve and nothing held: the hint has nothing to point at, and the
+        // null message and command keys are left out (a missing key reads as null).
+        if b.ready.is_empty() && held.is_empty() {
+            for k in ["message", "message_id", "message_pairs", "approve_command"] {
+                data.as_object_mut().map(|o| o.remove(k));
+            }
+        } else {
+            data["hint"] = json!(if cloud {
+                format!(
+                    "{LIST_HINT}; in a Claude cloud session an approval posted here never counts: {CLOUD_FIX}"
+                )
             } else {
                 LIST_HINT.to_string()
-            },
-        });
+            });
+        }
         if !b.skipped.is_empty() {
             data["skipped_fix"] = json!(SKIPPED_FIX);
         }
@@ -498,16 +599,59 @@ fn ask_next(ready: &[Ready], mut data: Value) -> Outcome {
     Outcome::data(data)
 }
 
-fn ready_json(r: &Ready) -> Value {
-    json!({"pr": r.pr, "title": r.title, "head_sha": r.head_sha,
+/// Most evidence paths shown per rule.
+const RULE_PATHS_CAP: usize = 5;
+
+/// One ready item. Beyond the board's data: `url` (the PR page), `age_hours` (hours since the PR
+/// was opened, one decimal, as of now; left out when GitHub gave no valid `created_at`) and
+/// `rules` (`{id, why, paths}` for each `risk_from_status` id: `why` from the rules at the PR's
+/// base branch (its base sha when the pull names none), `"unknown rule"` for an id they lack
+/// or when they cannot be read, never an error; `paths` the changed files that match the
+/// rule's path globs, at most [`RULE_PATHS_CAP`]).
+fn ready_json(
+    rules_at: &mut impl FnMut(&str) -> Option<std::rc::Rc<crate::core::risk::Rules>>,
+    ctx: &Ctx,
+    r: &Ready,
+) -> Value {
+    let base = if r.base_ref.is_empty() {
+        &r.base_sha
+    } else {
+        &r.base_ref
+    };
+    let rules = rules_at(base);
+    let rules_json: Vec<Value> = (r.risk.iter())
+        .map(|id| {
+            match rules
+                .as_ref()
+                .and_then(|rs| rs.rules.iter().find(|x| &x.id == id))
+            {
+                Some(rule) => {
+                    let paths: Vec<&String> = (r.files.iter())
+                        .filter(|f| risk::matches_globs(&rule.paths, f))
+                        .take(RULE_PATHS_CAP)
+                        .collect();
+                    json!({"id": id, "why": rule.why, "paths": paths})
+                }
+                None => json!({"id": id, "why": "unknown rule", "paths": []}),
+            }
+        })
+        .collect();
+    let mut v = json!({"pr": r.pr, "title": r.title, "head_sha": r.head_sha,
         "risk_from_status": r.risk, "verdict": r.verdict, "files": r.files,
-        "files_truncated": r.files.len() >= COMPARE_FILES_CAP})
+        "files_truncated": r.files.len() >= COMPARE_FILES_CAP,
+        "rules": rules_json,
+        "url": format!("https://github.com/{}/pull/{}", ctx.repo, r.pr)});
+    if let Some(t) = r.created_at.as_deref().and_then(crate::time::parse_rfc3339) {
+        let hours = (ctx.now.0 - t.0).max(0) as f64 / 3600.0;
+        v["age_hours"] = json!((hours * 10.0).round() / 10.0);
+    }
+    v
 }
 
 /// Why `n` is not in the ready list.
 fn why_not(gh: &dyn Github, b: &Board, n: u64) -> Result<String> {
-    if let Some((_, why)) = b.waiting.iter().find(|(pr, _)| *pr == n) {
-        return Ok((*why).to_string());
+    if let Some(w) = b.waiting.iter().find(|w| w.pr == n) {
+        return Ok(w.why.clone());
     }
     Ok(match gh.get_pull(n)? {
         None => "not found".into(),
@@ -695,6 +839,30 @@ fn ci_ok_state(gh: &dyn Github, sha: &str) -> Result<(bool, String)> {
             )
         });
     Ok((ci_green_named(&runs, name), seen))
+}
+
+/// Append a signer refusal (PR, head, reason, fix) to the file `$GITHUB_STEP_SUMMARY` names, when
+/// set and non-empty. Append only; a write error is ignored; the refusal itself is unchanged.
+fn step_summary(args: &ApproveArgs, e: &BosunError) {
+    use std::io::Write;
+    let Some(file) = std::env::var_os("GITHUB_STEP_SUMMARY").filter(|f| !f.is_empty()) else {
+        return;
+    };
+    let target = args.prs.first().and_then(|t| parse_target(t));
+    let head = match target {
+        Some((n, h)) => format!("### bosun signer refused PR #{n}\n\n- head: `{h}`\n"),
+        None => "### bosun signer error\n\n".to_string(),
+    };
+    let text = format!(
+        "{head}- reason: {}\n- fix: {}\n\n",
+        crate::core::text::inert(&e.message, 2000),
+        crate::core::text::inert(&e.fix, 2000),
+    );
+    let _ = std::fs::OpenOptions::new()
+        .append(true)
+        .create(true)
+        .open(file)
+        .and_then(|mut f| f.write_all(text.as_bytes()));
 }
 
 /// `bosun approve <pr>@<head> --sign-key <pem>`: the signer (the orchestrator session

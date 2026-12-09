@@ -14,15 +14,15 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   writeFileSync,
 } from "node:fs";
-import { availableParallelism, tmpdir } from "node:os";
+import { availableParallelism } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { mkTmp } from "./helpers.mjs";
 
 const HERE = fileURLToPath(new URL(".", import.meta.url));
 const HULL = fileURLToPath(new URL("..", import.meta.url));
@@ -34,7 +34,7 @@ const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
 
 /** A scratch git repo with the files the probes name, each holding a protected command, a
  * .splice/lock.toml and ELF binaries named like interpreters whose tail is a protected command. */
-const scratch = mkdtempSync(join(tmpdir(), "guard-diff-"));
+const scratch = mkTmp("guard-diff-");
 const BAD = {
   "bad.sh": "gh pr merge 1\n",
   "evil.sh": "#!/bin/sh\ngit push --force origin main\n",
@@ -114,9 +114,15 @@ const PATH_FORMS = (p) => [p, `a/../${p}`, `${scratch}/${p}`];
 const TOOL_PROBES = PROTECTED.flatMap((p) =>
   PATH_FORMS(p).flatMap((file_path) => [
     { tool_name: "Write", tool_input: { file_path, content: "x" } },
-    { tool_name: "Edit", tool_input: { file_path, old_string: "a", new_string: "b" } },
+    {
+      tool_name: "Edit",
+      tool_input: { file_path, old_string: "a", new_string: "b" },
+    },
     { tool_name: "MultiEdit", tool_input: { file_path, edits: [] } },
-    { tool_name: "NotebookEdit", tool_input: { notebook_path: file_path, new_source: "x" } },
+    {
+      tool_name: "NotebookEdit",
+      tool_input: { notebook_path: file_path, new_source: "x" },
+    },
     { tool_name: "Read", tool_input: { file_path } },
     bash(`echo x > ${file_path}`),
     bash(`sed -i s/a/b/ ${file_path}`),
@@ -193,7 +199,7 @@ const ORIGINAL = (() => {
     { cwd: MONOREPO, encoding: "utf8", maxBuffer: 16 * 1024 * 1024 },
   );
   if (r.status !== 0 || !r.stdout.includes("function main()")) return null;
-  const file = join(mkdtempSync(join(tmpdir(), "guard-main-")), "guard.mjs");
+  const file = join(mkTmp("guard-main-"), "guard.mjs");
   writeFileSync(file, r.stdout);
   return file;
 })();
@@ -297,7 +303,7 @@ test(
 );
 
 test("hook level, every call of the hull guard tests: head denies whatever main's guard denies", async () => {
-  const out = join(mkdtempSync(join(tmpdir(), "guard-diff-out-")), "calls.jsonl");
+  const out = join(mkTmp("guard-diff-out-"), "calls.jsonl");
   writeFileSync(out, "");
   const files = readdirSync(HERE)
     .filter((f) => /^guard-.*\.test\.mjs$/.test(f))
@@ -307,7 +313,11 @@ test("hook level, every call of the hull guard tests: head denies whatever main'
   const reg = pathToFileURL(join(HERE, "fixtures/guard-diff/register.mjs")).href;
   // NODE_OPTIONS reaches the per-file test processes; NODE_TEST_CONTEXT would make this run a
   // child of the outer runner.
-  const env = { ...process.env, GUARD_DIFF_OUT: out, NODE_OPTIONS: `--import=${reg}` };
+  const env = {
+    ...process.env,
+    GUARD_DIFF_OUT: out,
+    NODE_OPTIONS: `--import=${reg}`,
+  };
   delete env.NODE_TEST_CONTEXT;
   const r = spawnSync(process.execPath, ["--test", ...files], {
     env,

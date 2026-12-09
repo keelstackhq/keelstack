@@ -11,6 +11,7 @@ use super::session_rules::rules_context;
 use crate::app::{App, halt_reason, main_red};
 use crate::cli::lesson;
 use crate::core::lessons;
+use crate::github::IssueState;
 use crate::registry::{self, JoinSpec};
 
 fn output(text: &str) -> String {
@@ -312,6 +313,42 @@ fn read_notice(file: &Path, now: i64) -> Option<Option<String>> {
         .then(|| v.get("line").and_then(Value::as_str).map(String::from))
 }
 
+/// `\nPR #N: draft|open|merged (<title>)` for the current branch, from one list call by head;
+/// empty on the default branch, with no PR, or when the read fails. The title is neutralised.
+fn branch_pr_line(app: &App, dir: Option<&Path>) -> String {
+    let cwd = dir
+        .map(Path::to_path_buf)
+        .or_else(|| std::env::current_dir().ok());
+    let Some(branch) = cwd
+        .and_then(|d| super::git_out(&d, &["branch", "--show-current"]))
+        .filter(|b| !b.is_empty() && !["main", "master"].contains(&b.as_str()))
+    else {
+        return String::new();
+    };
+    let head = format!("{}:{branch}", app.ctx.repo.owner);
+    let Ok(pulls) = app.gh.list_pulls(Some(&head), IssueState::All) else {
+        return String::new();
+    };
+    let open = |p: &&crate::github::Pull| p.state == "open";
+    let Some(p) = pulls.iter().find(open).or(pulls.first()) else {
+        return String::new();
+    };
+    let status = if p.merged || p.merged_at.is_some() {
+        "merged"
+    } else if p.state == "closed" {
+        "closed"
+    } else if p.draft {
+        "draft"
+    } else {
+        "open"
+    };
+    format!(
+        "\nPR #{}: {status} ({})",
+        p.number,
+        crate::core::text::inert(&p.title, 80)
+    )
+}
+
 /// The context line and the registry's origin for this session.
 fn context(dir: Option<&Path>) -> Result<(String, Option<String>), String> {
     let app = App::load(dir).map_err(|e| e.message)?;
@@ -334,10 +371,11 @@ fn context(dir: Option<&Path>) -> Result<(String, Option<String>), String> {
         None => "No open main-red issue.".to_string(),
     };
     let origin = Some(member.origin.clone());
+    let pr = branch_pr_line(&app, dir);
     Ok((
         format!(
             "bosun: you are session {} (origin {}). Own live leases: {own}. Kill switch: {}. {red} \
-         Run `bosun status` for the full picture.",
+         Run `bosun status` for the full picture.{pr}",
             member.session,
             member.origin,
             if halt {

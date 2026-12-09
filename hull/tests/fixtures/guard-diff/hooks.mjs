@@ -21,5 +21,8 @@ export async function load(url, context, nextLoad) {
   const src = String(r.source);
   const head = "export function decide(input, ctx) {";
   if (!src.includes(head)) throw new Error(`guard-diff hooks: no decide() in ${url}`);
-  return { ...r, source: src.replace(head, "function __diffDecide(input, ctx) {") + WRAP };
+  return {
+    ...r,
+    source: src.replace(head, "function __diffDecide(input, ctx) {") + WRAP,
+  };
 }

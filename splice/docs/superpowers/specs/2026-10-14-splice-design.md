@@ -944,3 +944,9 @@ channel's section block.
    blocks in shared Markdown files, filters, `--track`, `--channel`/`--all` on `update`, `add`,
    `check`, `diff`, `explain`, `channel add|remove`, version 0.2.0 (channels spec; plan 04).
    The npm release waits on the Blocked first-release steps of milestone 3 (docs/PROGRESS.md).
+34. `migrations` in `splice diff --json`: the versions (semver order, strings) of the migrations
+    `update` would run for the same move. Like `new_questions` it is an additive key outside
+    the contract's §8 object, written only by `diff` (the main template; omitted when empty, so
+    `update` and `diff --channel` JSON are unchanged). Without `--json`, `diff` prints one
+    message (stderr) `update runs migrations: 2.0.0` (versions joined by `, `), absent from
+    `--json`. A migration's `[[remove]]` paths appear in `changes` as `delete`.

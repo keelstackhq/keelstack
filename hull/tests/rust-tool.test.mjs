@@ -73,7 +73,9 @@ test("crate Cargo.toml", async () => {
 });
 
 test("scripts call cargo with -p and never --workspace", async () => {
-  const { dir } = await renderCombo(["base", "rust-tool:tool"], { scope: "acme" });
+  const { dir } = await renderCombo(["base", "rust-tool:tool"], {
+    scope: "acme",
+  });
   const pkg = JSON.parse(await read(dir, "crates/tool/package.json"));
   const s = pkg.scripts;
   assert.equal(pkg.name, "@acme/tool");

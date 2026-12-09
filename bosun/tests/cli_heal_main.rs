@@ -312,3 +312,19 @@ fn revert_auto_without_ci_leaves_merging_to_the_orchestrator() {
     assert!(why(&v).contains(&format!("bosun merge {m}")), "{v}");
     assert!(fake.auto_merge_enabled(m).is_none());
 }
+
+#[test]
+fn revert_auto_keeps_commits_when_the_base_rule_matches() {
+    let (_t, dir, sha) = repo();
+    let fake = world(&sha, "broken");
+    let toml = format!("{AUTO}[merge]\nkeep_commits_when_changed = [\"broken\"]\n");
+    let v = heal(&fake, &dir, Some(&toml));
+    fake.content(".bosun/bosun.toml", "refs/heads/main", &toml);
+    let m = v["data"]["main"]["revert_pr"].as_u64().unwrap();
+    inverse_with_verdict(&fake, m, "broken");
+    let v = heal(&fake, &dir, Some(&toml));
+    assert_eq!(v["data"]["main"]["action"], "skip", "{v}");
+    assert!(why(&v).contains("merge commit"), "{v}");
+    assert!(why(&v).contains(&format!("bosun merge {m}")), "{v}");
+    assert_eq!(fake.auto_merge_enabled(m), None);
+}

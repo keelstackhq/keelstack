@@ -22,7 +22,10 @@ test("deploy.yml: push to main + workflow_dispatch, environment prod, hoist step
   assert.deepEqual(Object.keys(wf.on).sort(), ["push", "workflow_dispatch"]);
   assert.deepEqual(wf.on.push.branches, ["main"]);
   assert.deepEqual(wf.permissions, { contents: "read" });
-  assert.deepEqual(wf.concurrency, { group: "deploy-prod", "cancel-in-progress": false });
+  assert.deepEqual(wf.concurrency, {
+    group: "deploy-prod",
+    "cancel-in-progress": false,
+  });
   assert.equal(wf.jobs.deploy.environment, "prod");
   assert.equal(wf.jobs.gate.environment, undefined);
   assert.match(wf.jobs.gate.if, /github\.ref == 'refs\/heads\/main'/);
@@ -48,7 +51,12 @@ test("deploy.yml: push to main + workflow_dispatch, environment prod, hoist step
 test("deploy.yml renders empty (so is not written) in circleci-only mode", () => {
   const src = readFileSync(join(PIECE, ".github/workflows/deploy.yml.jinja"), "utf8");
   assert.ok(src.startsWith('{% if "circleci-only" in pieces %}'));
-  assert.equal(renderString(src, { pieces: ["base", "secrets", "circleci", "circleci-only"] }), "");
+  assert.equal(
+    renderString(src, {
+      pieces: ["base", "secrets", "circleci", "circleci-only"],
+    }),
+    "",
+  );
   assert.ok(renderString(src, { pieces: ["base", "secrets"] }).startsWith("name: deploy"));
 });
 
@@ -102,8 +110,16 @@ test("the secrets.toml seed follows the manifest rules and the checker catches v
       sources: { s: { repo: "o/r" } },
       env: { prod: { A: "s:preview/a.sops.yaml#k" } },
     },
-    { version: 1, sources: { s: { repo: "o/r" } }, env: { prod: { A: "s:prod/a.yaml#k" } } },
-    { version: 1, sources: { s: { repo: "o/r" } }, env: { prod: { A: "nocolon" } } },
+    {
+      version: 1,
+      sources: { s: { repo: "o/r" } },
+      env: { prod: { A: "s:prod/a.yaml#k" } },
+    },
+    {
+      version: 1,
+      sources: { s: { repo: "o/r" } },
+      env: { prod: { A: "nocolon" } },
+    },
   ];
   for (const b of bads) assert.ok(checkManifest(b).length > 0, JSON.stringify(b));
 });
@@ -134,6 +150,9 @@ test("a piece var is given as a bare name; the dotted form is rejected (rule 9.2
   const { dir } = await renderCombo(PIECES, { context_prefix: "hullci" });
   assert.ok(read(dir, "secrets.toml"));
   await assert.rejects(
-    renderCombo(PIECES, { context_prefix: "hullci", "secrets.context_prefix": "x" }),
+    renderCombo(PIECES, {
+      context_prefix: "hullci",
+      "secrets.context_prefix": "x",
+    }),
   );
 });
