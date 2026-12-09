@@ -15,6 +15,17 @@ Gate contract (stack-agnostic):
   statuses today, check runs of the bosun App pinned in the ruleset after B2 (§15, D33);
   `bosun gate sources --pr N` checks which App posted each (read-only, §15).
 
+`bosun gate --set <name,...>` (not with a name) runs the gates in the order given, `ready`
+standing for the ready gates of the configured stacks (`READY_GATES` order, only those a profile
+has), repeats dropped. It stops at the first failure and returns that gate's own error and exit
+code. Outside CI (no `CI`, no `GITHUB_ACTIONS`, not CircleCI), without `--base` and without
+`--all`, a gate whose stamp (§4) exists for the working tree is skipped; in every other case
+nothing is skipped, since a stamp proves nothing for another base or for CI. `data` is
+`{gates: [{gate, pass, skipped, seconds}], pass, log}`; `skipped` means skipped by stamp. `log`
+(one line per gate) is `<git common dir>/bosun/gate-set.log`, outside the working tree, so it
+never changes the tree hash. Consumer text keeps the `for g in ...; do bosun gate $g || break;
+done` loop: older pins do not know the flag.
+
 CI templates call only `bosun gate <name>`. The channel's bosun.yml runs every gate in one job
 `ci-ok` (or `bosun-ok`), which fails unless all succeeded: every job is billed as at least one
 minute on a private repo (docs/ci-minutes.md). With a ts-pnpm stack (or mixed) it is two jobs
@@ -35,7 +46,7 @@ profile has three adapters:
 | lint | cargo clippy --all-targets -- -D warnings | eslint --max-warnings 0 {files} |
 | types | (in lint) | tsc -b |
 | test | cargo test --locked -p {packages} | vitest run --project {packages} |
-| deps | cargo-deny check | bosun deps-check |
+| deps | cargo-deny check | pnpm audit --prod --audit-level high |
 | mutants | cargo mutants --in-diff {diff} | stryker run --incremental |
 | snapshots | cargo insta test --check | vitest snapshots |
 | adapters | cargo-metadata, rust-ignore, rust | pnpm-workspace, vitest-fixme, ts-expect |
@@ -44,6 +55,7 @@ profile has three adapters:
 - Custom profiles and generic regex adapters are allowed; `bosun status` shows "reduced
   integrity" when a generic adapter is used.
 - Generic adapters, for stacks bosun has no built-in adapters for (a repo profile `.bosun/profiles/<name>.toml`): `packages = "none"` (or `"generic"`) means the stack has no packages, so a per-package gate runs once over the whole stack with its `all` arguments; `pending = "regex"` and `assertions = "regex"` read `[adapters.regex]`: `test_files` (globs relative to the stack directory, required), `pending` (regexes; a matching line is a skip marker, and a `UC-…` id on it makes it a plan marker) and `assertions` (regexes; each match is one assertion). Both `pending` and `assertions` are `regex`, or neither, and each has at least one pattern. Profiles without `[adapters.regex]` are unchanged. There is no test counter, so `fewer-tests` does not fire for a regex stack. When any stack's profile uses a generic adapter, test-integrity still runs, and its data and `bosun status` say `"integrity": "reduced"` with `integrity_reason` (for example "stack py/ uses regex adapters", naming the stack path); otherwise `"integrity": "full"`. Adapter names are a closed set (packages: `cargo-metadata`, `pnpm-workspace`, `none`, `generic`; pending: `rust-ignore`, `ts-skip`, `regex`; assertions: `rust`, `ts`, `regex`): any other name is an error with a fix listing them, and `bosun status` shows such a stack as reduced. Every stack gets a kit, and the innermost stack holding a file decides which adapters read it.
+- Stack key `deps = "enforce"` (default) or `"report"` (`[[stack]]` in `.bosun/bosun.toml`): with `report` the deps gate runs the same command but passes, writes its stamp, and returns `data.advisories` (`count`, `highest_severity`, `command`, `exit_status`) plus one `data.warnings` entry, so the gate agrees with a CI that does not enforce the audit. Any other value is a config error. A pinned release rejects the key, so set it only once `.bosun/version` pins a bosun that reads it.
 - `bosun gate test` runs the built-in `cargo test ...` as `cargo nextest run ...` when `cargo nextest`
   is installed (CI runs nextest, one process per test, so a test that shares process state passes
   there and must pass here; it then also runs `cargo test --doc --locked ...`, which nextest skips, for the affected packages whose `cargo metadata` targets include a lib (`-p` each of them): a bin-only package gets no doc pass); without nextest, or with `BOSUN_NO_NEXTEST=1`, it stays `cargo test`.

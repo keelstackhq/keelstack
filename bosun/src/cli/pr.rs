@@ -691,6 +691,49 @@ pub fn run(dir: Option<&Path>, args: &PrArgs) -> CmdResult {
                 Err(e) => return Err(e),
             }
         }
+        // A PR whose commits must stay (`[merge] keep_commits_when_changed` of the default
+        // branch matches a changed path) never gets squash auto-merge: the orchestrator merges it
+        // with `bosun merge`, which picks a merge commit.
+        if let Some((glob, path)) = super::merge::keep_commits_match(gh, pull.number)
+            .map_err(|e| after_ready(e, marked_ready, pull.number, n))?
+        {
+            let pr = pull.number;
+            let record = Record::TaskPr {
+                session: app.ctx.session.clone(),
+                pr,
+            };
+            gh.add_comment(
+                n,
+                &format!(
+                    "PR #{pr} ready for `bosun merge` (keeps its commits)\n\n{}",
+                    record.to_line()
+                ),
+            )
+            .map_err(|e| after_ready(e, marked_ready, pr, n))?;
+            if !plain {
+                let fresh = gh.get_issue(n)?.unwrap_or(issue);
+                set_state(gh, n, &fresh, State::Queued)?;
+                state = Some(State::Queued);
+            }
+            let note = format!(
+                "no auto-merge: PR #{pr} changes {} and the default branch's [merge] keep_commits_when_changed has {}, so the orchestrator merges it with a merge commit",
+                crate::core::text::inert(&path, 200),
+                crate::core::text::inert(&glob, 200)
+            );
+            eprintln!("bosun: {note}");
+            let merge_next = format!("bosun merge {pr}");
+            return Ok(Outcome::data(json!({
+                "pr": pr, "head_sha": pull.head_sha, "created": created,
+                "draft": pull.draft, "ready": "orchestrator", "auto_merge": false,
+                "auto_merge_route": null, "task_state": state.map(State::name),
+                "touch_check": touch, "enforced_checks": enforced, "trailers": trailers,
+                "gates": gates.iter().map(|(c, s)| json!({"context": c, "state": s})).collect::<Vec<_>>(),
+                "pending_checks": pending.iter().map(|(c, s)| json!({"context": c, "state": s}))
+                    .collect::<Vec<_>>(),
+                "note": note, "merge_next": merge_next,
+            }))
+            .with_next("Bash", json!({"command": merge_next})));
+        }
         // Before auto-merge: a failed write leaves nothing turned on, so a rerun is clean.
         let record = Record::TaskPr {
             session: app.ctx.session.clone(),

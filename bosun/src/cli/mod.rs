@@ -379,7 +379,8 @@ impl Command {
             Command::Hold(_) => "hold",
             Command::Answer(_) => "answer",
             Command::Followups(FollowupsCmd::Add(_)) => "followups add",
-            Command::Followups(FollowupsCmd::List) => "followups list",
+            Command::Followups(FollowupsCmd::List(_)) => "followups list",
+            Command::Followups(FollowupsCmd::Done(_)) => "followups done",
             Command::Lesson(LessonCmd::Add(_)) => "lesson add",
             Command::Lesson(LessonCmd::Hit(_)) => "lesson hit",
             Command::Lesson(LessonCmd::Capture(_)) => "lesson capture",
@@ -650,7 +651,12 @@ pub struct GateArgs {
     /// read-only: it checks that the gate App posted each gate on the PR head (spec §15). `ci-ok`
     /// mirrors ci.yml's `ci-ok` job on the PR head as the gate App's check run (the CI signer's
     /// input, spec §8); it needs `BOSUN_APP_TOKEN`.
-    pub name: String,
+    #[arg(required_unless_present = "set")]
+    pub name: Option<String>,
+    /// Run several gates in order (comma list, or `ready` for the ready set); stop at the first
+    /// failure; skip a gate whose stamp is valid for the tree (not with CI, `--base` or `--all`).
+    #[arg(long, value_name = "NAME,...", conflicts_with = "name")]
+    pub set: Option<String>,
     /// Base ref for the diff (default: the PR base or origin/main).
     #[arg(long)]
     pub base: Option<String>,
@@ -706,9 +712,10 @@ pub struct RiskCheckArgs {
 pub struct MergeArgs {
     /// The PR number.
     pub pr: u64,
-    /// GitHub merge method.
-    #[arg(long, value_parser = ["squash", "merge", "rebase"], default_value = "squash")]
-    pub method: String,
+    /// GitHub merge method (default: squash, or merge when the base config's
+    /// `[merge] keep_commits_when_changed` matches a changed path).
+    #[arg(long, value_parser = ["squash", "merge", "rebase"])]
+    pub method: Option<String>,
 }
 
 #[derive(Debug, Subcommand)]
@@ -1016,7 +1023,25 @@ pub enum FollowupsCmd {
     /// `bosun:followups` issue (opened when none is).
     Add(FollowupsAddArgs),
     /// The open items of the rolling issue.
-    List,
+    List(FollowupsListArgs),
+    /// Tick one item of the rolling issue as done.
+    Done(FollowupsDoneArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct FollowupsListArgs {
+    /// Only items whose path starts with this folder.
+    #[arg(long)]
+    pub area: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct FollowupsDoneArgs {
+    /// The item id.
+    pub id: String,
+    /// The PR that closed it.
+    #[arg(long)]
+    pub pr: Option<u64>,
 }
 
 #[derive(Debug, Args)]

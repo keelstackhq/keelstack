@@ -7,11 +7,12 @@ use std::path::Path;
 
 use serde_json::json;
 
-use super::{FollowupsAddArgs, FollowupsCmd};
+use super::{FollowupsAddArgs, FollowupsCmd, FollowupsDoneArgs, FollowupsListArgs};
 use crate::app::{App, kill_switch};
 use crate::cli::risk_check::flow_at;
 use crate::core::followups::{
-    HEADER, LABEL, MAX_BODY, TITLE, append, existing, item_pr, item_text, non_blocking, open_items,
+    HEADER, LABEL, MAX_BODY, TITLE, append, existing, in_area, item_id, item_path, item_pr,
+    item_text, non_blocking, open_items, tick,
 };
 use crate::core::verdict::Verdict;
 use crate::github::{Github, Issue, IssuePatch, IssueState, PatchState};
@@ -20,7 +21,8 @@ use crate::output::{BosunError, CmdResult, Outcome};
 pub fn run(dir: Option<&Path>, cmd: &FollowupsCmd) -> CmdResult {
     match cmd {
         FollowupsCmd::Add(a) => add(dir, a),
-        FollowupsCmd::List => list(dir),
+        FollowupsCmd::List(a) => list(dir, a),
+        FollowupsCmd::Done(a) => done(dir, a),
     }
 }
 
@@ -187,7 +189,7 @@ fn write_items(
     ))
 }
 
-fn list(dir: Option<&Path>) -> CmdResult {
+fn list(dir: Option<&Path>, a: &FollowupsListArgs) -> CmdResult {
     let app = App::load(dir)?;
     let gh = app.gh.as_ref();
     let Some(issue) = rolling(gh)? else {
@@ -198,10 +200,66 @@ fn list(dir: Option<&Path>) -> CmdResult {
     let body = issue.body_text();
     let items: Vec<_> = open_items(body)
         .into_iter()
-        .map(|t| json!({"text": t, "pr": item_pr(t)}))
+        .filter(|t| match &a.area {
+            Some(area) => item_path(t).is_some_and(|p| in_area(p, area)),
+            None => true,
+        })
+        .map(|t| json!({"id": item_id(t), "text": t, "pr": item_pr(t), "path": item_path(t)}))
         .collect();
-    let ticked = existing(body).len() - items.len();
+    let ticked = existing(body).len() - open_items(body).len();
     Ok(Outcome::data(
         json!({"issue": issue.number, "open": items.len(), "ticked": ticked, "items": items}),
+    ))
+}
+
+/// The open items of the rolling issue as `(id, text)`, oldest issue first; empty when there is
+/// no issue.
+pub(crate) fn open_of_rolling(gh: &dyn Github) -> Result<Vec<(String, String)>, BosunError> {
+    Ok(match rolling(gh)? {
+        Some(i) => open_items(i.body_text())
+            .into_iter()
+            .map(|t| (item_id(t), t.to_string()))
+            .collect(),
+        None => vec![],
+    })
+}
+
+fn done(dir: Option<&Path>, a: &FollowupsDoneArgs) -> CmdResult {
+    let app = App::load(dir)?;
+    let gh = app.gh.as_ref();
+    kill_switch(gh)?;
+    let unknown = |ids: Vec<String>| {
+        BosunError::usage(
+            format!("no follow-up item has the id {}", a.id),
+            if ids.is_empty() {
+                "there are no open items (`bosun followups list`)".to_string()
+            } else {
+                format!("pick one of the open ids: {}", ids.join(", "))
+            },
+        )
+    };
+    let Some(issue) = rolling(gh)? else {
+        return Err(unknown(vec![]));
+    };
+    let ids = || {
+        open_items(issue.body_text())
+            .into_iter()
+            .map(item_id)
+            .collect()
+    };
+    let Some((body, changed)) = tick(issue.body_text(), &a.id, a.pr) else {
+        return Err(unknown(ids()));
+    };
+    if changed {
+        gh.update_issue(
+            issue.number,
+            IssuePatch {
+                body: Some(body),
+                ..IssuePatch::default()
+            },
+        )?;
+    }
+    Ok(Outcome::data(
+        json!({"issue": issue.number, "id": a.id, "pr": a.pr, "changed": changed}),
     ))
 }
