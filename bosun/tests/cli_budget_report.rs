@@ -142,7 +142,8 @@ fn month_flag_picks_another_month_and_bad_month_is_usage() {
 #[test]
 fn out_writes_md_and_json_with_the_same_bytes_each_run() {
     let fake = seeded();
-    let dir = std::env::temp_dir().join(format!("bosun-budget-report-{}", std::process::id()));
+    let td = tempfile::tempdir().unwrap();
+    let dir = td.path().to_path_buf();
     let out = dir.join("reports");
     let args = ["budget", "report", "--out", out.to_str().unwrap()];
     let (code, v) = run(&fake, "session_a", NOW, &args);
@@ -176,7 +177,8 @@ fn out_writes_md_and_json_with_the_same_bytes_each_run() {
 #[test]
 fn an_empty_month_prints_zero_and_no_negative_zero() {
     let fake = seeded();
-    let dir = std::env::temp_dir().join(format!("bosun-budget-empty-{}", std::process::id()));
+    let td = tempfile::tempdir().unwrap();
+    let dir = td.path().to_path_buf();
     let out = dir.to_str().unwrap();
     let args = ["budget", "report", "--month", "2025-01", "--out", out];
     let (code, v) = run(&fake, "session_a", NOW, &args);

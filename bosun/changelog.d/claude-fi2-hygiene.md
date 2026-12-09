@@ -1,0 +1,1 @@
+- Tests no longer leave directories in `TMPDIR`: fixtures live under `target/` or in held temp dirs, and `leaves_no_temp_dir` guards it.

@@ -48,7 +48,7 @@ fn config(policy: &str, signer: bool, checks: bool) -> String {
 
 /// A checkout directory whose config is the default branch's, as the signer workflow has it.
 fn checkout(checks: bool) -> std::path::PathBuf {
-    let dir = tempfile::tempdir().unwrap().keep();
+    let dir = common::scratch_dir();
     std::fs::create_dir_all(dir.join(".bosun")).unwrap();
     std::fs::write(
         dir.join(".bosun/bosun.toml"),
@@ -151,7 +151,7 @@ fn sign_at(
     extra: &[&str],
     at: Option<&std::path::Path>,
 ) -> (i32, Value) {
-    let path = tempfile::tempdir().unwrap().keep().join("key.pem");
+    let path = common::scratch_dir().join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     let target = format!("1@{HEAD}");
     let mut args = vec!["approve", &target, "--sign-key", path.to_str().unwrap()];
@@ -816,7 +816,7 @@ fn with_one_verdict_needed_the_requesters_and_signers_own_sessions_still_do_not_
 fn refused_with_summary(summary: Option<&std::path::Path>) -> (i32, Value) {
     let k = key();
     let fake = pr(&k, "signer", "autonomous", "octocat");
-    let path = tempfile::tempdir().unwrap().keep().join("key.pem");
+    let path = common::scratch_dir().join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     let dir = checkout(true);
     let target = format!("1@{HEAD}");
@@ -843,7 +843,7 @@ fn refused_with_summary(summary: Option<&std::path::Path>) -> (i32, Value) {
 
 #[test]
 fn a_signer_refusal_is_appended_to_the_step_summary() {
-    let file = tempfile::tempdir().unwrap().keep().join("summary.md");
+    let file = common::scratch_dir().join("summary.md");
     std::fs::write(&file, "previous\n").unwrap();
     let (code, v) = refused_with_summary(Some(&file));
     assert_eq!(code, 1, "{v}");

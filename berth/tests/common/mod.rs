@@ -10,7 +10,7 @@ use tempfile::TempDir;
 /// An empty file used as `GIT_CONFIG_GLOBAL`: `/dev/null` is not a path git understands
 /// everywhere (Windows), an empty file is. Created once per run, never written to.
 fn empty_git_config() -> String {
-    let path = std::env::temp_dir().join("berth-test-empty-gitconfig");
+    let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("berth-test-empty-gitconfig");
     if !path.exists() {
         let _ = fs::write(&path, b"");
     }

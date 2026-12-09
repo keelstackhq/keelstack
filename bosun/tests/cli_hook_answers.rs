@@ -674,7 +674,8 @@ fn the_transcript_is_pinned_and_must_agree_with_the_hook_input() {
     let input = question(&[(12, &head("abc1234"))], "Approve #12 abc1234");
     let text = input["tool_input"]["questions"][0]["question"].clone();
     // a fake transcript elsewhere, saying Hold, while stdin says Approve
-    let fake = std::env::temp_dir().join(format!("fake{}.jsonl", std::process::id()));
+    let fake_dir = tempfile::tempdir().unwrap();
+    let fake = fake_dir.path().join("fake.jsonl");
     let held = json!({text.as_str().unwrap(): "Hold"});
     let real = transcript_as(r.path(), &input, true, held.clone(), "s");
     std::fs::copy(real.as_str().unwrap(), &fake).unwrap();

@@ -33,7 +33,7 @@ fn bodies(fake: &FakeGithub, issue: u64) -> Vec<String> {
 }
 
 fn lines_file(name: &str, text: &str) -> String {
-    let path = std::env::temp_dir().join(format!("bosun-handoff-{}-{name}", std::process::id()));
+    let path = common::scratch_dir().join(name);
     std::fs::write(&path, text).unwrap();
     path.to_string_lossy().into_owned()
 }
