@@ -18,7 +18,7 @@ use std::time::Instant;
 
 use serde_json::{Value, json};
 
-use crate::config::Stack;
+use crate::config::{DepsMode, Stack};
 use crate::output::{BosunError, CmdResult, Outcome};
 use packages::Affected;
 use profile::{Gate, Profile, WhenNoPackage};
@@ -425,7 +425,16 @@ fn execute(
         argv
     };
 
-    let mut result = spawn(&argv, &dir);
+    let report = req.gate == "deps" && stack.deps == DepsMode::Report;
+    let mut captured = String::new();
+    let mut result = if report {
+        spawn_capture(&argv, &dir).map(|(s, secs, out)| {
+            captured = out;
+            (s, secs)
+        })
+    } else {
+        spawn(&argv, &dir)
+    };
     // nextest never runs doctests: `cargo test --doc` closes that gap, for the affected packages
     // that have a library target (`--doc` exits 101 on a bin-only package).
     if swapped && matches!(result, Ok((0, _))) {
@@ -449,7 +458,7 @@ fn execute(
         let _ = std::fs::remove_file(d);
     }
     let (status, secs) = result?;
-    Ok(json!({
+    let mut run = json!({
         "gate": req.gate,
         "stack": stack.path,
         "command": argv,
@@ -458,7 +467,34 @@ fn execute(
         "secs": secs,
         "over_budget": secs > gate.budget() as f64,
         "skipped": false,
-    }))
+    });
+    if report {
+        let count = if status == 0 {
+            0
+        } else {
+            advisory_count(&captured)
+        };
+        let highest = if count == 0 {
+            Value::Null
+        } else {
+            json!(highest_severity(&captured))
+        };
+        run["advisories"] = json!({
+            "count": count,
+            "highest_severity": highest,
+            "command": argv,
+            "exit_status": status,
+        });
+        if status != 0 {
+            run["exit_status"] = json!(0);
+            run["warnings"] = json!([format!(
+                "deps gate in report mode: `{}` exited {status} ({count} advisories); not enforced for stack {}, fix them or set deps = \"enforce\"",
+                argv.join(" "),
+                stack.path
+            )]);
+        }
+    }
+    Ok(run)
 }
 
 /// Workspace packages with a library target (`lib`, `rlib` or `proc-macro`).
@@ -531,9 +567,79 @@ fn spawn(argv: &[String], dir: &Path) -> Result<(i64, f64), BosunError> {
     Ok((status.code().map_or(-1, i64::from), secs))
 }
 
+/// Like [`spawn`], but the output is also captured (and still echoed to stderr).
+fn spawn_capture(argv: &[String], dir: &Path) -> Result<(i64, f64, String), BosunError> {
+    let program = argv.first().ok_or_else(|| {
+        BosunError::error(
+            "the gate command is empty",
+            "set `cmd` in the profile gate to a program and its arguments",
+        )
+    })?;
+    let start = Instant::now();
+    let out = cmd(program)
+        .args(&argv[1..])
+        .current_dir(dir)
+        .env_remove("GITHUB_TOKEN")
+        .env_remove("GH_TOKEN")
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| {
+            BosunError::error(
+                format!("cannot run `{program}`: {e}"),
+                format!("install `{program}` and make sure it is on PATH"),
+            )
+        })?;
+    let text = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    eprint!("{text}");
+    let secs = (start.elapsed().as_secs_f64() * 1000.0).round() / 1000.0;
+    Ok((out.status.code().map_or(-1, i64::from), secs, text))
+}
+
+/// Advisories in an audit's output: `N vulnerabilities found` (pnpm, npm), else the number of
+/// `error[...]` lines (cargo-deny), else 1 (the command failed).
+fn advisory_count(out: &str) -> u64 {
+    for line in out.lines() {
+        let mut w = line.split_whitespace();
+        if let (Some(n), Some(v)) = (w.next(), w.next())
+            && let Ok(n) = n.parse::<u64>()
+            && v.starts_with("vulnerabilit")
+        {
+            return n;
+        }
+    }
+    let n = out.lines().filter(|l| l.starts_with("error[")).count() as u64;
+    n.max(1)
+}
+
+/// The highest severity word in the output (the `Severity:` summary line when there is one).
+fn highest_severity(out: &str) -> &'static str {
+    let scope = out
+        .lines()
+        .find(|l| l.trim_start().starts_with("Severity:"))
+        .unwrap_or(out)
+        .to_lowercase();
+    ["critical", "high", "moderate", "medium", "low"]
+        .into_iter()
+        .find(|s| scope.contains(s))
+        .unwrap_or("unknown")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audit_output_is_summarised() {
+        let o = "3 vulnerabilities found\nSeverity: 1 low | 2 high\n";
+        assert_eq!(advisory_count(o), 3);
+        assert_eq!(highest_severity(o), "high");
+        assert_eq!(advisory_count("boom"), 1);
+        assert_eq!(highest_severity("boom"), "unknown");
+    }
 
     #[test]
     fn stack_paths_are_normalised() {

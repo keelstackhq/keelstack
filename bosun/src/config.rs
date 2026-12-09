@@ -216,6 +216,39 @@ impl Default for Config {
 pub struct Stack {
     pub path: String,
     pub profile: String,
+    /// `deps = "enforce"` (default) fails the deps gate on advisories; `"report"` runs the same
+    /// command, passes, and returns the advisories as data plus one warning (for a stack whose CI
+    /// does not enforce the audit). Release ordering: a pinned release rejects unknown keys, so
+    /// set it only once `.bosun/version` pins a bosun that reads it.
+    #[serde(
+        deserialize_with = "deps_mode",
+        skip_serializing_if = "DepsMode::is_enforce"
+    )]
+    pub deps: DepsMode,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum DepsMode {
+    #[default]
+    Enforce,
+    Report,
+}
+
+impl DepsMode {
+    pub fn is_enforce(&self) -> bool {
+        *self == DepsMode::Enforce
+    }
+}
+
+fn deps_mode<'de, D: serde::Deserializer<'de>>(d: D) -> Result<DepsMode, D::Error> {
+    match String::deserialize(d)?.as_str() {
+        "enforce" => Ok(DepsMode::Enforce),
+        "report" => Ok(DepsMode::Report),
+        other => Err(serde::de::Error::custom(format!(
+            "unknown deps mode `{other}`: use \"enforce\" or \"report\"; set `deps` only once `.bosun/version` pins a bosun that reads it (a pinned release rejects unknown keys)"
+        ))),
+    }
 }
 
 impl Default for Stack {
@@ -223,6 +256,7 @@ impl Default for Stack {
         Stack {
             path: ".".into(),
             profile: "rust".into(),
+            deps: DepsMode::Enforce,
         }
     }
 }

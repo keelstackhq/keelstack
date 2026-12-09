@@ -165,7 +165,7 @@ release = {comment_id: int, issue: int, state: str};
 spawn = {checks_passed?: int, epic?: int, model?: str, child?: str, from?: str, root?: str,
     environment_id?: str | null, handoff?: int, relay_waves?: int, then?: str, thread_ts?: str,
     intake?: int, warning?: str, budget_feature?: {..}};
-gate = {gate?: str, stack?: str | null, command?: [str], packages?: [str], exit_status?: int,
+gate = {warnings?: [str], advisories?: {count: int, highest_severity: str | null, command: [str], exit_status: int}, gate?: str, stack?: str | null, command?: [str], packages?: [str], exit_status?: int,
     secs?: num, over_budget?: bool, skipped?: bool, reason?: str, stamp?: str | null,
     uncommitted?: [str], files?: [str], findings?: [any], base?: str, files_checked?: int,
     integrity?: str, head_sha?: str, main_red?: int | null, mainfix?: bool, red_folders?: [str], blocked_touched?: [str], pass?: bool, pr?: int,
@@ -176,7 +176,7 @@ gate = {gate?: str, stack?: str | null, command?: [str], packages?: [str], exit_
     run_id?: int, conclusion?: str, check_run_id?: int,
     ci?: {base: str, event: str, provider: str}, runs?: [{gate: str, stack: str | null,
     command: [str], packages: [str], exit_status: int, secs: num, over_budget: bool,
-    skipped: bool}]};
+    skipped: bool, warnings?: [str], advisories?: {count: int, highest_severity: str | null, command: [str], exit_status: int}}]};
 review-loop = {max: int, prs: [{pr: int, head_sha: str, step: str, rounds: int, findings: [{..}], reasons: [str],
     reason: str | null}]}
     | {pr: int, head_sha: str, step: str, rounds: int, max: int, findings: [{..}], reasons: [str], reason: str | null};
