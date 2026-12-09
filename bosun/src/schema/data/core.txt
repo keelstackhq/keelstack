@@ -26,7 +26,7 @@ review-pack = {pr: int, not_shown: [str], tasks: [{..}], unsized_tasks: [int], t
     delta_not_in_pr_count: int, drift: {actual: int, planned: int} | null, files: [{filename: str,
     status: str, additions: int, deletions: int, patch: str | null}], instructions: str,
     review_md: str | null, lessons: [str], ucs: [str], untrusted: [str], task: {..} | null,
-    bundle_tasks: [{..}], note?: str, required_checks: [{context: str, state: str}] | null,
+    bundle_tasks: [{..}], followups: [{id: str, pr: int | null, text: str}], followups_more: int, note?: str, required_checks: [{context: str, state: str}] | null,
     gate_stamps: {tree: str, present: [str], missing: [str]} | null, chunk_count: int,
     verdict_skeleton: {pr: int, head_sha: str, verdict: str, confidence: num, findings: [any],
     lessons_hit: [str], escalate_risk: bool, chunks_reviewed: [int]}};
@@ -40,7 +40,8 @@ answer = {issue: int, comment_id?: int, state?: str, ask?: int, key_id?: str, mo
 lesson add = {id?: str, issue?: int, count?: int, global_count?: int, dup?: str, upstream?: bool};
 lesson hit = {id: str, hits: int, comment_id: int | null};
 followups add = {pr: int, issue: int | null, created: bool, duplicates?: [int], added: int, skipped: int, items: [str]};
-followups list = {issue: int | null, open: int, ticked: int, items: [{text: str, pr: int | null}]};
+followups list = {issue: int | null, open: int, ticked: int, items: [{id: str, text: str, pr: int | null, path: str | null}]};
+followups done = {issue: int, id: str, pr: int | null, changed: bool};
 lesson capture = {issue: int, kind: str, signature: str, created: bool, reopened: bool, hits: int};
 lesson triage = {issue: int, as: str, lesson?: str, process_red?: int, task?: int};
 doctor = {offline: bool, missing: int, items_ok?: int, summary?: bool, items: [{step: int, name: str, status: str, detail: str,

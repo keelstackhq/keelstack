@@ -1,0 +1,1 @@
+- bosun: `followups list --area <folder>` and `followups done <id> [--pr N]` (items carry a stable id and path); the review pack lists the open follow-ups of the changed areas (`followups`, `followups_more`) and its final-message instruction matches the reviewer agent.
