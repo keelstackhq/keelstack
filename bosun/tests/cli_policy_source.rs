@@ -35,7 +35,8 @@ fn sign(config: &str, now: &str) -> (i32, Value) {
     fake.content(".bosun/bosun.toml", MAIN, config);
     let patch = "@@ -0,0 +1,1 @@\n+x";
     fake.pull_file(1, ".claude/settings.json", "modified", 1, 0, Some(patch));
-    let dir = tempfile::tempdir().unwrap().keep();
+    let _guard = tempfile::tempdir().unwrap();
+    let dir = _guard.path().to_path_buf();
     std::fs::write(dir.join("key.pem"), pem).unwrap();
     let out = bosun()
         .env("BOSUN_GITHUB_API", fake.url())

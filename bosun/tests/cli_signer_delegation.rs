@@ -42,11 +42,12 @@ fn config(delegation: bool) -> String {
     c
 }
 
-fn checkout(cfg: &str) -> std::path::PathBuf {
-    let dir = tempfile::tempdir().unwrap().keep();
+fn checkout(cfg: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+    let guard = tempfile::tempdir().unwrap();
+    let dir = guard.path().to_path_buf();
     std::fs::create_dir_all(dir.join(".bosun")).unwrap();
     std::fs::write(dir.join(".bosun/bosun.toml"), cfg).unwrap();
-    dir
+    (guard, dir)
 }
 
 /// PR 1 at HEAD changing `file` (closes task 7, leased by `session_w`), a green gate-App
@@ -107,10 +108,11 @@ fn pr(k: &Key, cfg: &str, file: &str) -> FakeGithub {
 }
 
 fn sign(fake: &FakeGithub, k: &Key, cfg: &str) -> (i32, Value) {
-    let path = tempfile::tempdir().unwrap().keep().join("key.pem");
+    let _guard = tempfile::tempdir().unwrap();
+    let path = _guard.path().join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     let target = format!("1@{HEAD}");
-    let dir = checkout(cfg);
+    let (_checkout_guard, dir) = checkout(cfg);
     let mut args = vec!["-C", dir.to_str().unwrap(), "approve", &target];
     args.extend(["--sign-key", path.to_str().unwrap()]);
     args.extend(AS_SIGNER);

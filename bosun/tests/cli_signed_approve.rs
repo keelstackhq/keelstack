@@ -207,11 +207,12 @@ fn the_owner_comment_path_is_unchanged() {
     assert_eq!(v["data"]["approved_by"], "ada");
 }
 
-fn key_file() -> std::path::PathBuf {
-    let dir = tempfile::tempdir().unwrap().keep();
+fn key_file() -> (tempfile::TempDir, std::path::PathBuf) {
+    let guard = tempfile::tempdir().unwrap();
+    let dir = guard.path().to_path_buf();
     let path = dir.join("key.pem");
     std::fs::write(&path, common::TEST_ED25519_PEM).unwrap();
-    path
+    (guard, path)
 }
 
 fn sign_cmd(fake: &FakeGithub, cloud: bool) -> assert_cmd::Command {
@@ -226,7 +227,7 @@ fn sign_cmd(fake: &FakeGithub, cloud: bool) -> assert_cmd::Command {
 #[test]
 fn approve_sign_key_print_matches_openssl_and_posts_nothing() {
     let fake = high_pr();
-    let key = key_file();
+    let (_key_guard, key) = key_file();
     let out = sign_cmd(&fake, true)
         .args(["approve", &format!("1@{HEAD}"), "--print", "--sign-key"])
         .arg(&key)
@@ -250,7 +251,7 @@ fn approve_sign_key_print_matches_openssl_and_posts_nothing() {
 #[test]
 fn approve_sign_key_posts_in_the_cloud_and_risk_check_accepts_it() {
     let fake = high_pr();
-    let key = key_file();
+    let (_key_guard, key) = key_file();
     let out = sign_cmd(&fake, true)
         .args(["approve", &format!("1@{HEAD}"), "--sign-key"])
         .arg(&key)
@@ -293,9 +294,10 @@ fn approve_sign_key_errors() {
 
     // The key is not enrolled on main: refused before posting.
     fake.content(".bosun/approvers.toml", MAIN, &approvers(&[("k2", PUB2)]));
+    let (_key_guard, key) = key_file();
     let out = sign_cmd(&fake, false)
         .args(["approve", &format!("1@{HEAD}"), "--sign-key"])
-        .arg(key_file())
+        .arg(&key)
         .output()
         .unwrap();
     let v = one_object(&out.stdout);
@@ -360,7 +362,7 @@ fn signed_approvals_need_owners_on_the_base() {
 #[test]
 fn the_signer_needs_a_pinned_head_https_and_no_halt() {
     let fake = high_pr();
-    let key = key_file();
+    let (_key_guard, key) = key_file();
     let sign = |args: &[&str], api: Option<&str>| {
         let mut cmd = sign_cmd(&fake, true);
         if let Some(api) = api {

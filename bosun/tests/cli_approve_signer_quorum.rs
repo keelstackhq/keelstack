@@ -38,11 +38,12 @@ fn config(policy: &str, signer: bool) -> String {
     c
 }
 
-fn checkout() -> std::path::PathBuf {
-    let dir = tempfile::tempdir().unwrap().keep();
+fn checkout() -> (tempfile::TempDir, std::path::PathBuf) {
+    let guard = tempfile::tempdir().unwrap();
+    let dir = guard.path().to_path_buf();
     std::fs::create_dir_all(dir.join(".bosun")).unwrap();
     std::fs::write(dir.join(".bosun/bosun.toml"), config("quorum", true)).unwrap();
-    dir
+    (guard, dir)
 }
 
 /// PR 1 by `octocat` at HEAD changing `src/a.rs` (closes task 7, leased by `session_w`), a green
@@ -99,10 +100,11 @@ fn pr(k: &Key, base: &str, main: &str, reviewers: &[&str]) -> FakeGithub {
 }
 
 fn sign(fake: &FakeGithub, k: &Key) -> (i32, Value) {
-    let path = tempfile::tempdir().unwrap().keep().join("key.pem");
+    let _guard = tempfile::tempdir().unwrap();
+    let path = _guard.path().join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     let target = format!("1@{HEAD}");
-    let dir = checkout();
+    let (_checkout_guard, dir) = checkout();
     let mut args = vec!["-C", dir.to_str().unwrap(), "approve", &target];
     args.extend(["--sign-key", path.to_str().unwrap()]);
     args.extend(AS_SIGNER);

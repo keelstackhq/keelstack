@@ -1112,7 +1112,8 @@ fn profile(fmt: &str, lint: &str) -> String {
 /// Gates execute the head's code, so they run last: an unapproved high-risk PR never reaches them.
 #[test]
 fn merge_runs_no_gate_before_the_owner_approves() {
-    let marker = tempfile::tempdir().unwrap().keep().join("ran");
+    let _guard = tempfile::tempdir().unwrap();
+    let marker = _guard.path().join("ran");
     let (fake, dir) = setup(true, Some(NO_CI));
     fake.content(
         ".bosun/profiles/rust.toml",

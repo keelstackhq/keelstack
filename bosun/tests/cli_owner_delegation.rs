@@ -104,7 +104,8 @@ fn description(fake: &FakeGithub) -> String {
 }
 
 fn sign(fake: &FakeGithub, k: &Key) -> (i32, Value) {
-    let dir = tempfile::tempdir().unwrap().keep();
+    let _guard = tempfile::tempdir().unwrap();
+    let dir = _guard.path().to_path_buf();
     let path = dir.join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     let out = bosun()
@@ -268,7 +269,8 @@ fn the_setting_needs_the_quorum_policy_and_the_value_all() {
 }
 
 fn sign_plain(fake: &FakeGithub, k: &Key) -> (i32, Value) {
-    let dir = tempfile::tempdir().unwrap().keep();
+    let _guard = tempfile::tempdir().unwrap();
+    let dir = _guard.path().to_path_buf();
     let path = dir.join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     let out = bosun()
