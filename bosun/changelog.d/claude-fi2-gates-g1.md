@@ -1,1 +1,0 @@
-- `bosun gate --set fmt,lint,test` (or `ready`) runs the gates in order, stops at the first failure and skips a gate whose stamp is valid for the tree (not in CI, with `--base` or `--all`).

@@ -1,1 +1,0 @@
-- `[[stack]] deps = "report"` makes the deps gate pass and report advisories (count, highest severity, command) as data and a warning, for stacks whose CI does not enforce the audit; the default `enforce` is unchanged.
