@@ -1,16 +1,15 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { renderNew } from "../scripts/render.mjs";
-import { REAL_TEMPLATE, renderCombo } from "./helpers.mjs";
+import { REAL_TEMPLATE, renderCombo, mkTmp } from "./helpers.mjs";
 
 const RUST = fileURLToPath(new URL("../template-rust", import.meta.url));
 const read = (dir, rel) => readFile(join(dir, rel), "utf8");
 async function renderRust(pieces) {
-  const dir = join(await mkdtemp(join(tmpdir(), "hull-rust-")), "out");
+  const dir = join(mkTmp("hull-rust-"), "out");
   await renderNew({ template: RUST, out: dir, pieces, vars: {} });
   return dir;
 }
@@ -85,7 +84,9 @@ test("no template ships .cargo/config.toml (no linker or rustc-wrapper imposed)"
     await assert.rejects(read(d, ".cargo/config.toml"), { code: "ENOENT" });
   }
   for (const tpl of [REAL_TEMPLATE, RUST]) {
-    await assert.rejects(read(tpl, "pieces/base/files/.cargo/config.toml"), { code: "ENOENT" });
+    await assert.rejects(read(tpl, "pieces/base/files/.cargo/config.toml"), {
+      code: "ENOENT",
+    });
   }
 });
 

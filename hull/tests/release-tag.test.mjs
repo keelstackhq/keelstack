@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -12,6 +11,7 @@ import {
   previousTag,
   releaseTag,
 } from "../scripts/release-tag.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const SHA = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -57,10 +57,18 @@ test("releaseTag creates a missing tag", () => {
 
 test("releaseTag releases nothing when the tag exists elsewhere or on a first attempt", () => {
   const elsewhere = line(OTHER, "refs/tags/v0.4.0");
-  assert.deepEqual(releaseTag({ version: "0.4.0", remoteTags: elsewhere, sha: SHA, attempt: 2 }), {
-    tag: "",
-    create: false,
-  });
+  assert.deepEqual(
+    releaseTag({
+      version: "0.4.0",
+      remoteTags: elsewhere,
+      sha: SHA,
+      attempt: 2,
+    }),
+    {
+      tag: "",
+      create: false,
+    },
+  );
   const here = line(SHA, "refs/tags/v0.4.0");
   assert.deepEqual(releaseTag({ version: "0.4.0", remoteTags: here, sha: SHA }), {
     tag: "",
@@ -125,7 +133,7 @@ test("the real CHANGELOG.md parses", async () => {
 const SCRIPT = fileURLToPath(new URL("../scripts/release-tag.mjs", import.meta.url));
 
 test("CLI: an unreleased top heading writes release=false and an empty tag", () => {
-  const dir = mkdtempSync(join(tmpdir(), "release-tag-"));
+  const dir = mkTmp("release-tag-");
   const changelog = join(dir, "CHANGELOG.md");
   const out = join(dir, "out");
   writeFileSync(changelog, "# Changelog\n\n## v9.9.9 — unreleased\n\n- wip\n");
@@ -143,7 +151,7 @@ test("CLI: an unreleased top heading writes release=false and an empty tag", () 
 });
 
 test("CLI: --notes prints the top section and a malformed heading exits 1", () => {
-  const dir = mkdtempSync(join(tmpdir(), "release-tag-"));
+  const dir = mkTmp("release-tag-");
   const changelog = join(dir, "CHANGELOG.md");
   writeFileSync(
     changelog,
@@ -155,13 +163,15 @@ test("CLI: --notes prints the top section and a malformed heading exits 1", () =
   assert.equal(notes.status, 0, notes.stderr);
   assert.equal(notes.stdout, "- one\n");
   writeFileSync(changelog, "# Changelog\n\n## v1.0.0 — soon\n");
-  const bad = spawnSync("node", [SCRIPT, "--changelog", changelog], { encoding: "utf8" });
+  const bad = spawnSync("node", [SCRIPT, "--changelog", changelog], {
+    encoding: "utf8",
+  });
   assert.equal(bad.status, 1);
   assert.match(bad.stderr, /^release-tag: /);
 });
 
 function fakeRoot(marked) {
-  const root = mkdtempSync(join(tmpdir(), "release-pins-"));
+  const root = mkTmp("release-pins-");
   mkdirSync(join(root, "template/pieces/x"), { recursive: true });
   mkdirSync(join(root, "rigging"));
   mkdirSync(join(root, "template-rust"));
@@ -179,7 +189,7 @@ test("pendingReleasePins finds the marker and a clean tree has none", () => {
 });
 
 test("CLI: a would-release run with a marker exits 1; --notes does not scan", () => {
-  const dir = mkdtempSync(join(tmpdir(), "release-tag-"));
+  const dir = mkTmp("release-tag-");
   const changelog = join(dir, "CHANGELOG.md");
   writeFileSync(changelog, "# Changelog\n\n## v9.9.9 — 2026-10-26\n\n- x\n");
   const remote = join(dir, "remote.git");
@@ -211,7 +221,7 @@ test("pendingReleasePins: loose marker spellings and the @<sha> placeholder are 
 });
 
 test("pendingReleasePins throws when any of template/, template-rust/, rigging/ is missing", () => {
-  assert.throws(() => pendingReleasePins(mkdtempSync(join(tmpdir(), "no-template-"))), /template/);
+  assert.throws(() => pendingReleasePins(mkTmp("no-template-")), /template/);
   for (const d of ["template", "template-rust", "rigging"]) {
     const root = fakeRoot(false);
     rmSync(join(root, d), { recursive: true, force: true });
@@ -220,7 +230,7 @@ test("pendingReleasePins throws when any of template/, template-rust/, rigging/ 
 });
 
 test("CLI: a re-run on the tagged commit with a marker exits 1", () => {
-  const dir = mkdtempSync(join(tmpdir(), "release-tag-"));
+  const dir = mkTmp("release-tag-");
   const changelog = join(dir, "CHANGELOG.md");
   writeFileSync(changelog, "# Changelog\n\n## v9.9.9 — 2026-10-26\n\n- x\n");
   const remote = join(dir, "remote.git");
@@ -247,7 +257,12 @@ test("CLI: a re-run on the tagged commit with a marker exits 1", () => {
   const r = spawnSync("node", [SCRIPT, "--changelog", changelog, "--root", fakeRoot(true)], {
     cwd: dir,
     encoding: "utf8",
-    env: { ...process.env, GITHUB_OUTPUT: "", GITHUB_SHA: sha, GITHUB_RUN_ATTEMPT: "2" },
+    env: {
+      ...process.env,
+      GITHUB_OUTPUT: "",
+      GITHUB_SHA: sha,
+      GITHUB_RUN_ATTEMPT: "2",
+    },
   });
   assert.match(r.stderr, /template\/pieces\/x\/w\.yml/);
   assert.equal(r.status, 1);

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { chmod, copyFile, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, copyFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "smol-toml";
 import YAML from "yaml";
+import { mkTmp } from "./helpers.mjs";
 
 const root = (t) => fileURLToPath(new URL(`../${t}/pieces/base/`, import.meta.url));
 
@@ -65,7 +65,7 @@ async function runDetect(hoistVersion, stub) {
   const base = root("template-rust");
   const wf = YAML.parse(await readFile(`${base}files/.github/workflows/release.yml`, "utf8"));
   const script = wf.jobs.detect.steps.find((s) => s.id === "detect").run;
-  const d = await mkdtemp(join(tmpdir(), "hull-detect-"));
+  const d = mkTmp("hull-detect-");
   await mkdir(join(d, ".github/scripts"), { recursive: true });
   await mkdir(join(d, "bin"));
   await mkdir(join(d, "crates/app/src"), { recursive: true });

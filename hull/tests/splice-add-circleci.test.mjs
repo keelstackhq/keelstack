@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { git, snapshotTemplate, spliceNewArgs } from "../scripts/lib/splice.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 // Contract rule 9.27 (splice >= 0.3.0): an empty re-render removes an owned/shared file, so
 // `splice add circleci-only` on an existing repo deletes the GitHub CI workflow.
@@ -31,7 +31,7 @@ const CI = ".github/workflows/ci.yml";
 const run = (cwd, ...args) => spawnSync(BIN, args, { cwd, encoding: "utf8" });
 
 async function switchToCircleciOnly(t, template, pieces, vars) {
-  const root = await mkdtemp(join(tmpdir(), "hull-add-circleci-"));
+  const root = mkTmp("hull-add-circleci-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = await snapshotTemplate(join(HULL, template), root);
   const app = join(root, "app");

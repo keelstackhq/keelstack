@@ -11,9 +11,7 @@ import {
   readdirSync,
   writeFileSync,
 } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -22,6 +20,7 @@ import YAML from "yaml";
 import { comboTemplate, loadCombos } from "../scripts/lib/combos.mjs";
 import { renderNew } from "../scripts/render.mjs";
 import { check as ciMinutes } from "./ci-minutes-gate.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const HULL = fileURLToPath(new URL("..", import.meta.url));
 const SCHEMA = JSON.parse(
@@ -30,7 +29,7 @@ const SCHEMA = JSON.parse(
 const { vars: VARS, combos: COMBOS } = loadCombos();
 
 async function render(combo) {
-  const dir = join(await mkdtemp(join(tmpdir(), "hull-system-")), "out");
+  const dir = join(mkTmp("hull-system-"), "out");
   const vars = { ...(combo.vars ?? VARS) };
   if (combo.pieces.includes("secrets")) vars.context_prefix ??= "hullci";
   const result = await renderNew({
@@ -85,9 +84,18 @@ test("the schema validator catches an unknown key, a bad enum and a missing fiel
   const ok = { version: 1, system: { name: "a/b", owner: "x" } };
   assert.deepEqual(validate(SCHEMA, ok), []);
   assert.ok(validate(SCHEMA, { ...ok, extra: 1 }).length);
-  const bad = { ...ok, credential: [{ id: "a", provider: "p", kind: "pat", role: "r" }] };
+  const bad = {
+    ...ok,
+    credential: [{ id: "a", provider: "p", kind: "pat", role: "r" }],
+  };
   assert.ok(validate(SCHEMA, bad).length);
-  const store = { id: "a", provider: "p", kind: "other", role: "r", storage: [{ kind: "sops" }] };
+  const store = {
+    id: "a",
+    provider: "p",
+    kind: "other",
+    role: "r",
+    storage: [{ kind: "sops" }],
+  };
   assert.equal(validate(SCHEMA, { ...ok, credential: [store] }).length, 2); // no key, no path
 });
 
@@ -307,7 +315,10 @@ test("system-check.yml: the root workflow behaves the same (title, label, concur
   assert.deepEqual(root.jobs.check.permissions, tpl.jobs.check.permissions);
   const norm = (job) => ({
     ...job,
-    steps: job.steps.map(({ uses, ...s }) => ({ ...s, uses: uses?.split("@")[0] })),
+    steps: job.steps.map(({ uses, ...s }) => ({
+      ...s,
+      uses: uses?.split("@")[0],
+    })),
   });
   assert.deepEqual(norm(root.jobs.report), norm(tpl.jobs.report));
 });
@@ -332,7 +343,7 @@ test("system-check.yml: every action pinned to a SHA another template workflow a
 // Run a report-job step with a fake `gh` that logs its calls and keeps each --body-file.
 const reportStep = (name) => YAML.parse(wfText).jobs.report.steps.find((s) => s.name === name);
 function runStep(name, { env = {}, live, issues = [] }) {
-  const dir = join(mkdtempSyncish(), "run");
+  const dir = join(mkScratch(), "run");
   mkdirSync(join(dir, "bin"), { recursive: true });
   mkdirSync(join(dir, "system-check"), { recursive: true });
   if (live !== undefined)
@@ -372,11 +383,8 @@ if [ "$1 $2" = "issue list" ]; then cat "${dir}/issues.json"; fi
   const read = (f) => (existsSync(join(dir, f)) ? readFileSync(join(dir, f), "utf8") : "");
   return { ...r, log: read("gh.log"), body: read("body.md") };
 }
-let tmpCount = 0;
-function mkdtempSyncish() {
-  const d = join(tmpdir(), `hull-syscheck-${process.pid}-${tmpCount++}`);
-  mkdirSync(d, { recursive: true });
-  return d;
+function mkScratch() {
+  return mkTmp("hull-syscheck-");
 }
 const UPDATE = "Update the system-check issue";
 const FAIL = "Fail on drift or a broken file";
@@ -400,7 +408,10 @@ const drift = {
 const okItem = { ...drift, kind: "credential", action: "ok", reason: "fine" };
 
 test("system-check report: drift creates the labelled issue with the findings only", () => {
-  const r = runStep(UPDATE, { env: { EXIT: "1", OFFLINE: "1" }, live: report([drift, okItem]) });
+  const r = runStep(UPDATE, {
+    env: { EXIT: "1", OFFLINE: "1" },
+    live: report([drift, okItem]),
+  });
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.log, /^label create system-check --color fbca04 /m);
   assert.match(
@@ -414,11 +425,22 @@ test("system-check report: drift creates the labelled issue with the findings on
 test("system-check report: neutralizes @mentions and backticks, keeps only plain https step urls", () => {
   const evil = { ...drift, key: "@org/team", reason: "x `rm` | y\nz @someone" };
   const steps = [
-    { id: "a", title: "Rotate @admin", url: "https://dash.cloudflare.com/profile/api-tokens" },
+    {
+      id: "a",
+      title: "Rotate @admin",
+      url: "https://dash.cloudflare.com/profile/api-tokens",
+    },
     { id: "b", title: "Bad", url: "javascript:alert(1)" },
-    { id: "c", title: "Sneaky", url: "https://x.example/) [click](https://evil" },
+    {
+      id: "c",
+      title: "Sneaky",
+      url: "https://x.example/) [click](https://evil",
+    },
   ];
-  const r = runStep(UPDATE, { env: { EXIT: "2", OFFLINE: "2" }, live: report([evil], steps) });
+  const r = runStep(UPDATE, {
+    env: { EXIT: "2", OFFLINE: "2" },
+    live: report([evil], steps),
+  });
   assert.equal(r.status, 0, r.stderr);
   assert.doesNotMatch(r.body, /(^|[^​])@(org|someone|admin)/);
   assert.match(r.body, /@​org/);
@@ -439,13 +461,24 @@ test("system-check report: updates the lowest open issue, closes it when clean, 
     { number: 2, title: "other" },
     { number: 4, title: TITLE },
   ];
-  const u = runStep(UPDATE, { env: { EXIT: "1", OFFLINE: "1" }, live: report([drift]), issues });
+  const u = runStep(UPDATE, {
+    env: { EXIT: "1", OFFLINE: "1" },
+    live: report([drift]),
+    issues,
+  });
   assert.equal(u.status, 0, u.stderr);
   assert.match(u.log, /^issue edit 4 --title /m);
-  const c = runStep(UPDATE, { env: { EXIT: "0", OFFLINE: "0" }, live: report([okItem]), issues });
+  const c = runStep(UPDATE, {
+    env: { EXIT: "0", OFFLINE: "0" },
+    live: report([okItem]),
+    issues,
+  });
   assert.equal(c.status, 0, c.stderr);
   assert.match(c.log, /^issue close 4 --comment /m);
-  const n = runStep(UPDATE, { env: { EXIT: "0", OFFLINE: "0" }, live: report([]) });
+  const n = runStep(UPDATE, {
+    env: { EXIT: "0", OFFLINE: "0" },
+    live: report([]),
+  });
   assert.equal(n.status, 0, n.stderr);
   assert.doesNotMatch(n.log, /issue (create|edit|close)/);
 });
@@ -464,7 +497,10 @@ test("system-check report: no report or exit 3 still opens the issue; long bodie
     key: `k${i}`,
     reason: "x".repeat(40),
   }));
-  const l = runStep(UPDATE, { env: { EXIT: "1", OFFLINE: "1" }, live: report(many) });
+  const l = runStep(UPDATE, {
+    env: { EXIT: "1", OFFLINE: "1" },
+    live: report(many),
+  });
   assert.equal(l.status, 0, l.stderr);
   assert.ok(Buffer.byteLength(l.body) < 65536, `${Buffer.byteLength(l.body)} bytes`);
   assert.match(l.body, /truncated/);

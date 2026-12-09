@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { loadCombos } from "../scripts/lib/combos.mjs";
-import { REAL_TEMPLATE, lineCount, renderCombo } from "./helpers.mjs";
+import { REAL_TEMPLATE, lineCount, renderCombo, mkTmp } from "./helpers.mjs";
 
 const read = (dir, rel) => readFile(join(dir, rel), "utf8");
 const AGENTS_LIST = [
@@ -167,12 +166,19 @@ test("migration 0.2.1 removes the pre-0.1.0 explorer.md, unedited copies only", 
   assert.equal(hash.stdout.trim(), EXPLORER_BLOB, "the fixture is the copy hull shipped");
   const shipped = readFileSync(fixture, "utf8");
   const runIn = async (content, env = process.env) => {
-    const dir = await mkdtemp(join(tmpdir(), "hull-mig-"));
+    const dir = mkTmp("hull-mig-");
     await mkdir(join(dir, ".claude/agents"), { recursive: true });
     if (content !== undefined) await writeFile(join(dir, ".claude/agents/explorer.md"), content);
-    const r = spawnSync("/bin/sh", ["-c", m.step[0].run], { cwd: dir, encoding: "utf8", env });
+    const r = spawnSync("/bin/sh", ["-c", m.step[0].run], {
+      cwd: dir,
+      encoding: "utf8",
+      env,
+    });
     assert.equal(r.status, 0, r.stdout + r.stderr);
-    return { kept: existsSync(join(dir, ".claude/agents/explorer.md")), stderr: r.stderr };
+    return {
+      kept: existsSync(join(dir, ".claude/agents/explorer.md")),
+      stderr: r.stderr,
+    };
   };
   assert.deepEqual(await runIn(shipped), { kept: false, stderr: "" }, "unedited copy is deleted");
   const edited = await runIn(`${shipped}\nmy note\n`);
@@ -180,7 +186,7 @@ test("migration 0.2.1 removes the pre-0.1.0 explorer.md, unedited copies only", 
   assert.deepEqual(await runIn(undefined), { kept: false, stderr: "" }, "no copy: still succeeds");
   const noGit = await runIn(shipped, {
     ...process.env,
-    PATH: await mkdtemp(join(tmpdir(), "nogit-")),
+    PATH: mkTmp("nogit-"),
   });
   assert.ok(noGit.kept && /cannot check/.test(noGit.stderr), "without git: kept, says why");
 });
@@ -246,7 +252,10 @@ test("every piece id except base, docs, secrets, circleci and circleci-only has 
 test("always-loaded bytes per combo (AGENTS + CLAUDE + project + index) stay under the ceiling", async () => {
   for (const pieces of COMBOS) {
     const { dir } = await renderCombo(pieces, varsFor(pieces));
-    const idx = spawnSync("node", ["scripts/agents-index.mjs"], { cwd: dir, encoding: "utf8" });
+    const idx = spawnSync("node", ["scripts/agents-index.mjs"], {
+      cwd: dir,
+      encoding: "utf8",
+    });
     assert.equal(idx.status, 0, `${pieces}: ${idx.stderr}`);
     let bytes = 0;
     for (const f of ["AGENTS.md", "CLAUDE.md", "docs/agents/project.md", "docs/agents/index.md"]) {
@@ -305,7 +314,9 @@ test("docs-lookup skill absent without docs piece", async () => {
 test("hook scripts pass bash -n", async () => {
   const { dir } = await renderCombo(["base"]);
   for (const f of ["hooks/session-start.sh", "hooks/stop-checks.sh", "statusline.sh"]) {
-    const r = spawnSync("bash", ["-n", join(dir, ".claude", f)], { encoding: "utf8" });
+    const r = spawnSync("bash", ["-n", join(dir, ".claude", f)], {
+      encoding: "utf8",
+    });
     assert.equal(r.status, 0, `${f}: ${r.stderr}`);
   }
 });
@@ -346,7 +357,7 @@ test("session-start exits 0 even when pnpm is missing", async () => {
 
 test("session-start finishes a pinned pnpm whose install.js was skipped (placeholder bins only)", async () => {
   const { dir } = await renderCombo(["base"]);
-  const home = await mkdtemp(join(tmpdir(), "hull-pnpm-home-"));
+  const home = mkTmp("hull-pnpm-home-");
   const bin = join(home, "fake-bin");
   await mkdir(bin);
   await writeFile(join(bin, "pnpm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -364,7 +375,11 @@ test("session-start finishes a pinned pnpm whose install.js was skipped (placeho
   const native = await tool("12.0.0", "\x7fELF native binary stand-in");
   const r = spawnSync("/bin/bash", [join(dir, ".claude/hooks/session-start.sh")], {
     cwd: dir,
-    env: { PATH: `${bin}:${process.env.PATH}`, PNPM_HOME: home, CLAUDE_PROJECT_DIR: dir },
+    env: {
+      PATH: `${bin}:${process.env.PATH}`,
+      PNPM_HOME: home,
+      CLAUDE_PROJECT_DIR: dir,
+    },
     encoding: "utf8",
   });
   assert.equal(r.status, 0);
@@ -375,7 +390,7 @@ test("session-start finishes a pinned pnpm whose install.js was skipped (placeho
 
 test("session-start looks for pinned pnpm tools under XDG_DATA_HOME when PNPM_HOME is unset", async () => {
   const { dir } = await renderCombo(["base"]);
-  const xdg = await mkdtemp(join(tmpdir(), "hull-xdg-"));
+  const xdg = mkTmp("hull-xdg-");
   const bin = join(xdg, "fake-bin");
   await mkdir(bin);
   await writeFile(join(bin, "pnpm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
@@ -480,9 +495,11 @@ test("rendered .gitignore keeps secrets out but .env.example in", async () => {
 test("statusline without jq does not fabricate model or cost", async () => {
   const { dir } = await renderCombo(["base"]);
   // A PATH with the basic tools but no jq.
-  const bin = await mkdtemp(join(tmpdir(), "hull-bin-"));
+  const bin = mkTmp("hull-bin-");
   for (const t of ["sed", "head", "cat", "cut"]) {
-    const found = spawnSync("sh", ["-c", `command -v ${t}`], { encoding: "utf8" }).stdout.trim();
+    const found = spawnSync("sh", ["-c", `command -v ${t}`], {
+      encoding: "utf8",
+    }).stdout.trim();
     await symlink(found, join(bin, t));
   }
   const r = spawnSync("/bin/bash", [join(dir, ".claude/statusline.sh")], {

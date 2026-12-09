@@ -50,9 +50,15 @@ test("advisories.yml: weekly schedule, default-branch gate, least privilege, one
   assert.equal(wf.on.schedule.length, 1);
   assert.match(wf.on.schedule[0].cron, /^([1-9]\d?) \d+ \* \* \d$/);
   assert.ok("workflow_dispatch" in wf.on);
-  assert.deepEqual(wf.concurrency, { group: "advisories", "cancel-in-progress": true });
+  assert.deepEqual(wf.concurrency, {
+    group: "advisories",
+    "cancel-in-progress": true,
+  });
   assert.deepEqual(Object.keys(wf.jobs), ["scan"]);
-  assert.deepEqual(wf.jobs.scan.permissions, { contents: "read", issues: "write" });
+  assert.deepEqual(wf.jobs.scan.permissions, {
+    contents: "read",
+    issues: "write",
+  });
   assert.match(wf.jobs.scan.if, /default_branch/);
   assert.ok(!/secrets\./.test(wfText));
   assert.deepEqual(check(wfText), []);

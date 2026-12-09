@@ -42,7 +42,11 @@ test("catalog pins exact versions from the spec", async () => {
   // Young pins go here as exact name@version entries (never ranges), dropped once 3 days old.
   for (const e of ws.minimumReleaseAgeExclude ?? []) assert.match(e, /^.+@\d+\.\d+\.\d+$/, e);
   assert.equal(ws.minimumReleaseAgeExclude, undefined, "no young pins today");
-  assert.deepEqual(ws.allowBuilds, { esbuild: true, workerd: true, sharp: true });
+  assert.deepEqual(ws.allowBuilds, {
+    esbuild: true,
+    workerd: true,
+    sharp: true,
+  });
   assert.equal(ws.peerDependencyRules.allowedVersions["storybook>vite-plus"], "1");
   assert.equal(ws.peerDependencyRules.allowedVersions.vite, "1");
 });
@@ -68,7 +72,11 @@ test("docs piece adds docspack to root devDependencies", async () => {
     join(import.meta.dirname, "..", "template/pieces/base/files/package.json.jinja"),
     "utf8",
   );
-  const ctx = (pieces) => ({ scope: "acme", pieces, template: { name: "hull", version: "0" } });
+  const ctx = (pieces) => ({
+    scope: "acme",
+    pieces,
+    template: { name: "hull", version: "0" },
+  });
   const withDocs = JSON.parse(renderString(src, ctx(["base", "docs"])));
   assert.equal(withDocs.devDependencies.docspack, "catalog:");
   const without = JSON.parse(renderString(src, ctx(["base"])));

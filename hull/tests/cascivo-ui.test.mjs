@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { renderNew } from "../scripts/render.mjs";
-import { lineCount, renderCombo } from "./helpers.mjs";
+import { lineCount, renderCombo, mkTmp } from "./helpers.mjs";
 
 // D-030: cascivo is the default UI layer.
 const read = (dir, rel) => readFile(join(dir, rel), "utf8");
@@ -44,8 +43,13 @@ test("no UI section for base-only, non-UI pieces or the rust template", async ()
     assert.ok(!/## UI/.test(text), pieces.join());
     assert.ok(!/cascivo/.test(text), pieces.join());
   }
-  const dir = join(await mkdtemp(join(tmpdir(), "hull-rust-")), "out");
-  await renderNew({ template: RUST, out: dir, pieces: ["base", "rust-cli:cli"], vars: {} });
+  const dir = join(mkTmp("hull-rust-"), "out");
+  await renderNew({
+    template: RUST,
+    out: dir,
+    pieces: ["base", "rust-cli:cli"],
+    vars: {},
+  });
   assert.ok(!/## UI/.test(await read(dir, "AGENTS.md")));
 });
 

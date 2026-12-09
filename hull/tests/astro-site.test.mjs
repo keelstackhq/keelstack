@@ -33,7 +33,9 @@ test("renders at apps/<name> with classes", async () => {
 });
 
 test("scripts, name and catalog deps", async () => {
-  const { dir } = await renderCombo(["base", "astro-site:site"], { scope: "acme" });
+  const { dir } = await renderCombo(["base", "astro-site:site"], {
+    scope: "acme",
+  });
   const pkg = JSON.parse(await read(dir, "apps/site/package.json"));
   assert.equal(pkg.name, "@acme/site");
   for (const task of CI_TASKS) assert.ok(pkg.scripts[task], task);
@@ -45,7 +47,10 @@ test("scripts, name and catalog deps", async () => {
   assert.match(pkg.scripts["format:check"], /^vp fmt --check/);
   assert.equal(pkg.scripts["format:check"], "vp fmt --check");
   assert.equal(pkg.scripts.test, "vp test run");
-  for (const v of Object.values({ ...pkg.dependencies, ...pkg.devDependencies }))
+  for (const v of Object.values({
+    ...pkg.dependencies,
+    ...pkg.devDependencies,
+  }))
     assert.equal(v, "catalog:");
 });
 

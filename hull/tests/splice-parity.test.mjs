@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, readdir, rm, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -10,6 +9,7 @@ import { parse } from "smol-toml";
 import { snapshotTemplate, spliceNewArgs } from "../scripts/lib/splice.mjs";
 import { renderNew } from "../scripts/render.mjs";
 import { comboTemplate, comboVars, loadCombos } from "../scripts/lib/combos.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const BIN = process.env.SPLICE_BIN;
 const skip = BIN ? false : "SPLICE_BIN is unset (hull CI sets it; see scripts/lib/splice.mjs)";
@@ -33,7 +33,7 @@ async function tree(dir) {
 const splice = (args) => spawnSync(BIN, args, { encoding: "utf8" });
 
 test("splice and the dev renderer produce identical trees for every combo", { skip }, async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hull-parity-"));
+  const root = mkTmp("hull-parity-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const { vars, combos } = loadCombos();
   const sources = new Map();
@@ -59,7 +59,7 @@ test("splice and the dev renderer produce identical trees for every combo", { sk
 });
 
 test("splice --json matches the contract shape (§8)", { skip }, async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hull-json-"));
+  const root = mkTmp("hull-json-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const source = await snapshotTemplate(TEMPLATE, root);
   const r = splice(

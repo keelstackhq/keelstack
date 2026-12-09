@@ -3,20 +3,18 @@ import { readFile, readdir, access } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { test } from "node:test";
 import YAML from "yaml";
-import { REAL_TEMPLATE, renderCombo } from "./helpers.mjs";
+import { REAL_TEMPLATE, renderCombo, mkTmp } from "./helpers.mjs";
 import { renderString } from "../scripts/lib/render-file.mjs";
 import { spawnSync } from "node:child_process";
 import {
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readFileSync,
   realpathSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { tmpdir } from "node:os";
 import {
   buildArtifact,
   checkArtifact,
@@ -26,6 +24,8 @@ import {
   previewConfig,
   runWrangler,
 } from "../template/pieces/base/files/.github/scripts/preview.mjs";
+
+process.env.TMPDIR = mkTmp("preview-tmp-"); // the script under test makes its own temp dirs
 
 const SCRIPT = fileURLToPath(
   new URL("../template/pieces/base/files/.github/scripts/preview.mjs", import.meta.url),
@@ -124,7 +124,9 @@ test("preview-deploy.yml is owned and rendered without the .jinja suffix", () =>
 });
 
 test("preview-deploy: workflow_run of preview, completed only; minimal permissions", () => {
-  assert.deepEqual(dep.wf.on, { workflow_run: { workflows: ["preview"], types: ["completed"] } });
+  assert.deepEqual(dep.wf.on, {
+    workflow_run: { workflows: ["preview"], types: ["completed"] },
+  });
   assert.deepEqual(dep.wf.permissions, {
     contents: "read",
     actions: "read",
@@ -318,7 +320,7 @@ for (const piece of ["preact-app:web", "astro-site:site", "hono-worker:api"]) {
 
 // Fixture artifacts for `preview.mjs deploy`.
 function artifact(extra = () => {}) {
-  const dir = mkdtempSync(join(tmpdir(), "preview-art-"));
+  const dir = mkTmp("preview-art-");
   mkdirSync(join(dir, "apps/api/worker"), { recursive: true });
   mkdirSync(join(dir, "apps/api/assets"));
   writeFileSync(join(dir, "apps/api/worker/index.js"), "export default {}\n");
@@ -327,7 +329,7 @@ function artifact(extra = () => {}) {
   return dir;
 }
 function checkout(config = '{ "name": "acme-api", "main": "src/index.ts" }\n') {
-  const dir = mkdtempSync(join(tmpdir(), "preview-root-"));
+  const dir = mkTmp("preview-root-");
   mkdirSync(join(dir, "apps/api"), { recursive: true });
   writeFileSync(join(dir, "apps/api/wrangler.jsonc"), config);
   return dir;
@@ -373,7 +375,11 @@ test("parseJsonc strips comments and trailing commas outside strings, top-level 
   const c = parseJsonc(
     '{ /* "name": "x" */ "url": "https://a.b/c//d", "name": "w", "b": [{"name": "inner",},], }',
   );
-  assert.deepEqual(c, { url: "https://a.b/c//d", name: "w", b: [{ name: "inner" }] });
+  assert.deepEqual(c, {
+    url: "https://a.b/c//d",
+    name: "w",
+    b: [{ name: "inner" }],
+  });
   assert.deepEqual(parseJsonc('{"a":"x,}",}'), { a: "x,}" });
 });
 
@@ -419,18 +425,32 @@ test("deploy: versions upload of a minimal config, never production bindings or 
 test("deploy: a relative artifact path still gives absolute paths inside the artifact", async () => {
   const dir = artifact();
   const w = stub(OK);
-  await go(w, { artifact: relative(process.cwd(), dir), root: checkout(CONFIG) });
+  await go(w, {
+    artifact: relative(process.cwd(), dir),
+    root: checkout(CONFIG),
+  });
   assert.ok(isAbsolute(w.cfgs[0].main));
   assert.ok(w.cfgs[0].main.startsWith(realpathSync(dir) + sep));
 });
 
 test("previewConfig: assets for assets-only and for main+assets; no binding or run_worker_first", () => {
-  const assets = { directory: "./dist", binding: "ASSETS", run_worker_first: true };
+  const assets = {
+    directory: "./dist",
+    binding: "ASSETS",
+    run_worker_first: true,
+  };
   const both = previewConfig(
-    { name: "w", main: "src/i.ts", assets: { ...assets, not_found_handling: "404-page" } },
+    {
+      name: "w",
+      main: "src/i.ts",
+      assets: { ...assets, not_found_handling: "404-page" },
+    },
     { entry: "/a/w/i.js", assets: "/a/assets" },
   );
-  assert.deepEqual(both.assets, { directory: "/a/assets", not_found_handling: "404-page" });
+  assert.deepEqual(both.assets, {
+    directory: "/a/assets",
+    not_found_handling: "404-page",
+  });
   assert.equal(both.main, "/a/w/i.js");
   assert.equal(both.find_additional_modules, true);
   assert.equal(both.base_dir, "/a/w");
@@ -609,14 +629,17 @@ test("deploy: a main inside assets.directory is refused", async () => {
 });
 
 test("deploy: a checkout without apps/ has no name clash and nothing to deploy", async () => {
-  const root = mkdtempSync(join(tmpdir(), "preview-root-"));
+  const root = mkTmp("preview-root-");
   assert.equal((await go(stub(OK), { root })).ok, false);
 });
 
 test("runWrangler writes stdout and stderr to the same sink, in order", async () => {
   const chunks = [];
   const bin = ["node", "-e", "console.log('o1'); console.error('e1')", "--"];
-  const r = await runWrangler(["x"], process.cwd(), { bin, write: (t) => chunks.push(t) });
+  const r = await runWrangler(["x"], process.cwd(), {
+    bin,
+    write: (t) => chunks.push(t),
+  });
   assert.equal(r.code, 0);
   assert.match(chunks.join(""), /o1[\s\S]*e1|e1[\s\S]*o1/);
   assert.ok(chunks.join("").includes("e1") && r.out.includes("e1"));
@@ -692,7 +715,13 @@ test("CLI: deploy reads the artifact directory from PREVIEW_ARTIFACT when no arg
   const dir = artifact((d) => writeFileSync(join(d, "apps/api/wrangler.json"), "{}"));
   const r = spawnSync("node", [SCRIPT, "deploy"], {
     cwd: checkout(),
-    env: { ...process.env, PR_NUMBER: "7", PREVIEW_ARTIFACT: dir, ...TOKENS },
+    env: {
+      ...process.env,
+      TMPDIR: mkTmp("preview-tmp-"),
+      PR_NUMBER: "7",
+      PREVIEW_ARTIFACT: dir,
+      ...TOKENS,
+    },
     encoding: "utf8",
   });
   assert.equal(r.status, 1);

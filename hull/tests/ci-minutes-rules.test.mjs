@@ -3,14 +3,14 @@
 // written); it keeps rendered workflows inside what D-007 states, so drift is caught here.
 import assert from "node:assert/strict";
 import { existsSync, readdirSync } from "node:fs";
-import { readFile, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { renderNew } from "../scripts/render.mjs";
 import { comboTemplate, comboVars, loadCombos } from "../scripts/lib/combos.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const { vars, combos } = loadCombos();
@@ -33,7 +33,7 @@ function triggers(wf) {
 
 for (const combo of combos) {
   test(`D-007 rules hold for every workflow of combo ${combo.name}`, async () => {
-    const out = join(await mkdtemp(join(tmpdir(), "d007-")), "out");
+    const out = join(mkTmp("d007-"), "out");
     await renderNew({
       template: join(ROOT, comboTemplate(combo)),
       out,

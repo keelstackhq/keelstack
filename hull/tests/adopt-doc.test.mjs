@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mkTmp } from "./helpers.mjs";
 
 const ROOT = fileURLToPath(new URL("..", import.meta.url));
 const read = (rel) => readFileSync(fileURLToPath(new URL(`../${rel}`, import.meta.url)), "utf8");
@@ -107,10 +108,9 @@ test("adopt.md's sha256 check is the real sha256 of ready.mjs", async () => {
 });
 
 test("adopt.md documents the --assess --json fields in order and names the schema", async () => {
-  const { mkdtempSync, writeFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
+  const { writeFileSync } = await import("node:fs");
   const { join } = await import("node:path");
-  const dir = mkdtempSync(join(tmpdir(), "adopt-doc-"));
+  const dir = mkTmp("adopt-doc-");
   writeFileSync(join(dir, "package.json"), "{}");
   const section = /^## Output of --assess --json$([\s\S]*?)(?=^## )/m.exec(DOC);
   assert.ok(section, "the section");

@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { TemplateError } from "../scripts/lib/errors.mjs";
 import { main, renderNew } from "../scripts/render.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/template", import.meta.url));
 
-const tmp = () => mkdtemp(join(tmpdir(), "hull-render-"));
+const tmp = () => mkTmp("hull-render-");
 const read = (dir, p) => readFile(join(dir, p), "utf8");
 const exists = (dir, p) =>
   stat(join(dir, p)).then(
@@ -28,7 +28,12 @@ async function variant(files, piece = "base") {
   }
   return t;
 }
-const outDir = async () => join(await tmp(), "out");
+// The setImmediate lets the reporter flush the previous test before `runCli` patches stdout.
+const outDir = async () => {
+  const dir = join(await tmp(), "out");
+  await new Promise((r) => setImmediate(r));
+  return dir;
+};
 
 async function runCli(argv) {
   const chunks = [];
@@ -67,7 +72,9 @@ test("binary file copied byte for byte", async () => {
 });
 
 test("whitespace-only output is skipped and no empty dir is left", async () => {
-  const t = await variant({ "empty/x.txt.jinja": '{% if "nope" in pieces %}x{% endif %}\n' });
+  const t = await variant({
+    "empty/x.txt.jinja": '{% if "nope" in pieces %}x{% endif %}\n',
+  });
   const out = await outDir();
   const r = await renderNew({ template: t, out, pieces: [], vars: {} });
   const c = r.changes.find((x) => x.path === "empty/x.txt");
@@ -298,7 +305,12 @@ test("failed write leaves no --out and no staging dir", async () => {
 test("existing empty --out is replaced in place", async () => {
   const out = await outDir();
   await mkdir(out, { recursive: true });
-  const r = await renderNew({ template: await variant({}), out, pieces: [], vars: {} });
+  const r = await renderNew({
+    template: await variant({}),
+    out,
+    pieces: [],
+    vars: {},
+  });
   assert.equal(r.ok, true);
   assert.ok(await exists(out, "README.md"));
 });

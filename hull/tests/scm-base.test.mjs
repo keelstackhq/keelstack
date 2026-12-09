@@ -1,10 +1,8 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mkTmp } from "./helpers.mjs";
 
 const SCRIPT = fileURLToPath(
   new URL("../template/pieces/circleci/files/.circleci/scripts/scm-base.sh", import.meta.url),
@@ -18,7 +16,7 @@ const git = (cwd, ...args) =>
 
 // main: c1 - c2 ; feature branches off c1
 function repo() {
-  const dir = mkdtempSync(join(tmpdir(), "hull-scm-base-"));
+  const dir = mkTmp("hull-scm-base-");
   git(dir, "init", "-q", "-b", "main");
   git(dir, "commit", "-q", "--allow-empty", "-m", "c1");
   const c1 = git(dir, "rev-parse", "HEAD");
@@ -72,7 +70,7 @@ test("default branch without a base revision compares with the parent commit", (
 });
 
 test("default branch with an empty base on a root commit fails", () => {
-  const dir = mkdtempSync(join(tmpdir(), "hull-scm-base-"));
+  const dir = mkTmp("hull-scm-base-");
   git(dir, "init", "-q", "-b", "main");
   git(dir, "commit", "-q", "--allow-empty", "-m", "root");
   assert.throws(() => scmBase(dir, "main", ""));
@@ -84,7 +82,10 @@ test("a merge queue branch whose suffix is not a 40-hex sha falls back without e
     const out = execFileSync("sh", [SCRIPT], {
       cwd: dir,
       encoding: "utf8",
-      env: { ...process.env, CIRCLE_BRANCH: `gh-readonly-queue/main/pr-12-${suffix}` },
+      env: {
+        ...process.env,
+        CIRCLE_BRANCH: `gh-readonly-queue/main/pr-12-${suffix}`,
+      },
     }).trim();
     assert.equal(out, c1, JSON.stringify(suffix));
   }

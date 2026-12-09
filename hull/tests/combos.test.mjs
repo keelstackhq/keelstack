@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "node:test";
 import { loadCombos } from "../scripts/lib/combos.mjs";
 import { affectedCombos } from "../scripts/affected-combos.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 test("loadCombos returns exactly the combos hull CI renders, sorted by name", () => {
   const { vars, combos } = loadCombos();
@@ -20,7 +20,12 @@ test("loadCombos returns exactly the combos hull CI renders, sorted by name", ()
     },
     { name: "docs", pieces: ["base", "docs"] },
     { name: "lib", pieces: ["base", "ts-lib:lib"] },
-    { name: "rust", template: "template-rust", pieces: ["base", "rust-cli:cli"], vars: {} },
+    {
+      name: "rust",
+      template: "template-rust",
+      pieces: ["base", "rust-cli:cli"],
+      vars: {},
+    },
     {
       name: "rust-circleci",
       template: "template-rust",
@@ -58,9 +63,18 @@ test("loadCombos returns exactly the combos hull CI renders, sorted by name", ()
       vars: {},
     },
     { name: "site", pieces: ["base", "astro-site:site", "rust-tool:tool"] },
-    { name: "site-web", pieces: ["base", "astro-site:site", "preact-app:web", "ui-storybook"] },
-    { name: "web", pieces: ["base", "preact-app:web", "ui-storybook", "hono-worker:api"] },
-    { name: "web-circleci", pieces: ["base", "circleci", "preact-app:web", "hono-worker:api"] },
+    {
+      name: "site-web",
+      pieces: ["base", "astro-site:site", "preact-app:web", "ui-storybook"],
+    },
+    {
+      name: "web",
+      pieces: ["base", "preact-app:web", "ui-storybook", "hono-worker:api"],
+    },
+    {
+      name: "web-circleci",
+      pieces: ["base", "circleci", "preact-app:web", "hono-worker:api"],
+    },
     {
       name: "web-circleci-only",
       pieces: ["base", "circleci", "circleci-only", "preact-app:web", "hono-worker:api"],
@@ -74,7 +88,7 @@ test("loadCombos returns exactly the combos hull CI renders, sorted by name", ()
 });
 
 async function fragments(files) {
-  const dir = await mkdtemp(join(tmpdir(), "hull-combos-"));
+  const dir = mkTmp("hull-combos-");
   await writeFile(join(dir, "_vars.json"), "{}");
   for (const [f, body] of Object.entries(files))
     await writeFile(join(dir, f), JSON.stringify(body));
@@ -82,7 +96,9 @@ async function fragments(files) {
 }
 
 test("a file whose name differs from its file name throws", async (t) => {
-  const { dir, url } = await fragments({ "a.json": { name: "b", pieces: ["base"] } });
+  const { dir, url } = await fragments({
+    "a.json": { name: "b", pieces: ["base"] },
+  });
   t.after(() => rm(dir, { recursive: true, force: true }));
   assert.throws(() => loadCombos(url), /a\.json.*"b"/);
 });
@@ -101,7 +117,9 @@ test("an entry that is not a .json file throws instead of being skipped", async 
     (dir) => writeFile(join(dir, "web.jsonc"), "{}"),
     (dir) => mkdir(join(dir, "x.json")),
   ]) {
-    const { dir, url } = await fragments({ "a.json": { name: "a", pieces: ["base"] } });
+    const { dir, url } = await fragments({
+      "a.json": { name: "a", pieces: ["base"] },
+    });
     t.after(() => rm(dir, { recursive: true, force: true }));
     await make(dir);
     assert.throws(() => loadCombos(url), /not a combo fragment/);
@@ -109,7 +127,9 @@ test("an entry that is not a .json file throws instead of being skipped", async 
 });
 
 test("dotfiles such as .DS_Store are ignored", async (t) => {
-  const { dir, url } = await fragments({ "a.json": { name: "a", pieces: ["base"] } });
+  const { dir, url } = await fragments({
+    "a.json": { name: "a", pieces: ["base"] },
+  });
   t.after(() => rm(dir, { recursive: true, force: true }));
   await writeFile(join(dir, ".DS_Store"), "");
   assert.deepEqual(

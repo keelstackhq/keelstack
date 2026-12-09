@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -8,11 +7,12 @@ import { TemplateError, UsageError } from "../scripts/lib/errors.mjs";
 import { loadTemplate } from "../scripts/lib/manifest.mjs";
 import { checkSubset } from "../scripts/lib/subset.mjs";
 import { renderNew } from "../scripts/render.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const FIXTURE = fileURLToPath(new URL("./fixtures/template", import.meta.url));
 
 async function copy() {
-  const dir = join(await mkdtemp(join(tmpdir(), "hull-rules-")), "template");
+  const dir = join(mkTmp("hull-rules-"), "template");
   await cp(FIXTURE, dir, { recursive: true });
   return dir;
 }
@@ -26,7 +26,7 @@ async function addFiles(files, piece = "base") {
   return t;
 }
 async function render(t, pieces = ["base"]) {
-  const out = join(await mkdtemp(join(tmpdir(), "hull-rules-out-")), "out");
+  const out = join(mkTmp("hull-rules-out-"), "out");
   const result = await renderNew({ template: t, out, pieces, vars: {} });
   return { ...result, out };
 }
@@ -95,7 +95,9 @@ await symlinkCase("directory under files/", (t) =>
   symlink("src", join(t, "pieces/base/files/srclink")),
 );
 await symlinkCase("files/ itself", async (t) => {
-  await cp(join(t, "pieces/app/files"), join(t, "pieces/app/real"), { recursive: true });
+  await cp(join(t, "pieces/app/files"), join(t, "pieces/app/real"), {
+    recursive: true,
+  });
   await rm(join(t, "pieces/app/files"), { recursive: true });
   await symlink("real", join(t, "pieces/app/files"));
 });
@@ -158,7 +160,7 @@ test("rendered path segment from a var is checked", async () => {
   );
   const pt = join(t, "pieces/app/piece.toml");
   await writeFile(pt, (await readFile(pt, "utf8")).replace('"apps/{{ name }}"', '"{{ scope }}"'));
-  const out = join(await mkdtemp(join(tmpdir(), "hull-rules-out-")), "out");
+  const out = join(mkTmp("hull-rules-out-"), "out");
   await rejects(
     TemplateError,
     /reserved/i,
@@ -209,7 +211,7 @@ for (const x of ["..", ".", ""]) {
     );
     const st = join(t, "splice.toml");
     await writeFile(st, (await readFile(st, "utf8")).replace(/, pattern = "[^"]*"/, ""));
-    const out = join(await mkdtemp(join(tmpdir(), "hull-rules-out-")), "out");
+    const out = join(mkTmp("hull-rules-out-"), "out");
     await rejects(
       TemplateError,
       /segment|empty/,
@@ -250,7 +252,9 @@ const withMinSplice = async (v, files) => {
   return t;
 };
 test("raw with min_splice 0.1.0 → TemplateError", async () => {
-  const t = await withMinSplice("0.1.0", { "r.txt.jinja": "a {% raw %}{{ x }}{% endraw %}\n" });
+  const t = await withMinSplice("0.1.0", {
+    "r.txt.jinja": "a {% raw %}{{ x }}{% endraw %}\n",
+  });
   await rejects(TemplateError, /min_splice.*0\.2\.0/, render(t));
 });
 test("raw in an unselected piece still needs min_splice 0.2.0", async () => {
@@ -260,28 +264,40 @@ test("raw in an unselected piece still needs min_splice 0.2.0", async () => {
   await rejects(TemplateError, /min_splice/, render(t));
 });
 test("raw with min_splice 0.2.0 renders verbatim", async () => {
-  const t = await withMinSplice("0.2.0", { "r.txt.jinja": "a ${% raw %}{{ x }}{% endraw %}\n" });
+  const t = await withMinSplice("0.2.0", {
+    "r.txt.jinja": "a ${% raw %}{{ x }}{% endraw %}\n",
+  });
   const { out } = await render(t);
   assert.equal(await readFile(join(out, "r.txt"), "utf8"), "a ${{ x }}\n");
 });
 test("raw with min_splice 1.0.0 is fine", async () => {
-  const t = await withMinSplice("1.0.0", { "r.txt.jinja": "{% raw %}x{% endraw %}\n" });
+  const t = await withMinSplice("1.0.0", {
+    "r.txt.jinja": "{% raw %}x{% endraw %}\n",
+  });
   await render(t);
 });
 test("min_splice 0.10.0 compares numerically", async () => {
-  const t = await withMinSplice("0.10.0", { "r.txt.jinja": "{% raw %}x{% endraw %}\n" });
+  const t = await withMinSplice("0.10.0", {
+    "r.txt.jinja": "{% raw %}x{% endraw %}\n",
+  });
   await render(t);
 });
 test("raw in a file path → TemplateError", async () => {
-  const t = await withMinSplice("0.2.0", { "a{% raw %}b{% endraw %}.txt": "x\n" });
+  const t = await withMinSplice("0.2.0", {
+    "a{% raw %}b{% endraw %}.txt": "x\n",
+  });
   await rejects(TemplateError, /raw.*path/, render(t));
 });
 test("min_splice 0.2.0-rc.1 is below 0.2.0 (semver prerelease)", async () => {
-  const t = await withMinSplice("0.2.0-rc.1", { "r.txt.jinja": "{% raw %}x{% endraw %}\n" });
+  const t = await withMinSplice("0.2.0-rc.1", {
+    "r.txt.jinja": "{% raw %}x{% endraw %}\n",
+  });
   await rejects(TemplateError, /min_splice/, render(t));
 });
 test("min_splice 0.3.0-rc.1 is above 0.2.0", async () => {
-  const t = await withMinSplice("0.3.0-rc.1", { "r.txt.jinja": "{% raw %}x{% endraw %}\n" });
+  const t = await withMinSplice("0.3.0-rc.1", {
+    "r.txt.jinja": "{% raw %}x{% endraw %}\n",
+  });
   await render(t);
 });
 

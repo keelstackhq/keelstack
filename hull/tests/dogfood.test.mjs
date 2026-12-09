@@ -1,17 +1,17 @@
 import assert from "node:assert/strict";
-import { access, mkdtemp, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { access, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
 import { dogfood } from "../scripts/dogfood.mjs";
 import { CI_TASKS, RUST_CI_STEPS } from "../scripts/lib/ci-tasks.mjs";
 import { comboTemplate, comboVars } from "../scripts/lib/combos.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const EXTRA = "bash -c if [ -f scripts/ci-extra.sh ]; then bash scripts/ci-extra.sh; fi";
 
 test("a render failure fails that combo without throwing", async () => {
-  const root = await mkdtemp(join(tmpdir(), "hull-df-"));
+  const root = mkTmp("hull-df-");
   const results = await dogfood({
     combos: ["base", "base"],
     root,
@@ -25,7 +25,7 @@ test("every combo in scripts/combos/ renders", async (t) => {
   const { renderNew } = await import("../scripts/render.mjs");
   const { loadCombos } = await import("../scripts/lib/combos.mjs");
   const { vars, combos } = loadCombos();
-  const root = await mkdtemp(join(tmpdir(), "hull-render-"));
+  const root = mkTmp("hull-render-");
   t.after(() => rm(root, { recursive: true, force: true }));
   for (const c of combos) {
     await renderNew({
@@ -41,7 +41,7 @@ test("every combo in scripts/combos/ renders", async (t) => {
 });
 
 test("single-vite check runs for web and site, not base; failure fails the combo", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hull-df-"));
+  const root = mkTmp("hull-df-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
   const run = async (cmd, args, cwd) => {
@@ -65,14 +65,20 @@ test("single-vite check runs for web and site, not base; failure fails the combo
 });
 
 test("base combo runs git init, install, index write, turbo, index check in order", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hull-df-"));
+  const root = mkTmp("hull-df-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
   const run = async (cmd, args) => {
     calls.push([cmd, ...args].join(" "));
     return 0;
   };
-  await dogfood({ combos: ["base"], root, cacheDir: "/c", run, renderer: "dev" });
+  await dogfood({
+    combos: ["base"],
+    root,
+    cacheDir: "/c",
+    run,
+    renderer: "dev",
+  });
   assert.deepEqual(calls, [
     "git init -q",
     "pnpm install --no-frozen-lockfile --prefer-offline",
@@ -87,14 +93,20 @@ test("base combo runs git init, install, index write, turbo, index check in orde
 });
 
 test("splice renderer (default): splice new (git init + post hooks), then turbo, index check", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hull-df-"));
+  const root = mkTmp("hull-df-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
   const run = async (cmd, args) => {
     calls.push([cmd, ...args].join(" "));
     return 0;
   };
-  await dogfood({ combos: ["site"], root, cacheDir: "/c", run, splice: ["splice"] });
+  await dogfood({
+    combos: ["site"],
+    root,
+    cacheDir: "/c",
+    run,
+    splice: ["splice"],
+  });
   const src = `${join(root, "template-src")}//template`;
   assert.deepEqual(calls, [
     `splice new ${src} ${join(root, "site")} --ref HEAD --piece astro-site:site --piece rust-tool:tool --data scope=hullci --yes --json`,
@@ -108,7 +120,7 @@ test("splice renderer (default): splice new (git init + post hooks), then turbo,
 });
 
 test("splice renderer: a failing splice new fails the combo", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hull-df-"));
+  const root = mkTmp("hull-df-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const run = async (cmd) => (cmd === "splice" ? 3 : 0);
   const r = await dogfood({ combos: ["base"], root, run, splice: ["splice"] });
@@ -120,7 +132,7 @@ test("unknown renderer is rejected", async () => {
 });
 
 test("with TURBO_API set (hoard) and no --cache-dir, turbo runs without --cache-dir", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hull-df-"));
+  const root = mkTmp("hull-df-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
   const run = async (cmd, args) => {
@@ -138,14 +150,20 @@ test("with TURBO_API set (hoard) and no --cache-dir, turbo runs without --cache-
 });
 
 test("rust combo (template-rust): no pnpm or turbo; cargo steps, index write and check", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hull-df-"));
+  const root = mkTmp("hull-df-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
   const run = async (cmd, args) => {
     calls.push([cmd, ...args].join(" "));
     return 0;
   };
-  const r = await dogfood({ combos: ["rust"], root, cacheDir: "/c", run, renderer: "dev" });
+  const r = await dogfood({
+    combos: ["rust"],
+    root,
+    cacheDir: "/c",
+    run,
+    renderer: "dev",
+  });
   assert.ok(r[0].ok);
   assert.deepEqual(calls, [
     "git init -q",
@@ -161,7 +179,7 @@ test("rust combo (template-rust): no pnpm or turbo; cargo steps, index write and
 });
 
 test("rust combo with splice: renders template-rust without vars, then the cargo steps", async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hull-df-"));
+  const root = mkTmp("hull-df-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const calls = [];
   const run = async (cmd, args) => {

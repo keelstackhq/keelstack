@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -11,7 +10,7 @@ import {
   ownedPaths,
   targetPath,
 } from "../template/pieces/base/files/.claude/hooks/guard.mjs";
-import { renderCombo } from "./helpers.mjs";
+import { renderCombo, mkTmp } from "./helpers.mjs";
 
 const GUARD = fileURLToPath(
   new URL("../template/pieces/base/files/.claude/hooks/guard.mjs", import.meta.url),
@@ -363,7 +362,10 @@ test("owned edit asks; seed edit and no lock allow", () => {
 
 test("NotebookEdit reads notebook_path: owned notebook asks", () => {
   const c = { lockText: readFileSync(LOCK, "utf8"), projectDir: "/r" };
-  const nb = tool("NotebookEdit", { notebook_path: "/r/apps/web/notes.ipynb", new_source: "x" });
+  const nb = tool("NotebookEdit", {
+    notebook_path: "/r/apps/web/notes.ipynb",
+    new_source: "x",
+  });
   assert.equal(decide(nb, c).decision, "ask");
 });
 
@@ -390,7 +392,9 @@ const run = (input, env = {}) =>
   });
 
 test("CLI: deny prints hookSpecificOutput JSON and exits 0", () => {
-  const r = run(JSON.stringify(bash("git -C . push -f")), { CLAUDE_PROJECT_DIR: "/r" });
+  const r = run(JSON.stringify(bash("git -C . push -f")), {
+    CLAUDE_PROJECT_DIR: "/r",
+  });
   assert.equal(r.status, 0);
   const out = JSON.parse(r.stdout);
   assert.equal(out.hookSpecificOutput.hookEventName, "PreToolUse");
@@ -434,7 +438,7 @@ test("rendered base tree contains .github/workflows/release.yml, the file the gu
 });
 
 test("bare tag destination refused when the tag exists in refs/tags or packed-refs", () => {
-  const dir = mkdtempSync(join(tmpdir(), "guard-tags-"));
+  const dir = mkTmp("guard-tags-");
   mkdirSync(join(dir, ".git/refs/tags/sub"), { recursive: true });
   writeFileSync(join(dir, ".git/refs/tags/web-v1.0.0"), "x\n");
   writeFileSync(join(dir, ".git/refs/tags/sub/api-v2"), "x\n");
@@ -465,7 +469,7 @@ test("bare tag destination refused when the tag exists in refs/tags or packed-re
 
 /** A checkout whose HEAD is `branch`, with optional origin/HEAD target. */
 function repoOn(branch, originHead) {
-  const dir = mkdtempSync(join(tmpdir(), "guard-head-"));
+  const dir = mkTmp("guard-head-");
   mkdirSync(join(dir, ".git/refs/remotes/origin"), { recursive: true });
   writeFileSync(join(dir, ".git/HEAD"), `ref: refs/heads/${branch}\n`);
   if (originHead) {
@@ -686,7 +690,7 @@ test("protected paths: trailing slash, case, here-strings, rsync/awk/ex writes d
 });
 
 test("a symlink into a protected dir does not hide the write", () => {
-  const dir = mkdtempSync(join(tmpdir(), "guard-sym-"));
+  const dir = mkTmp("guard-sym-");
   mkdirSync(join(dir, ".claude/hooks"), { recursive: true });
   writeFileSync(join(dir, ".claude/hooks/guard.mjs"), "x\n");
   symlinkSync(join(dir, ".claude/hooks"), join(dir, "hk"));
@@ -703,7 +707,7 @@ test("a symlink into a protected dir does not hide the write", () => {
 });
 
 test("lock: symlink to it, case variants, and rsync source are handled", () => {
-  const dir = mkdtempSync(join(tmpdir(), "guard-lk-"));
+  const dir = mkTmp("guard-lk-");
   mkdirSync(join(dir, ".splice"), { recursive: true });
   writeFileSync(join(dir, ".splice/lock.toml"), "x\n");
   symlinkSync(join(dir, ".splice/lock.toml"), join(dir, "lk"));
@@ -716,7 +720,7 @@ test("lock: symlink to it, case variants, and rsync source are handled", () => {
 });
 
 test("cd into a guarded dir, a persisted cwd there, patch and git apply do not hide a protected write", () => {
-  const dir = mkdtempSync(join(tmpdir(), "guard-cd-"));
+  const dir = mkTmp("guard-cd-");
   mkdirSync(join(dir, ".claude/hooks"), { recursive: true });
   mkdirSync(join(dir, ".github/workflows"), { recursive: true });
   const evil = "--- a/.claude/settings.json\n+++ b/.claude/settings.json\n@@ -1 +1 @@\n-a\n+b\n";
@@ -762,7 +766,7 @@ test("cd into a guarded dir, a persisted cwd there, patch and git apply do not h
 });
 
 test("a patch file made earlier in the chain by git diff is applied; other chain writes stay refused", () => {
-  const dir = mkdtempSync(join(tmpdir(), "guard-chain-"));
+  const dir = mkTmp("guard-chain-");
   mkdirSync(join(dir, ".claude/hooks"), { recursive: true });
   writeFileSync(join(dir, "fine.diff"), "--- a/src/a.ts\n+++ b/src/a.ts\n@@ -1 +1 @@\n-a\n+b\n");
   const c = { projectDir: dir };
@@ -803,12 +807,14 @@ test("a patch file made earlier in the chain by git diff is applied; other chain
 });
 
 test("deny reason for a protected path tells the agent to use paths from the repo root", () => {
-  const r = decide(bash("echo x > .claude/settings.json"), { projectDir: "/r" });
+  const r = decide(bash("echo x > .claude/settings.json"), {
+    projectDir: "/r",
+  });
   assert.match(r.reason, /repo root/);
 });
 
 test("chdir flags and globs into a guarded dir are treated like cd", () => {
-  const dir = mkdtempSync(join(tmpdir(), "guard-chdir-"));
+  const dir = mkTmp("guard-chdir-");
   mkdirSync(join(dir, ".claude/hooks"), { recursive: true });
   mkdirSync(join(dir, ".github/workflows"), { recursive: true });
   mkdirSync(join(dir, ".bosun"), { recursive: true });

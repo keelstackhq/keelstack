@@ -39,7 +39,9 @@ test("main.ts names the Preact framework", async () => {
 });
 
 test("package name, scripts and catalog deps", async () => {
-  const { dir } = await renderCombo(["base", "ui-storybook"], { scope: "acme" });
+  const { dir } = await renderCombo(["base", "ui-storybook"], {
+    scope: "acme",
+  });
   const pkg = JSON.parse(await read(dir, "packages/ui/package.json"));
   assert.equal(pkg.name, "@acme/ui");
   for (const task of CI_TASKS) assert.ok(pkg.scripts[task], task);
@@ -48,7 +50,10 @@ test("package name, scripts and catalog deps", async () => {
   assert.equal(pkg.scripts.test, "vp test run");
   assert.equal(pkg.scripts["storybook:build"], "storybook build");
   assert.equal(pkg.scripts.storybook, "storybook dev -p 6006");
-  for (const v of Object.values({ ...pkg.dependencies, ...pkg.devDependencies }))
+  for (const v of Object.values({
+    ...pkg.dependencies,
+    ...pkg.devDependencies,
+  }))
     assert.equal(v, "catalog:");
 });
 

@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { copyFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { renderNew } from "../scripts/render.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const SCRIPT = fileURLToPath(
   new URL("../template/pieces/base/files/scripts/ready.mjs", import.meta.url),
@@ -15,7 +14,7 @@ const { ASSESS_SCHEMA, CLASH, DETECT, assess, classOf, runChecks } = await impor
 const TEMPLATE = (t) => fileURLToPath(new URL(`../${t}`, import.meta.url));
 
 const repo = async (files) => {
-  const d = await mkdtemp(join(tmpdir(), "assess-"));
+  const d = mkTmp("assess-");
   for (const [rel, text] of Object.entries(files)) {
     mkdirSync(dirname(join(d, rel)), { recursive: true });
     writeFileSync(join(d, rel), text);
@@ -26,8 +25,13 @@ const pkg = (deps) => JSON.stringify({ name: "x", dependencies: deps });
 
 for (const t of ["template", "template-rust"]) {
   test(`CLASH.${t} classifies every file the base renders, and each pattern is used`, async () => {
-    const out = join(await mkdtemp(join(tmpdir(), "assess-render-")), "out");
-    const { changes } = await renderNew({ template: TEMPLATE(t), out, pieces: [], vars: {} });
+    const out = join(mkTmp("assess-render-"), "out");
+    const { changes } = await renderNew({
+      template: TEMPLATE(t),
+      out,
+      pieces: [],
+      vars: {},
+    });
     for (const c of changes) assert.equal(classOf(t, c.path), c.class, `${t} ${c.path}`);
     for (const [cls, patterns] of Object.entries(CLASH[t])) {
       for (const p of patterns.split(" ")) {
@@ -94,7 +98,10 @@ test("a Cargo-only repo with a binary: template-rust, rust-cli", async () => {
 test("tauri (replacing its preact hit), astro and [[bin]] signals", async () => {
   const root = await repo({
     "package.json": pkg({}),
-    "apps/desk/package.json": pkg({ "@tauri-apps/api": "2.0.0", preact: "10.0.0" }),
+    "apps/desk/package.json": pkg({
+      "@tauri-apps/api": "2.0.0",
+      preact: "10.0.0",
+    }),
     "apps/desk/src-tauri/Cargo.toml": '[package]\nname = "desk"\n',
     "site/package.json": pkg({ astro: "7.0.0" }),
     "cli/Cargo.toml": '[package]\nname = "cli"\n\n[[bin]]\nname = "cli"\npath = "x.rs"\n',
@@ -112,8 +119,11 @@ test("no package.json or Cargo.toml: no template, channels only", async () => {
 });
 
 test("--assess --json works with ready.mjs copied alone and writes nothing", async () => {
-  const root = await repo({ "package.json": pkg({ astro: "7.0.0" }), "CLAUDE.md": "x\n" });
-  const tool = await mkdtemp(join(tmpdir(), "assess-tool-"));
+  const root = await repo({
+    "package.json": pkg({ astro: "7.0.0" }),
+    "CLAUDE.md": "x\n",
+  });
+  const tool = mkTmp("assess-tool-");
   copyFileSync(SCRIPT, join(tool, "ready.mjs"));
   const before = readdirSync(root).sort();
   const r = spawnSync(process.execPath, [join(tool, "ready.mjs"), "--assess", "--json"], {
@@ -135,9 +145,11 @@ test("--assess --json works with ready.mjs copied alone and writes nothing", asy
 
 test("ready without a lock: render is ask 'not adopted', pointing at splice adopt", async () => {
   const root = await repo({ "package.json": pkg({}) });
-  const r = runChecks({ root, run: () => ({ ok: false, out: "", err: "" }), node: "24.0.0" }).find(
-    (x) => x.id === "render",
-  );
+  const r = runChecks({
+    root,
+    run: () => ({ ok: false, out: "", err: "" }),
+    node: "24.0.0",
+  }).find((x) => x.id === "render");
   assert.equal(r.status, "ask");
   assert.match(r.note, /not adopted/);
   assert.match(r.fix, /splice adopt/);
@@ -150,12 +162,18 @@ test("a workspace root package.json is not an app; names come from package.json"
       workspaces: ["web"],
       dependencies: { preact: "10" },
     }),
-    "web/package.json": JSON.stringify({ name: "@acme/web", dependencies: { preact: "10" } }),
+    "web/package.json": JSON.stringify({
+      name: "@acme/web",
+      dependencies: { preact: "10" },
+    }),
   });
   const pieces = assess(root).pieces.map((p) => [p.piece, p.from, p.to]);
   assert.deepEqual(pieces, [["preact-app", "web", "apps/web"]]);
   const single = await repo({
-    "package.json": JSON.stringify({ name: "@acme/shop", dependencies: { astro: "7" } }),
+    "package.json": JSON.stringify({
+      name: "@acme/shop",
+      dependencies: { astro: "7" },
+    }),
   });
   assert.deepEqual(
     assess(single).pieces.map((p) => [p.piece, p.to]),
@@ -221,10 +239,16 @@ test("hostile names never reach `next`: unsure, ask the owner; every argument is
     assert.ok(!a.next.includes(bad) && !a.next.includes("PWNED"), `${bad}: ${a.next}`);
   }
   const named = await repo({
-    "package.json": JSON.stringify({ name: "../..", dependencies: { astro: "7" } }),
+    "package.json": JSON.stringify({
+      name: "../..",
+      dependencies: { astro: "7" },
+    }),
   });
   assert.match(assess(named).pieces[0].unsure, /ask the owner/);
-  const ok = await repo({ "package.json": pkg({}), "site/package.json": pkg({ astro: "7" }) });
+  const ok = await repo({
+    "package.json": pkg({}),
+    "site/package.json": pkg({ astro: "7" }),
+  });
   assert.match(assess(ok).next, / --piece astro-site:site /);
 });
 
@@ -254,7 +278,10 @@ test("mixed signals are unsure with low confidence, never forced", async () => {
   let a = assess(mixed);
   assert.equal(a.confidence, "low");
   assert.ok(a.unsure.some((n) => /Cargo.*small JS/.test(n)));
-  const yarn = await repo({ "package.json": pkg({ lodash: "4" }), "yarn.lock": "" });
+  const yarn = await repo({
+    "package.json": pkg({ lodash: "4" }),
+    "yarn.lock": "",
+  });
   a = assess(yarn);
   assert.ok(a.unsure.some((n) => /npm or yarn/.test(n)));
   const ui = await repo({
@@ -333,7 +360,10 @@ test("the --assess --json schema is fixed: key order, types and stack mapping", 
   assert.equal(ts.pieces[0].name, "web");
 
   const rust = assess(
-    await repo({ "Cargo.toml": '[package]\nname = "tool"\n', "src/main.rs": "fn main() {}\n" }),
+    await repo({
+      "Cargo.toml": '[package]\nname = "tool"\n',
+      "src/main.rs": "fn main() {}\n",
+    }),
   );
   checkShape(rust);
   assert.equal(rust.stack, "rust");
@@ -345,7 +375,10 @@ test("the --assess --json schema is fixed: key order, types and stack mapping", 
   assert.deepEqual(none.pieces, []);
 
   const unsure = assess(
-    await repo({ "package.json": pkg({}), "packages/ui/package.json": pkg({ preact: "10" }) }),
+    await repo({
+      "package.json": pkg({}),
+      "packages/ui/package.json": pkg({ preact: "10" }),
+    }),
   );
   checkShape(unsure);
   assert.equal(typeof unsure.pieces[0].unsure, "string");
@@ -366,7 +399,10 @@ test("the CLI prints the same schema", async () => {
 // Client feedback 2026-11-18: take the stack from .splice/lock.toml; a package.json with no
 // dependencies is not a JS stack.
 test("--assess: the lock's source decides the template; a helper-only package.json is ignored", async () => {
-  const helper = JSON.stringify({ private: true, scripts: { dev: "bash scripts/dev.sh" } });
+  const helper = JSON.stringify({
+    private: true,
+    scripts: { dev: "bash scripts/dev.sh" },
+  });
   const locked = await repo({
     ".splice/lock.toml": '[template]\nsource = "gh:keelstackhq/keelstack//hull/template-rust"\n',
     "Cargo.toml": '[package]\nname = "tool"\n',
@@ -396,13 +432,18 @@ test("--assess: only the root package.json needs dependencies; workspaces, pnpm-
     "desk/src-tauri/Cargo.toml": '[package]\nname = "desk"\n',
   });
   assert.ok(assess(tauri).pieces.some((p) => p.piece === "tauri-app" && p.from === "desk"));
-  const ws = await repo({ "package.json": JSON.stringify({ workspaces: ["apps/*"] }) });
+  const ws = await repo({
+    "package.json": JSON.stringify({ workspaces: ["apps/*"] }),
+  });
   assert.equal(assess(ws).template, "template");
   const pw = await repo({
     "package.json": JSON.stringify({ scripts: {} }),
     "pnpm-workspace.yaml": "",
   });
   assert.equal(assess(pw).template, "template");
-  const bad = await repo({ "package.json": "{ not json", "Cargo.toml": '[package]\nname = "t"\n' });
+  const bad = await repo({
+    "package.json": "{ not json",
+    "Cargo.toml": '[package]\nname = "t"\n',
+  });
   assert.equal(assess(bad).template, "template-rust");
 });
