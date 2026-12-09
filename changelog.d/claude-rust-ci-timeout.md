@@ -1,1 +1,0 @@
-- hull-rust: the `ci` job timeout is 15 minutes (was 10); a cold build after a Cargo.lock change plus the rust-cache save timed out.

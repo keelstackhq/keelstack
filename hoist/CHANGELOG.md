@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+## 0.27.1 (2026-12-08)
+
+- `hoist secrets grant` reads the owner plan case-insensitively, so a plan spelled `Free` is still refused for a private repo.
+
 ## 0.27.0 (2026-12-01)
 
 ## 0.26.1 (2026-11-30)
