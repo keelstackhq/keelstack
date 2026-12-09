@@ -1,5 +1,6 @@
 ---
 import Agents from "../components/Agents.astro";
+import Feature from "../components/Feature.astro";
 import Footer from "../components/Footer.astro";
 import GetStarted from "../components/GetStarted.astro";
 import Hero from "../components/Hero.astro";
@@ -10,7 +11,7 @@ import Split from "../components/Split.astro";
 import StatStrip from "../components/StatStrip.astro";
 import StaysCurrent from "../components/StaysCurrent.astro";
 import Tools from "../components/Tools.astro";
-import { hero } from "../data/content";
+import { controlPlane, hero, sections, secretsSystem } from "../data/content";
 import Base from "../layouts/Base.astro";
 ---
 
@@ -25,6 +26,18 @@ import Base from "../layouts/Base.astro";
     <Tools />
     <Agents />
     <StaysCurrent />
+    <Feature
+      id="control-plane"
+      label={sections.controlPlane.label}
+      heading={sections.controlPlane.heading}
+      block={controlPlane}
+    />
+    <Feature
+      id="secrets"
+      label={sections.system.label}
+      heading={sections.system.heading}
+      block={secretsSystem}
+    />
     <GetStarted />
   </main>
   <Footer />
