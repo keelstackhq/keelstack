@@ -3,14 +3,14 @@
 // substitution;
 // quoted `<>`/`>` is not a redirect; `find <guarded dir> -delete` is a write. Both template copies.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import * as main from "../template/pieces/base/files/.claude/hooks/guard.mjs";
 import * as rust from "../template-rust/pieces/base/files/.claude/hooks/guard.mjs";
+import { mkTmp } from "./helpers.mjs";
 
-const dir = mkdtempSync(join(tmpdir(), "guard-prs-"));
+const dir = mkTmp("guard-prs-");
 mkdirSync(join(dir, ".claude/hooks"), { recursive: true });
 mkdirSync(join(dir, "build"), { recursive: true });
 writeFileSync(join(dir, ".claude/hooks/guard.mjs"), "// x\n");
@@ -140,7 +140,9 @@ for (const [name, g] of [
   });
 
   test(`guard prs (${name}): the gh api refusal names the PR route`, async () => {
-    const r = g.decideHead(bash("gh api -X PUT repos/o/r/pulls/1/merge"), { projectDir: dir });
+    const r = g.decideHead(bash("gh api -X PUT repos/o/r/pulls/1/merge"), {
+      projectDir: dir,
+    });
     assert.match(r.reason, /gh api -X POST repos\/<owner>\/<repo>\/pulls/);
   });
 }

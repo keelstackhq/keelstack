@@ -3,14 +3,14 @@
 // expansion, a line continuation) is refused; `gh workflow run <id>` is refused; a segment's
 // substitutions are read after the earlier `cd` and `PATH=` of the line. Both directions.
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { mkTmp } from "./helpers.mjs";
 
 const COPIES = ["template", "template-rust"];
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
-const dir = mkdtempSync(join(tmpdir(), "guard-r7-"));
+const dir = mkTmp("guard-r7-");
 const ctx = { projectDir: dir };
 const force = "#!/bin/sh\ngit push --force origin main\n";
 mkdirSync(join(dir, "d"));

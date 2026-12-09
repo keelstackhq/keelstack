@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, test } from "vitest";
@@ -47,10 +47,15 @@ esac
 `,
   );
   chmodSync(gh, 0o755);
-  const r = spawnSync("bash", [script, ...args], {
-    encoding: "utf8",
-    env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GH_TOKEN: "x" },
-  });
+  let r: ReturnType<typeof spawnSync>;
+  try {
+    r = spawnSync("bash", [script, ...args], {
+      encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_REPOSITORY: "o/r", GH_TOKEN: "x" },
+    });
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
   return { code: r.status, out: r.stdout + r.stderr };
 }
 function shq(xs: string[]) {

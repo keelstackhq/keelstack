@@ -203,7 +203,10 @@ test("jobs plan/binaries/github-release/npm; id-token: write only on github-rele
     "id-token": "write",
     attestations: "write",
   });
-  assert.deepEqual(WF.jobs.npm.permissions, { contents: "read", "id-token": "write" });
+  assert.deepEqual(WF.jobs.npm.permissions, {
+    contents: "read",
+    "id-token": "write",
+  });
   assert.equal(WF.jobs["github-release"].environment, "release");
   assert.equal(WF.jobs.binaries.if, "needs.plan.outputs.kind == 'rust-cli'");
   assert.equal(WF.jobs["github-release"].if, "needs.plan.outputs.kind == 'rust-cli'");

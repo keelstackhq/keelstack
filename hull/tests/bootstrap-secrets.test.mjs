@@ -8,15 +8,14 @@ import {
   chmodSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   rmSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { mkTmp } from "./helpers.mjs";
 
 const SCRIPT = fileURLToPath(new URL("../scripts/owner/bootstrap-secrets.sh", import.meta.url));
 const ORG = "11111111-2222-3333-4444-555555555555";
@@ -102,7 +101,7 @@ echo '{}'
 `;
 
 function setup() {
-  const tmp = mkdtempSync(join(tmpdir(), "boot-"));
+  const tmp = mkTmp("boot-");
   const bin = join(tmp, "bin");
   const stub = join(tmp, "stub");
   mkdirSync(bin);
@@ -183,7 +182,9 @@ test("bootstrap-secrets.sh parses", () => {
 });
 
 test("self-test round-trips", { skip }, () => {
-  const out = execFileSync("bash", [SCRIPT, "--self-test"], { encoding: "utf8" });
+  const out = execFileSync("bash", [SCRIPT, "--self-test"], {
+    encoding: "utf8",
+  });
   assert.match(out, /self-test ok/);
 });
 
@@ -224,7 +225,10 @@ test(
         t.read(`body-${keyOf("api -X PUT repos/acme/site/environments/prod --input -")}`),
       );
       assert.deepEqual(putBody, {
-        deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+        deployment_branch_policy: {
+          protected_branches: false,
+          custom_branch_policies: true,
+        },
       });
       assert.match(
         t.read("gh-argv"),
@@ -247,7 +251,10 @@ test(
       assert.doesNotMatch(readFileSync(cf, "utf8"), /tok-value-1|acct-value-2/);
       const ok = decrypt(cf, key("site", "prod"));
       assert.equal(ok.status, 0, ok.stderr);
-      assert.deepEqual(JSON.parse(ok.stdout), { TOKEN: "tok-value-1", ACCOUNT: "acct-value-2" });
+      assert.deepEqual(JSON.parse(ok.stdout), {
+        TOKEN: "tok-value-1",
+        ACCOUNT: "acct-value-2",
+      });
       assert.notEqual(decrypt(cf, key("canary", "prod")).status, 0); // other consumer
       assert.notEqual(decrypt(cf, key("site", "preview")).status, 0); // other env
       // one line per value, kept verbatim (IFS= read -r): spaces and backslashes survive
@@ -290,12 +297,18 @@ test(
       t.gh(
         "api repos/acme/site/environments/prod",
         JSON.stringify({
-          deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+          deployment_branch_policy: {
+            protected_branches: false,
+            custom_branch_policies: true,
+          },
         }),
       );
       t.gh(
         "api repos/acme/site/environments/prod/deployment-branch-policies?per_page=100",
-        JSON.stringify({ total_count: 1, branch_policies: [{ name: "main", type: "branch" }] }),
+        JSON.stringify({
+          total_count: 1,
+          branch_policies: [{ name: "main", type: "branch" }],
+        }),
       );
       t.gh("secret list --env prod --repo acme/site --json name", "[]");
       execFileSync("git", [
@@ -345,7 +358,10 @@ for (const [label, envBody, policies, msg] of [
       );
       t.gh(
         "api repos/acme/site/environments/prod/deployment-branch-policies?per_page=100",
-        JSON.stringify({ total_count: policies.length, branch_policies: policies }),
+        JSON.stringify({
+          total_count: policies.length,
+          branch_policies: policies,
+        }),
       );
       const r = t.run(["--consumer", "acme/site:prod:github", "--bundle", "prod/x=A"], "v\n");
       assert.notEqual(r.status, 0);
@@ -384,12 +400,18 @@ test("re-run guard: existing access.toml or stored key needs --rotate", { skip }
     t.gh(
       "api repos/acme/site/environments/prod",
       JSON.stringify({
-        deployment_branch_policy: { protected_branches: false, custom_branch_policies: true },
+        deployment_branch_policy: {
+          protected_branches: false,
+          custom_branch_policies: true,
+        },
       }),
     );
     t.gh(
       "api repos/acme/site/environments/prod/deployment-branch-policies?per_page=100",
-      JSON.stringify({ total_count: 1, branch_policies: [{ name: "main", type: "branch" }] }),
+      JSON.stringify({
+        total_count: 1,
+        branch_policies: [{ name: "main", type: "branch" }],
+      }),
     );
     t.gh(
       "secret list --env prod --repo acme/site --json name",
@@ -495,13 +517,19 @@ test(
         items: [{ id: "c-other", name: "other" }],
         next_page_token: "p2",
       });
-      t.cci(`GET context?owner-id=${ORG}&page-token=p2`, { items: [], next_page_token: null });
+      t.cci(`GET context?owner-id=${ORG}&page-token=p2`, {
+        items: [],
+        next_page_token: null,
+      });
       t.cci("POST context", { id: "c-new", name: "canary-prod" });
       t.cci("GET context/c-new/restrictions", { items: [] }, 1); // read before the POSTs
       t.cci("GET context/c-new/restrictions", {
         items: [
           { restriction_type: "project", restriction_value: PROJ },
-          { restriction_type: "expression", restriction_value: 'pipeline.git.branch == "main"' },
+          {
+            restriction_type: "expression",
+            restriction_value: 'pipeline.git.branch == "main"',
+          },
         ],
       });
       const r = t.run(
@@ -519,8 +547,15 @@ test(
         .filter(Boolean)
         .map((l) => JSON.parse(l));
       assert.deepEqual(posts, [
-        { project_id: PROJ, restriction_type: "project", restriction_value: PROJ },
-        { restriction_type: "expression", restriction_value: 'pipeline.git.branch == "main"' },
+        {
+          project_id: PROJ,
+          restriction_type: "project",
+          restriction_value: PROJ,
+        },
+        {
+          restriction_type: "expression",
+          restriction_value: 'pipeline.git.branch == "main"',
+        },
       ]);
       const lines = argv.trim().split("\n");
       const putAt = lines.findIndex((l) => l.includes("environment-variable/SOPS_AGE_KEY"));
@@ -546,8 +581,12 @@ test(
   () => {
     const t = setup();
     try {
-      t.cci(`GET context?owner-id=${ORG}`, { items: [{ id: "c1", name: "canary-prod" }] });
-      t.cci("GET context/c1/environment-variable", { items: [{ variable: "SOPS_AGE_KEY" }] });
+      t.cci(`GET context?owner-id=${ORG}`, {
+        items: [{ id: "c1", name: "canary-prod" }],
+      });
+      t.cci("GET context/c1/environment-variable", {
+        items: [{ variable: "SOPS_AGE_KEY" }],
+      });
       let r = t.run(
         [`--consumer`, `acme/canary:prod:circleci:${PROJ}`, "--bundle", "prod/canary=SMOKE"],
         "s\n",
@@ -610,7 +649,9 @@ test("a CircleCI restriction failure stores no key for any consumer", { skip }, 
 test("CircleCI: a failed variable lookup ends the run (no fail-open)", { skip }, () => {
   const t = setup();
   try {
-    t.cci(`GET context?owner-id=${ORG}`, { items: [{ id: "c1", name: "canary-prod" }] });
+    t.cci(`GET context?owner-id=${ORG}`, {
+      items: [{ id: "c1", name: "canary-prod" }],
+    });
     writeFileSync(
       join(t.stub, "resp", `c-${keyOf("GET context/c1/environment-variable")}.err`),
       "",
@@ -629,12 +670,17 @@ test("CircleCI: a failed variable lookup ends the run (no fail-open)", { skip },
 test("CircleCI: an extra restriction on the context is refused", { skip }, () => {
   const t = setup();
   try {
-    t.cci(`GET context?owner-id=${ORG}`, { items: [{ id: "c1", name: "canary-prod" }] });
+    t.cci(`GET context?owner-id=${ORG}`, {
+      items: [{ id: "c1", name: "canary-prod" }],
+    });
     t.cci("GET context/c1/environment-variable", { items: [] });
     t.cci("GET context/c1/restrictions", {
       items: [
         { restriction_type: "project", restriction_value: PROJ },
-        { restriction_type: "project", restriction_value: "99999999-9999-9999-9999-999999999999" },
+        {
+          restriction_type: "project",
+          restriction_value: "99999999-9999-9999-9999-999999999999",
+        },
       ],
     });
     const r = t.run(
@@ -735,7 +781,9 @@ test("a failed encryption leaves no half-written bundle", { skip }, () => {
     // a sops wrapper that fails only when encrypting prod/bad.sops.yaml
     const wrap = join(t.tmp, "wrap");
     mkdirSync(wrap);
-    const real = execFileSync("bash", ["-c", "command -v sops"], { encoding: "utf8" }).trim();
+    const real = execFileSync("bash", ["-c", "command -v sops"], {
+      encoding: "utf8",
+    }).trim();
     writeFileSync(
       join(wrap, "sops"),
       `#!/usr/bin/env bash\ncase "$*" in *"--filename-override prod/bad.sops.yaml"*) printf 'partial'; exit 1 ;; esac\nexec "${real}" "$@"\n`,
@@ -842,7 +890,9 @@ for (const file of ["access.toml", ".sops.yaml"]) {
       );
       assert.equal(existsSync(join(t.repo, "access.toml")), false);
       assert.equal(existsSync(join(t.repo, ".sops.yaml")), false);
-      const log = spawnSync("git", ["-C", t.repo, "log", "--oneline"], { encoding: "utf8" });
+      const log = spawnSync("git", ["-C", t.repo, "log", "--oneline"], {
+        encoding: "utf8",
+      });
       assert.notEqual(log.status, 0); // no commit at all on the fresh clone
     } finally {
       rmSync(t.tmp, { recursive: true, force: true });
@@ -852,7 +902,11 @@ for (const file of ["access.toml", ".sops.yaml"]) {
 
 const TAG_LIST = "api repos/acme/site/rulesets?includes_parents=true&per_page=100";
 const TAG_DETAIL = "api repos/acme/site/rulesets/7?includes_parents=true";
-const ADMIN = { actor_type: "RepositoryRole", actor_id: 5, bypass_mode: "always" };
+const ADMIN = {
+  actor_type: "RepositoryRole",
+  actor_id: 5,
+  bypass_mode: "always",
+};
 const tagRuleset = (over = {}) => ({
   id: 7,
   target: "tag",
@@ -871,7 +925,7 @@ const tagRuleset = (over = {}) => ({
 const RAW = /^(actions|rulesets|git)\//;
 // --check-rulesets needs only gh and jq: a stub gh, no sops/age.
 function checkRulesets(list, detail, extra = [], files = {}) {
-  const tmp = mkdtempSync(join(tmpdir(), "rules-"));
+  const tmp = mkTmp("rules-");
   try {
     const bin = join(tmp, "bin");
     const stub = join(tmp, "stub");
@@ -930,11 +984,22 @@ for (const [label, over] of [
   ["another tag pattern", { conditions: { ref_name: { include: ["refs/tags/v*"], exclude: [] } } }],
   [
     "*-v* minus an exclude",
-    { conditions: { ref_name: { include: ["refs/tags/*-v*"], exclude: ["refs/tags/cli-v*"] } } },
+    {
+      conditions: {
+        ref_name: {
+          include: ["refs/tags/*-v*"],
+          exclude: ["refs/tags/cli-v*"],
+        },
+      },
+    },
   ],
   [
     "~ALL minus *-v*",
-    { conditions: { ref_name: { include: ["~ALL"], exclude: ["refs/tags/*-v*"] } } },
+    {
+      conditions: {
+        ref_name: { include: ["~ALL"], exclude: ["refs/tags/*-v*"] },
+      },
+    },
   ],
   [
     "a Write-role bypass",
@@ -1007,7 +1072,11 @@ test("the bootstrap paste block reports each consumer repo's tag ruleset quietly
 const PUBLISH_WF =
   "jobs:\n  publish:\n    steps:\n      - run: hoist release publish --assets dist\n";
 const VAR = "actions/variables/HOIST_RELEASE_APP_CLIENT_ID";
-const APP = { actor_type: "Integration", actor_id: 4242, bypass_mode: "always" };
+const APP = {
+  actor_type: "Integration",
+  actor_id: 4242,
+  bypass_mode: "always",
+};
 
 test("--check-rulesets reports a mismatch: hoist pushes *-v* tags, no App can bypass", () => {
   const files = {
@@ -1170,14 +1239,23 @@ test("--check-rulesets: a contents read that is not base64 is unknown", () => {
 });
 
 test("--check-rulesets: a crate name containing -v blocks the default tag format", () => {
-  const files = { ...wfFiles(), "crates/foo/Cargo.toml": '[package]\nname = "foo-vm"\n' };
+  const files = {
+    ...wfFiles(),
+    "crates/foo/Cargo.toml": '[package]\nname = "foo-vm"\n',
+  };
   const r = checkRulesets(LIST, tagRuleset(), [], files);
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /tag ruleset acme\/site: mismatch/);
   // a format without {name} makes names irrelevant; a -v in a comment is not a name
-  const lit = { ...files, "hoist.toml": '[release]\ntag_format = "v{version}"\n' };
+  const lit = {
+    ...files,
+    "hoist.toml": '[release]\ntag_format = "v{version}"\n',
+  };
   assert.equal(checkRulesets(LIST, tagRuleset(), [], lit).status, 0);
-  const cmt = { ...wfFiles(), "crates/foo/Cargo.toml": '[package]\nname = "foo" # foo-v\n' };
+  const cmt = {
+    ...wfFiles(),
+    "crates/foo/Cargo.toml": '[package]\nname = "foo" # foo-v\n',
+  };
   assert.equal(checkRulesets(LIST, tagRuleset(), [], cmt).status, 0);
   // fine once an allowed App and the variable exist
   const ok = checkRulesets(LIST, tagRuleset(withApp), ["--allow-app", "4242"], {
@@ -1188,7 +1266,10 @@ test("--check-rulesets: a crate name containing -v blocks the default tag format
 });
 
 test("--check-rulesets: a truncated tree or a failed Cargo.toml read is unknown", () => {
-  const trunc = { ...wfFiles(), [TREE]: { ...tree("Cargo.toml"), truncated: true } };
+  const trunc = {
+    ...wfFiles(),
+    [TREE]: { ...tree("Cargo.toml"), truncated: true },
+  };
   let r = checkRulesets(LIST, tagRuleset(), [], trunc);
   assert.notEqual(r.status, 0);
   assert.match(r.stdout, /tag ruleset acme\/site: unknown/);

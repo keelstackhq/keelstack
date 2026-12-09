@@ -8,17 +8,16 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
-  mkdtempSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { decide, decideHead } from "../template/pieces/base/files/.claude/hooks/guard.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
-const dir = mkdtempSync(join(tmpdir(), "guard-r3-"));
+const dir = mkTmp("guard-r3-");
 const ctx = { projectDir: dir };
 const put = (rel, text, mode = 0o755) => {
   mkdirSync(join(dir, rel, ".."), { recursive: true });
@@ -233,7 +232,7 @@ test("unknown gh api flags name the known form", () => {
 });
 
 test("a home rc file the guard cannot pass names the fix", () => {
-  const home = mkdtempSync(join(tmpdir(), "guard-r3-home-"));
+  const home = mkTmp("guard-r3-home-");
   writeFileSync(join(home, ".bashrc"), 'eval "$(SHELL=/bin/sh lesspipe)"\n');
   writeFileSync(join(home, ".zshrc"), "alias ll='ls -l'\nexport X=1\n");
   const prev = process.env.HOME;

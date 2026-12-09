@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { checkSingleVite } from "../scripts/check-single-vite.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const fx = (name) =>
   readFile(fileURLToPath(new URL(`./fixtures/lockfiles/${name}.yaml`, import.meta.url)), "utf8");
@@ -48,7 +48,7 @@ test("peer-suffixed keys count once", () => {
 test("no core at all → not ok", () => assert.equal(checkSingleVite(doc(["foo@1.0.0"])).ok, false));
 
 test("CLI exits 1 naming offending keys, 0 when clean", async () => {
-  const dir = await mkdtemp(join(tmpdir(), "single-vite-"));
+  const dir = mkTmp("single-vite-");
   await writeFile(join(dir, "pnpm-lock.yaml"), await fx("duplicate"));
   const bad = spawnSync("node", [CLI, dir], { encoding: "utf8" });
   assert.equal(bad.status, 1);
@@ -89,7 +89,7 @@ test("CLI exits 2 on missing arg or missing lockfile", async () => {
   const noArg = spawnSync("node", [CLI], { encoding: "utf8" });
   assert.equal(noArg.status, 2);
   assert.match(noArg.stderr, /usage/);
-  const dir = await mkdtemp(join(tmpdir(), "single-vite-"));
+  const dir = mkTmp("single-vite-");
   const missing = spawnSync("node", [CLI, dir], { encoding: "utf8" });
   assert.equal(missing.status, 2);
   assert.match(missing.stderr, /pnpm-lock\.yaml/);

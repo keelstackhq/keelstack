@@ -1,12 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { readFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
-import { renderCombo } from "./helpers.mjs";
+import { renderCombo, mkTmp } from "./helpers.mjs";
 
 const SCRIPT = fileURLToPath(
   new URL("../template/pieces/base/files/scripts/ready.mjs", import.meta.url),
@@ -31,7 +30,12 @@ const {
 function docItems(text) {
   const re =
     /^<a id="([a-z-]+)"><\/a>\n\n### \d+\. .+ · (phone|computer) · ready: (auto|manual) · (required|optional: [a-z_]+)$/gm;
-  return [...text.matchAll(re)].map((m) => ({ id: m[1], where: m[2], kind: m[3], need: m[4] }));
+  return [...text.matchAll(re)].map((m) => ({
+    id: m[1],
+    where: m[2],
+    kind: m[3],
+    need: m[4],
+  }));
 }
 
 /** Rows of the doc's onboarding table: | `id` | question | `v1`, `v2` | `item`, ... | */
@@ -116,7 +120,7 @@ const put = async (root, rel, text) => {
 };
 
 test("checklistUrl links to the rendered hull tag, else main", async () => {
-  const d = await mkdtemp(join(tmpdir(), "ready-"));
+  const d = mkTmp("ready-");
   assert.match(checklistUrl(d), /\/blob\/main\/hull\/docs\/start-checklist\.md$/);
   await put(d, ".splice/lock.toml", '[template]\nsource = "x"\nversion = "0.5.0"\n');
   assert.equal(
@@ -157,7 +161,7 @@ test("checklistUrl links to the rendered hull tag, else main", async () => {
 });
 
 test("requiredEnvironments reads `environment:` from the workflows", async () => {
-  const d = await mkdtemp(join(tmpdir(), "ready-"));
+  const d = mkTmp("ready-");
   await put(d, ".github/workflows/a.yml", "jobs:\n  x:\n    environment: release\n");
   await put(
     d,
@@ -245,7 +249,7 @@ name = "api"
 `;
 
 const readyRepo = async () => {
-  const d = await mkdtemp(join(tmpdir(), "ready-"));
+  const d = mkTmp("ready-");
   await put(
     d,
     "package.json",
@@ -266,7 +270,12 @@ const byId = (results) => Object.fromEntries(results.map((r) => [r.id, r.status]
 
 test("a ready repo: every item passes or is skipped as chosen, exit 0", async () => {
   const root = await readyRepo();
-  const results = runChecks({ root, run: fakeRun(GOOD_GH), node: "24.21.0", today: "2026-11-15" });
+  const results = runChecks({
+    root,
+    run: fakeRun(GOOD_GH),
+    node: "24.21.0",
+    today: "2026-11-15",
+  });
   const s = byId(results);
   for (const i of ITEMS) {
     assert.equal(s[i.id], ["secrets", "bosun"].includes(i.id) ? "skipped" : "pass", i.id);
@@ -308,7 +317,12 @@ test("defaults: update_bot session, secrets none (hoist when secrets.toml exists
     { u: q.update_bot, s: q.secrets, b: q.bosun, a: q.approvals },
     { u: "session", s: "none", b: "no", a: "bootstrap" },
   );
-  const late = runChecks({ root, run: fakeRun(GOOD_GH), node: "24.21.0", today: "2026-12-05" });
+  const late = runChecks({
+    root,
+    run: fakeRun(GOOD_GH),
+    node: "24.21.0",
+    today: "2026-12-05",
+  });
   assert.match(
     late.find((r) => r.id === "approvals").note,
     /owner/,
@@ -356,7 +370,10 @@ test("hand-edited answers: TOML quotes and comments parse; a bad line is `ask`, 
   const bosun = results.find((r) => r.id === "bosun");
   assert.equal(bosun.status, "ask");
   assert.match(bosun.note, /not a valid answer/);
-  const r = spawnSync(process.execPath, [SCRIPT, "--questions"], { cwd: root, encoding: "utf8" });
+  const r = spawnSync(process.execPath, [SCRIPT, "--questions"], {
+    cwd: root,
+    encoding: "utf8",
+  });
   assert.equal(r.status, 0, r.stderr);
 });
 
@@ -392,7 +409,10 @@ test("update_bot = session with bosun = yes still needs splice-bot (bosun uses i
 test("--answer: an empty multi-select is recorded as []; an unknown id lists the ids", async () => {
   const root = await readyRepo();
   const cli = (...args) =>
-    spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: "utf8" });
+    spawnSync(process.execPath, [SCRIPT, ...args], {
+      cwd: root,
+      encoding: "utf8",
+    });
   assert.equal(cli("--answer", "apps=").status, 0);
   assert.deepEqual(readAnswers(root).apps, []);
   const r = cli("--answer", "colour=red");
@@ -455,7 +475,10 @@ test("readAnswers parses strings and lists; --answer writes them and --questions
   assert.deepEqual(readAnswers(root).pieces, ["web"]);
   assert.equal(readAnswers(root).ci, "github");
   const cli = (...args) =>
-    spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: "utf8" });
+    spawnSync(process.execPath, [SCRIPT, ...args], {
+      cwd: root,
+      encoding: "utf8",
+    });
   let r = cli("--answer", "bosun=yes", "pieces=web,cli");
   assert.equal(r.status, 0, r.stderr);
   assert.equal(readAnswers(root).bosun, "yes");
@@ -509,7 +532,7 @@ test("false passes: release from main only, inactive tag ruleset, repo outside k
 });
 
 test("an `environment:` line may end in a comment", async () => {
-  const d = await mkdtemp(join(tmpdir(), "ready-"));
+  const d = mkTmp("ready-");
   await put(d, ".github/workflows/a.yml", "    environment: prod # deploy\n");
   assert.deepEqual(requiredEnvironments(d), ["prod"]);
 });
@@ -528,7 +551,11 @@ test("a 401/403 from the API is manual (the owner confirms), not fail", async ()
   const errs = {
     "gh api repos/keelstackhq/demo/actions": "gh: Resource not accessible (HTTP 403)",
   };
-  const results = runChecks({ root, run: fakeRun(GOOD_GH, errs), node: "24.0.0" });
+  const results = runChecks({
+    root,
+    run: fakeRun(GOOD_GH, errs),
+    node: "24.0.0",
+  });
   assert.equal(byId(results).actions, "manual");
   assert.match(results.find((r) => r.id === "actions").note, /HTTP 403/);
   assert.equal(byId(results).rulesets, "pass");
@@ -537,7 +564,11 @@ test("a 401/403 from the API is manual (the owner confirms), not fail", async ()
 test("a failed gh repo view fails repo only; the other GitHub items do not cascade", async () => {
   const root = await readyRepo();
   const s = byId(
-    runChecks({ root, run: fakeRun({ ...GOOD_GH, "gh repo view": null }), node: "24.0.0" }),
+    runChecks({
+      root,
+      run: fakeRun({ ...GOOD_GH, "gh repo view": null }),
+      node: "24.0.0",
+    }),
   );
   assert.equal(s.repo, "fail");
   for (const id of GH_ITEMS.slice(1)) assert.equal(s[id], "manual", id);
@@ -579,23 +610,36 @@ test("base renders scripts/ready.mjs and the ready skill (owned); AGENTS.md neve
 });
 
 test("ready.mjs runs as a script and exits 1 outside a ready repo", async () => {
-  const d = await mkdtemp(join(tmpdir(), "ready-"));
-  const bin = await mkdtemp(join(tmpdir(), "ready-bin-"));
-  await writeFile(join(bin, "splice"), "#!/bin/sh\necho splice 0.6.0\n", { mode: 0o755 });
-  const r = spawnSync(process.execPath, [SCRIPT], { cwd: d, encoding: "utf8", env: { PATH: bin } });
+  const d = mkTmp("ready-");
+  const bin = mkTmp("ready-bin-");
+  await writeFile(join(bin, "splice"), "#!/bin/sh\necho splice 0.6.0\n", {
+    mode: 0o755,
+  });
+  const r = spawnSync(process.execPath, [SCRIPT], {
+    cwd: d,
+    encoding: "utf8",
+    env: { PATH: bin },
+  });
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stdout, /^ask +render /m);
 });
 
 test("ready.mjs stops early with a clear message when splice is not on PATH", async () => {
-  const d = await mkdtemp(join(tmpdir(), "ready-"));
-  const r = spawnSync(process.execPath, [SCRIPT], { cwd: d, encoding: "utf8", env: { PATH: "" } });
+  const d = mkTmp("ready-");
+  const r = spawnSync(process.execPath, [SCRIPT], {
+    cwd: d,
+    encoding: "utf8",
+    env: { PATH: "" },
+  });
   assert.equal(r.status, 3);
   assert.equal(r.stdout, "");
   assert.match(r.stderr, /splice is not on PATH/);
   assert.match(r.stderr, /after the tools are installed/);
   // --questions, --answer and --assess need no tools.
-  const q = spawnSync(process.execPath, [SCRIPT, "--questions"], { cwd: d, env: { PATH: "" } });
+  const q = spawnSync(process.execPath, [SCRIPT, "--questions"], {
+    cwd: d,
+    env: { PATH: "" },
+  });
   assert.equal(q.status, 0);
 });
 
@@ -641,12 +685,14 @@ test("bosun = yes: the plan must be plans/<name>.md (bosun reads only that)", as
 const SYNC = fileURLToPath(new URL("../scripts/sync-shared.mjs", import.meta.url));
 
 test("template-rust's ready files are generated from template/ and in sync", () => {
-  const r = spawnSync(process.execPath, [SYNC, "--check"], { encoding: "utf8" });
+  const r = spawnSync(process.execPath, [SYNC, "--check"], {
+    encoding: "utf8",
+  });
   assert.equal(r.status, 0, r.stdout + r.stderr);
 });
 
 test("template-rust base renders ready (owned) and the seed answers; AGENTS.md never gates work on it", async () => {
-  const dir = join(await mkdtemp(join(tmpdir(), "ready-rust-")), "out");
+  const dir = join(mkTmp("ready-rust-"), "out");
   const { renderNew } = await import("../scripts/render.mjs");
   const template = fileURLToPath(new URL("../template-rust", import.meta.url));
   const result = await renderNew({ template, out: dir, pieces: [], vars: {} });
@@ -680,7 +726,12 @@ const rustRepo = async () => {
   return d;
 };
 const rustRun = (extra = {}) =>
-  fakeRun({ ...GOOD_GH, "cargo --version": "cargo 1", "pnpm --version": null, ...extra });
+  fakeRun({
+    ...GOOD_GH,
+    "cargo --version": "cargo 1",
+    "pnpm --version": null,
+    ...extra,
+  });
 
 test("profileOf: lock source picks template-rust; else template", async () => {
   assert.equal(profileOf(await rustRepo()), "template-rust");
@@ -761,7 +812,10 @@ test("template/: no release question; release-tags and the release environment s
 test("template-rust CLI: --questions has no secrets; --answer rejects web and secrets", async () => {
   const root = await rustRepo();
   const cli = (...args) =>
-    spawnSync(process.execPath, [SCRIPT, ...args], { cwd: root, encoding: "utf8" });
+    spawnSync(process.execPath, [SCRIPT, ...args], {
+      cwd: root,
+      encoding: "utf8",
+    });
   const qs = JSON.parse(cli("--questions").stdout);
   assert.equal(
     qs.some((q) => q.id === "secrets"),
@@ -804,7 +858,9 @@ test("template-rust release = yes: release deploys from branch main with a revie
         JSON.parse(GOOD_GH["gh api repos/keelstackhq/demo/environments"]).environments[1],
       ],
     });
-  const main = JSON.stringify({ branch_policies: [{ name: "main", type: "branch" }] });
+  const main = JSON.stringify({
+    branch_policies: [{ name: "main", type: "branch" }],
+  });
   const gh = (release, releasePolicy = main) => ({
     "gh api repos/keelstackhq/demo/environments": envs(release),
     "gh api repos/keelstackhq/demo/environments/release/deployment-branch-policies": releasePolicy,
@@ -816,7 +872,9 @@ test("template-rust release = yes: release deploys from branch main with a revie
   const noReviewer = check(gh([]), "environments");
   assert.equal(noReviewer.status, "fail");
   assert.match(noReviewer.note, /release has no required reviewer/);
-  const tagOnly = JSON.stringify({ branch_policies: [{ name: "*-v*", type: "tag" }] });
+  const tagOnly = JSON.stringify({
+    branch_policies: [{ name: "*-v*", type: "tag" }],
+  });
   assert.match(
     check(gh([{ type: "required_reviewers" }], tagOnly), "environments").note,
     /release does not deploy from branch main/,
@@ -880,7 +938,7 @@ test("template-rust repo with a helper-only package.json: no pnpm needed, profil
 });
 
 test("profileOf without a lock ignores a package.json with no dependencies", async () => {
-  const d = await mkdtemp(join(tmpdir(), "ready-"));
+  const d = mkTmp("ready-");
   await put(d, "Cargo.toml", "[workspace]\n");
   await put(d, "package.json", '{"scripts":{"x":"echo"}}\n');
   assert.equal(profileOf(d), "template-rust");
@@ -899,7 +957,7 @@ test("template-rust repo whose root package.json has dependencies still needs pn
 });
 
 test("profileOf without a lock: workspaces or pnpm-workspace.yaml are JS; malformed JSON is not", async () => {
-  const d = await mkdtemp(join(tmpdir(), "ready-"));
+  const d = mkTmp("ready-");
   await put(d, "package.json", '{"workspaces":["apps/*"]}\n');
   assert.equal(profileOf(d), "template");
   await put(d, "package.json", "{ not json");

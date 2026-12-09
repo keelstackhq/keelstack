@@ -3,15 +3,15 @@
 // tokenizer, a nested script shares the chain, stdin scripts, shebang forms, trampolines,
 // variables, PATH, find -exec, aliases and a broader release-workflow match. Both directions.
 import assert from "node:assert/strict";
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
 import { decide } from "../template/pieces/base/files/.claude/hooks/guard.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
-const dir = mkdtempSync(join(tmpdir(), "guard-review-"));
-const S = mkdtempSync(join(tmpdir(), "guard-review-s-"));
+const dir = mkTmp("guard-review-");
+const S = mkTmp("guard-review-s-");
 const ctx = { projectDir: dir };
 const put = (root, rel, text, mode = 0o755) => {
   mkdirSync(join(root, rel, ".."), { recursive: true });

@@ -3,14 +3,14 @@
 // tree/less/file output options make later scripts unreadable, gh workflow run inputs read no
 // file and carry no token, and a wildcard refspec cannot reach the default branch. Both directions.
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { mkTmp } from "./helpers.mjs";
 
 const COPIES = ["template", "template-rust"];
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
-const dir = mkdtempSync(join(tmpdir(), "guard-r6-"));
+const dir = mkTmp("guard-r6-");
 const ctx = { projectDir: dir };
 writeFileSync(join(dir, "evil.sh"), "#!/bin/sh\ngit push --force origin main\n");
 writeFileSync(join(dir, "ok.sh"), "#!/bin/sh\necho ok\n");

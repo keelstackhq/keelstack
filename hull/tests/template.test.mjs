@@ -6,7 +6,7 @@ import { loadTemplate } from "../scripts/lib/manifest.mjs";
 import { outputPath, overlaps, globMatcher } from "../scripts/lib/ownership.mjs";
 import { checkSubset } from "../scripts/lib/subset.mjs";
 import { assertSameBranches, elifBranches } from "./invariants.mjs";
-import { REAL_TEMPLATE, renderCombo } from "./helpers.mjs";
+import { REAL_TEMPLATE, renderCombo, mkTmp } from "./helpers.mjs";
 
 async function walk(dir) {
   const out = [];
@@ -20,7 +20,11 @@ async function walk(dir) {
 
 async function pieceFiles(piece) {
   const rels = (await walk(piece.filesDir)).map((p) => relative(piece.filesDir, p));
-  return rels.map((rel) => ({ rel, src: join(piece.filesDir, rel), path: outputPath(rel) }));
+  return rels.map((rel) => ({
+    rel,
+    src: join(piece.filesDir, rel),
+    path: outputPath(rel),
+  }));
 }
 
 const t = await loadTemplate(REAL_TEMPLATE);
@@ -111,9 +115,8 @@ test("elifBranches handles nested ifs", () => {
 });
 
 test("assertSameBranches throws on differing branches", async () => {
-  const { mkdtemp, writeFile } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const dir = await mkdtemp(join(tmpdir(), "hull-inv-"));
+  const { writeFile } = await import("node:fs/promises");
+  const dir = mkTmp("hull-inv-");
   const bad = join(dir, "bad.jinja");
   await writeFile(bad, "{# same-branches #}{% if a %}X{% elif b %}Z{% endif %}");
   assert.throws(() => assertSameBranches(bad), /differ/);
@@ -146,9 +149,8 @@ test("elifBranches requires at least two branches", () => {
 });
 
 test("nested markers are checked too", async () => {
-  const { mkdtemp, writeFile } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const dir = await mkdtemp(join(tmpdir(), "hull-inv-"));
+  const { writeFile } = await import("node:fs/promises");
+  const dir = mkTmp("hull-inv-");
   const bad = join(dir, "nested.jinja");
   await writeFile(
     bad,
@@ -163,9 +165,8 @@ test("elifBranches accepts newline and indent before the if", () => {
 });
 
 test("an else branch must equal the others", async () => {
-  const { mkdtemp, writeFile } = await import("node:fs/promises");
-  const { tmpdir } = await import("node:os");
-  const dir = await mkdtemp(join(tmpdir(), "hull-inv-"));
+  const { writeFile } = await import("node:fs/promises");
+  const dir = mkTmp("hull-inv-");
   const bad = join(dir, "else.jinja");
   await writeFile(bad, "{# same-branches #}{% if a %}X{% else %}Y{% endif %}");
   assert.throws(() => assertSameBranches(bad), /differs/);

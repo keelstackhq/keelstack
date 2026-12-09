@@ -29,14 +29,19 @@ test("renders at apps/<name> with classes", async () => {
 });
 
 test("package name and CI scripts", async () => {
-  const { dir } = await renderCombo(["base", "preact-app:admin"], { scope: "acme" });
+  const { dir } = await renderCombo(["base", "preact-app:admin"], {
+    scope: "acme",
+  });
   const pkg = JSON.parse(await read(dir, "apps/admin/package.json"));
   assert.equal(pkg.name, "@acme/admin");
   for (const task of CI_TASKS) assert.ok(pkg.scripts[task], task);
   for (const [k, v] of Object.entries(pkg.scripts)) assert.ok(!/vp run/.test(v), k);
   assert.equal(pkg.scripts.build, "vp build");
   assert.equal(pkg.scripts["deploy:preview"], undefined);
-  for (const v of Object.values({ ...pkg.dependencies, ...pkg.devDependencies }))
+  for (const v of Object.values({
+    ...pkg.dependencies,
+    ...pkg.devDependencies,
+  }))
     assert.equal(v, "catalog:");
 });
 
@@ -69,7 +74,9 @@ test("workspace catalog pins the cascivo Preact path", async () => {
 });
 
 test("preact-app depends on the UI package only when ui-storybook is present", async () => {
-  const withUi = await renderCombo(["base", "preact-app", "ui-storybook"], { scope: "acme" });
+  const withUi = await renderCombo(["base", "preact-app", "ui-storybook"], {
+    scope: "acme",
+  });
   const pkg = JSON.parse(await read(withUi.dir, "apps/web/package.json"));
   assert.equal(pkg.dependencies["@acme/ui"], "workspace:*");
   assert.match(await read(withUi.dir, "apps/web/AGENTS.md"), /@acme\/ui/);

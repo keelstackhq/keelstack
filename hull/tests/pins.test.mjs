@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse as parseToml } from "smol-toml";
 import { parsePins } from "../template-rust/pieces/base/files/scripts/pins.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const BASE = fileURLToPath(new URL("../template-rust/pieces/base/files", import.meta.url));
 const CC = fileURLToPath(
@@ -16,14 +16,16 @@ const read = (p) => readFile(join(BASE, p), "utf8");
 const pins = parseToml(await read("pins.toml")).pins;
 
 async function sandbox(edit = {}) {
-  const dir = await mkdtemp(join(tmpdir(), "pins-"));
+  const dir = mkTmp("pins-");
   await mkdir(join(dir, "scripts"));
   for (const f of ["pins.toml", "rust-toolchain.toml", "Cargo.toml", "scripts/pins.mjs"])
     await writeFile(join(dir, f), edit[f] ?? (await read(f)));
   return dir;
 }
 const run = (dir, ...args) =>
-  spawnSync("node", [join(dir, "scripts/pins.mjs"), ...args], { encoding: "utf8" });
+  spawnSync("node", [join(dir, "scripts/pins.mjs"), ...args], {
+    encoding: "utf8",
+  });
 
 test("parsePins reads only the [pins] table", () => {
   assert.deepEqual(

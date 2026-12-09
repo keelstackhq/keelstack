@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { REAL_TEMPLATE, renderCombo } from "./helpers.mjs";
+import { REAL_TEMPLATE, renderCombo, mkTmp } from "./helpers.mjs";
 
 const NAME_RE = /^(@[a-z0-9-~][a-z0-9-._~]*\/)?[a-z0-9-~][a-z0-9-._~]*$/;
 const read = (dir, rel) => readFile(join(dir, rel), "utf8");
@@ -84,7 +83,11 @@ test("report states", async () => {
   const { docsPacksReport } = await import(pathToFileURL(join(dir, "scripts/docs-packs.mjs")));
   const r = docsPacksReport(
     {
-      hono: { package: "@docspack-community/hono", source: "community", build: "hono" },
+      hono: {
+        package: "@docspack-community/hono",
+        source: "community",
+        build: "hono",
+      },
       cascivo: { package: "@cascivo/docspack", source: "vendor" },
     },
     new Set(["@cascivo/docspack"]),
@@ -97,7 +100,13 @@ test("report states", async () => {
     ],
   );
   const u = docsPacksReport(
-    { hono: { package: "@docspack-community/hono", source: "community", build: "hono" } },
+    {
+      hono: {
+        package: "@docspack-community/hono",
+        source: "community",
+        build: "hono",
+      },
+    },
     new Set(),
     { unpublished: new Set(["@docspack-community/hono"]) },
   );
@@ -120,7 +129,7 @@ test("docs-packs CLI reports missing with the pnpm add -D command, exits 0, modi
 
 test("session-start skips docspack when not installed", async () => {
   const { dir } = await renderCombo(["base", "docs"]);
-  const bin = await mkdtemp(join(tmpdir(), "hull-stub-"));
+  const bin = mkTmp("hull-stub-");
   await mkdir(bin, { recursive: true });
   await writeFile(join(bin, "pnpm"), "#!/bin/sh\nexit 0\n");
   await chmod(join(bin, "pnpm"), 0o755);
@@ -217,10 +226,22 @@ test("docs-packs hints an exact pinned add when a version is set, rejects ranges
   const { docsPacksReport } = await import(pathToFileURL(join(dir, "scripts/docs-packs.mjs")));
   const states = docsPacksReport(
     {
-      ok: { package: "@keelstackhq/docspack", source: "vendor", version: "0.1.1" },
-      range: { package: "@keelstackhq/docspack", source: "vendor", version: "^0.1.1" },
+      ok: {
+        package: "@keelstackhq/docspack",
+        source: "vendor",
+        version: "0.1.1",
+      },
+      range: {
+        package: "@keelstackhq/docspack",
+        source: "vendor",
+        version: "^0.1.1",
+      },
       num: { package: "@keelstackhq/docspack", source: "vendor", version: 1 },
-      empty: { package: "@keelstackhq/docspack", source: "vendor", version: "" },
+      empty: {
+        package: "@keelstackhq/docspack",
+        source: "vendor",
+        version: "",
+      },
       none: { package: "@cascivo/docspack", source: "vendor" },
     },
     new Set(),

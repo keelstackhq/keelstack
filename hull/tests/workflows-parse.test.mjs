@@ -1,14 +1,13 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
-import { mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { renderNew } from "../scripts/render.mjs";
 import { CI_PLAN, RUST_CI_PLAN } from "../scripts/lib/ci-tasks.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 // Client feedback 2026-11-18: a workflow with an unquoted ` : ` never parsed and GitHub skipped it
 // silently for a day. Generated CI parses every workflow in a fast step before `affected`.
@@ -22,7 +21,7 @@ const YAML_DIR = join(dirname(createRequire(import.meta.url).resolve("yaml")), "
 const yaml = await import("yaml");
 
 const repo = (files) => {
-  const d = mkdtempSync(join(tmpdir(), "wf-"));
+  const d = mkTmp("wf-");
   for (const [name, text] of Object.entries(files)) {
     mkdirSync(join(d, ".github/workflows"), { recursive: true });
     writeFileSync(join(d, ".github/workflows", name), text);
@@ -44,7 +43,7 @@ test("an unquoted ` : ` in a workflow is a problem; a valid workflow is not", ()
   assert.match(p[0], /^\.github\/workflows\/bad\.yaml: /);
   assert.match(p[1], /^\.github\/workflows\/dup\.yml: .*[Uu]nique/);
   assert.deepEqual(problems(yaml, repo({ "ok.yml": GOOD })), []);
-  assert.deepEqual(problems(yaml, mkdtempSync(join(tmpdir(), "wf-none-"))), []);
+  assert.deepEqual(problems(yaml, mkTmp("wf-none-")), []);
 });
 
 test("the script exits 1 on a bad workflow and names it; 0 when all parse", () => {
@@ -76,12 +75,12 @@ test("the pinned yaml tarball integrity equals hull's lockfile entry for that ve
 });
 
 test("untar unpacks a registry-style tarball and never writes outside the target", async () => {
-  const src = await mkdtemp(join(tmpdir(), "wf-tar-"));
+  const src = mkTmp("wf-tar-");
   mkdirSync(join(src, "package/dist"), { recursive: true });
   writeFileSync(join(src, "package/dist/index.js"), "exports.x = 1;\n");
   writeFileSync(join(src, "package/package.json"), "{}\n");
   const tar = spawnSync("tar", ["-cf", "-", "-C", src, "package"]).stdout;
-  const out = await mkdtemp(join(tmpdir(), "wf-out-"));
+  const out = mkTmp("wf-out-");
   untar(tar, out);
   assert.equal(readFileSync(join(out, "package/dist/index.js"), "utf8"), "exports.x = 1;\n");
 });
@@ -103,7 +102,7 @@ test("CI plans run the workflows step before affected/docs-only, on both provide
 
 for (const t of ["template", "template-rust"]) {
   test(`${t}: base renders workflows.mjs (owned, same bytes) and every rendered workflow parses`, async () => {
-    const out = join(await mkdtemp(join(tmpdir(), "wf-render-")), "out");
+    const out = join(mkTmp("wf-render-"), "out");
     const { changes } = await renderNew({
       template: join(ROOT, t),
       out,
@@ -128,7 +127,7 @@ test("a failed download fails the step; a pax entry in the tarball fails loudly"
   });
   assert.equal(r.status, 1, r.stderr);
   assert.match(r.stdout, /::error::workflows: could not download yaml/);
-  const src = await mkdtemp(join(tmpdir(), "wf-pax-"));
+  const src = mkTmp("wf-pax-");
   mkdirSync(join(src, "package"), { recursive: true });
   writeFileSync(join(src, "package/x.js"), "1\n");
   const tar = spawnSync("tar", ["--format=pax", "-cf", "-", "-C", src, "package"]).stdout;

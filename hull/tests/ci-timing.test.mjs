@@ -36,14 +36,24 @@ test("p50/p90", () => {
 test("summarize of nothing", () => assert.deepEqual(summarize([]), { n: 0, p50: null, p90: null }));
 
 test("CLI exits 1 over budget", async () => {
-  const gh = fakeGh({ 101: "run-slow", 102: "run-slow", 103: "run-ok", 104: "run-slow" });
+  const gh = fakeGh({
+    101: "run-slow",
+    102: "run-slow",
+    103: "run-ok",
+    104: "run-slow",
+  });
   const r = await run(["--repo", "o/r", "--budget", "45"], { gh });
   assert.equal(r.code, 1);
   assert.match(r.out, /p50/);
 });
 
 test("CLI exits 0 within budget and ignores cancelled/skipped runs", async () => {
-  const gh = fakeGh({ 101: "run-ok", 102: "run-cancelled", 103: "run-skipped", 104: "run-ok" });
+  const gh = fakeGh({
+    101: "run-ok",
+    102: "run-cancelled",
+    103: "run-skipped",
+    104: "run-ok",
+  });
   const r = await run(["--repo", "o/r", "--budget", "45"], { gh });
   assert.equal(r.code, 0);
   assert.match(r.out, /n=2/);

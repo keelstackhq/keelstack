@@ -92,9 +92,14 @@ test("per-instance notes: AGENTS.md owned within 20 lines, CLAUDE.md seed", asyn
 test("repository is omitted by default and rendered when given", async () => {
   const bare = JSON.parse(await read((await renderCombo(PIECES)).dir, "packages/lib/package.json"));
   assert.equal(bare.repository, undefined);
-  const { dir } = await renderCombo(PIECES, { repository: "https://github.com/acme/lib" });
+  const { dir } = await renderCombo(PIECES, {
+    repository: "https://github.com/acme/lib",
+  });
   const pkg = JSON.parse(await read(dir, "packages/lib/package.json"));
-  assert.deepEqual(pkg.repository, { type: "git", url: "git+https://github.com/acme/lib.git" });
+  assert.deepEqual(pkg.repository, {
+    type: "git",
+    url: "git+https://github.com/acme/lib.git",
+  });
 });
 
 test("entries live in the seed pack.entries.ts; vite.config.ts imports them", async () => {

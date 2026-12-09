@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
+import { mkTmp } from "./helpers.mjs";
 
 // hull/.github/workflows/ is kept from the old keelstackhq/hull repo but does not run here; hull's
 // CI is the `ci-hull` job of the monorepo's root ci.yml and its release is the root release.yml.
@@ -59,10 +59,10 @@ test("root ci.yml ci-hull installs nextest and cargo-deny at the .bosun/pins.tom
     "${{ github.workspace }}",
     root,
   );
-  const out = join(await mkdtemp(join(tmpdir(), "pins-")), "out");
+  const out = join(mkTmp("pins-"), "out");
   const r = spawnSync("bash", ["-euo", "pipefail", "-c", pins.run], {
     cwd: wd.startsWith("/") ? wd : join(root, wd),
-    env: { ...process.env, GITHUB_OUTPUT: out, RUNNER_TEMP: tmpdir() },
+    env: { ...process.env, GITHUB_OUTPUT: out, RUNNER_TEMP: mkTmp("hull-runner-") },
     encoding: "utf8",
   });
   assert.equal(r.status, 0, r.stderr);
@@ -172,7 +172,10 @@ test("root release.yml plans on merged PRs to main and releases behind the relea
   // the tag key lives in release-tags, read only by `release`, which writes the tag.
   assert.equal(draft.environment, undefined);
   assert.equal(publish.environment, "release");
-  assert.deepEqual(publish.permissions, { contents: "read", "id-token": "write" });
+  assert.deepEqual(publish.permissions, {
+    contents: "read",
+    "id-token": "write",
+  });
   assert.equal(release.environment, "release-tags");
   assert.deepEqual(release.permissions, { contents: "write" });
   // Exactly two environments: the owner's tap and the tag key's.

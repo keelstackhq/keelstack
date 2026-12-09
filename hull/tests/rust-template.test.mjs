@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -13,7 +12,7 @@ import { outputPath, overlaps } from "../scripts/lib/ownership.mjs";
 import { renderString } from "../scripts/lib/render-file.mjs";
 import { checkSubset } from "../scripts/lib/subset.mjs";
 import { renderNew } from "../scripts/render.mjs";
-import { lineCount } from "./helpers.mjs";
+import { lineCount, mkTmp } from "./helpers.mjs";
 
 const RUST = fileURLToPath(new URL("../template-rust", import.meta.url));
 const HULL = fileURLToPath(new URL("../template", import.meta.url));
@@ -35,7 +34,7 @@ async function walk(dir) {
 }
 
 async function render(pieces, vars = {}) {
-  const dir = join(await mkdtemp(join(tmpdir(), "hull-rust-")), "out");
+  const dir = join(mkTmp("hull-rust-"), "out");
   const result = await renderNew({ template: RUST, out: dir, pieces, vars });
   return { dir, result };
 }
@@ -142,7 +141,13 @@ test("ci.yml: the rust cache is saved on main only and the budget text is honest
 
 test("release.yml: every job has a timeout", async () => {
   const wf = YAML.parse(await readFile(join(BASE, ".github/workflows/release.yml"), "utf8"));
-  const want = { detect: 15, advisories: 15, build: 30, publish: 20, prepare: 15 };
+  const want = {
+    detect: 15,
+    advisories: 15,
+    build: 30,
+    publish: 20,
+    prepare: 15,
+  };
   assert.deepEqual(Object.keys(wf.jobs).sort(), Object.keys(want).sort());
   for (const [id, job] of Object.entries(wf.jobs)) {
     assert.equal(job["timeout-minutes"], want[id], id);
@@ -193,7 +198,7 @@ test("docs-only: only root markdown, docs/, .claude/ and LICENSE skip; crates/ n
 });
 
 test("docs-only CLI: unknown base runs everything; a docs commit skips", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "hull-docs-only-"));
+  const repo = mkTmp("hull-docs-only-");
   const git = (...a) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], {
       cwd: repo,
@@ -224,7 +229,7 @@ test("docs-only CLI: unknown base runs everything; a docs commit skips", async (
 });
 
 test("release-pending: hoist's package rules and tag format", async () => {
-  const root = await mkdtemp(join(tmpdir(), "hull-rel-"));
+  const root = mkTmp("hull-rel-");
   const put = async (rel, text) => {
     await mkdir(join(root, rel, ".."), { recursive: true });
     await writeFile(join(root, rel), text);
@@ -261,7 +266,7 @@ test("release-pending: hoist's package rules and tag format", async () => {
 });
 
 test("release-pending: multi-line arrays, workspace versions, single quotes, exclude", async () => {
-  const root = await mkdtemp(join(tmpdir(), "hull-rel2-"));
+  const root = mkTmp("hull-rel2-");
   const put = async (rel, text) => {
     await mkdir(join(root, rel, ".."), { recursive: true });
     await writeFile(join(root, rel), text);
@@ -303,7 +308,10 @@ test("release.yml: gated by vars.HOIST_RELEASE, hoist pinned, publish in env rel
   assert.match(raw, /hoist@\$HOIST_VERSION/);
   assert.match(raw, /HOIST_VERSION: \$\{\{ steps\.pins\.outputs\.hoist \}\}/);
   assert.equal(wf.jobs.publish.environment, "release");
-  assert.deepEqual(wf.jobs.publish.permissions, { contents: "write", "id-token": "write" });
+  assert.deepEqual(wf.jobs.publish.permissions, {
+    contents: "write",
+    "id-token": "write",
+  });
   for (const j of ["advisories", "build", "publish"]) {
     assert.match(wf.jobs[j].if, /needs\.detect\.outputs\.enabled == 'true'/, j);
   }
@@ -406,7 +414,7 @@ test("docs-only: changelog.d and docs/progress.d fragments count as docs (D2)", 
 });
 
 test("docs-only CLI: on a pull_request merge commit it diffs against HEAD^1, not the stale base (D3)", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "hull-docs-only-merge-"));
+  const repo = mkTmp("hull-docs-only-merge-");
   const git = (...a) =>
     execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], {
       cwd: repo,

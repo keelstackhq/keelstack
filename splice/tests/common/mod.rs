@@ -12,7 +12,7 @@ const AUTHOR: [(&str, &str); 2] = [("NAME", "Test"), ("EMAIL", "test@example.com
 
 /// An empty file used as `GIT_CONFIG_GLOBAL`, so the user's git config never leaks in.
 pub fn empty_git_config() -> PathBuf {
-    let p = std::env::temp_dir().join("splice-test-empty-gitconfig");
+    let p = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("splice-test-empty-gitconfig");
     if !p.exists() {
         let _ = std::fs::write(&p, "");
     }
@@ -213,7 +213,8 @@ pub fn amend_tip(repo: &Path, tag: &str) {
 /// The `splice` binary under test, with an isolated cache and git identity.
 pub fn splice_cmd() -> Command {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("splice");
-    let cache = std::env::temp_dir().join(format!("splice-test-cache-{}", std::process::id()));
+    let cache = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("splice-test-cache-{}", std::process::id()));
     cmd.env("SPLICE_CACHE_DIR", cache)
         .env("GIT_CONFIG_GLOBAL", empty_git_config())
         .env("GIT_CONFIG_NOSYSTEM", "1")

@@ -4,14 +4,14 @@
 // alias `new` is `create`, proxy / CA / config env and run-time-built GH_* names taint the gh
 // routes, more credential file names, and `gh pr review --approve`.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { test } from "node:test";
+import { mkTmp } from "./helpers.mjs";
 
 const COPIES = ["template", "template-rust"];
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
-const dir = mkdtempSync(join(tmpdir(), "guard-noreg-"));
+const dir = mkTmp("guard-noreg-");
 const ctx = { projectDir: dir };
 for (const f of [
   "pr.md",
@@ -240,7 +240,10 @@ test("main(raw): a legacy deny never calls the head rules", async () => {
       assert.equal(d?.decision, "deny", command);
       assert.match(d.reason, /main's guard/);
     }
-    const write = { tool_name: "Write", tool_input: { file_path: ".splice/lock.toml" } };
+    const write = {
+      tool_name: "Write",
+      tool_input: { file_path: ".splice/lock.toml" },
+    };
     assert.equal(main(JSON.stringify(write), { head })?.decision, "deny");
     assert.equal(calls, 0, `${copy}: head rules ran on a legacy deny`);
     // an enumerated intended allow falls through to the head rules
@@ -283,7 +286,7 @@ test("main(raw): a missing or throwing legacy judge denies every call; an ask st
 test("hook: a guard.mjs without guard-legacy.mjs next to it denies every call", async () => {
   const { copyFileSync } = await import("node:fs");
   const { spawnSync } = await import("node:child_process");
-  const lone = mkdtempSync(join(tmpdir(), "guard-lone-"));
+  const lone = mkTmp("guard-lone-");
   copyFileSync(
     new URL("../template/pieces/base/files/.claude/hooks/guard.mjs", import.meta.url),
     join(lone, "guard.mjs"),

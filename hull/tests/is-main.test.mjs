@@ -1,15 +1,15 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cp, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mkTmp } from "./helpers.mjs";
 
 const SCRIPTS = fileURLToPath(new URL("../scripts/", import.meta.url));
 
 test("isMain is true for the entry script, also when it is run through a symlink", async (t) => {
-  const tmp = await mkdtemp(join(tmpdir(), "hull-is-main-"));
+  const tmp = mkTmp("hull-is-main-");
   t.after(() => rm(tmp, { recursive: true, force: true }));
   const real = join(tmp, "real");
   await cp(join(SCRIPTS, "lib/is-main.mjs"), join(real, "lib/is-main.mjs"));

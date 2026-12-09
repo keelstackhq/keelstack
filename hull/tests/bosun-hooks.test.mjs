@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, symlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { chmod, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
+import { mkTmp } from "./helpers.mjs";
 
 // bosun's channel (keelstackhq/bosun channel/pieces/core) cannot own .claude/settings.json in a
 // hull repo, so hull's settings carry its two hooks, guarded to a no-op unless the repo uses bosun.
@@ -43,7 +43,7 @@ test("both templates' settings.json carry bosun's two hooks with bosun's matcher
 
 /** Run a hook command the way Claude Code does (a shell, hook JSON on stdin). */
 async function scenario({ bosun, toml }) {
-  const root = await mkdtemp(join(tmpdir(), "hull-bosun-"));
+  const root = mkTmp("hull-bosun-");
   const bin = join(root, "bin");
   await mkdir(bin);
   // Hermetic PATH: only the shell tools the fake bosun needs, so a real bosun on the machine's

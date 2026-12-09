@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { execFileSync } from "node:child_process";
-import { appendFile, cp, mkdtemp, writeFile, mkdir } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { appendFile, cp, writeFile, mkdir } from "node:fs/promises";
 import { test } from "node:test";
 import YAML from "yaml";
 import { CI_TASKS } from "../scripts/lib/ci-tasks.mjs";
-import { renderCombo } from "./helpers.mjs";
+import { renderCombo, mkTmp } from "./helpers.mjs";
 
 const read = (dir, rel) => readFile(join(dir, rel), "utf8");
 const { dir, result } = await renderCombo(["base"]);
@@ -210,7 +209,7 @@ test("affected.mjs triggers are a subset of the root format:check inputs", async
 });
 
 test("affected.mjs: docs-only skips; package or root config change runs", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "hull-affected-"));
+  const repo = mkTmp("hull-affected-");
   await cp(dir, repo, { recursive: true });
   const git = (...a) =>
     execFileSync("git", ["-c", "user.email=a@b.c", "-c", "user.name=t", ...a], {
@@ -229,10 +228,18 @@ test("affected.mjs: docs-only skips; package or root config change runs", async 
       env: { ...process.env, TURBO_SCM_BASE: base, TURBO_SCM_HEAD: "HEAD" },
     }).trim();
   const rootOnly = {
-    data: { affectedTasks: { items: [{ package: { name: "//" }, fullName: "//#format:check" }] } },
+    data: {
+      affectedTasks: {
+        items: [{ package: { name: "//" }, fullName: "//#format:check" }],
+      },
+    },
   };
   const pkgTask = {
-    data: { affectedTasks: { items: [{ package: { name: "shared" }, fullName: "shared#test" }] } },
+    data: {
+      affectedTasks: {
+        items: [{ package: { name: "shared" }, fullName: "shared#test" }],
+      },
+    },
   };
   const none = { data: { affectedTasks: { items: [] } } };
   const commit = async (rel) => {
@@ -260,7 +267,7 @@ test("affected.mjs: docs-only skips; package or root config change runs", async 
 });
 
 test("affected.mjs: ci.yml, scripts, .node-version, .npmrc each force a run", async () => {
-  const repo = await mkdtemp(join(tmpdir(), "hull-affected2-"));
+  const repo = mkTmp("hull-affected2-");
   await cp(dir, repo, { recursive: true });
   const git = (...a) =>
     execFileSync("git", ["-c", "user.email=a@b.c", "-c", "user.name=t", ...a], {
@@ -272,7 +279,11 @@ test("affected.mjs: ci.yml, scripts, .node-version, .npmrc each force a run", as
   git("commit", "-qm", "base");
   const base = git("rev-parse", "HEAD").trim();
   const rootOnly = {
-    data: { affectedTasks: { items: [{ package: { name: "//" }, fullName: "//#format:check" }] } },
+    data: {
+      affectedTasks: {
+        items: [{ package: { name: "//" }, fullName: "//#format:check" }],
+      },
+    },
   };
   for (const rel of [
     ".github/workflows/ci.yml",
@@ -333,7 +344,7 @@ test("affected step re-bases TURBO_SCM_BASE onto HEAD^1 of a pull_request merge 
   const run = steps[affectedIdx].run;
   const pre = run.slice(0, run.indexOf("curl "));
   assert.match(pre, /GITHUB_ENV/);
-  const repo = await mkdtemp(join(tmpdir(), "hull-scm-base-"));
+  const repo = mkTmp("hull-scm-base-");
   const git = (...a) =>
     execFileSync("git", ["-c", "user.email=a@b.c", "-c", "user.name=t", ...a], {
       cwd: repo,
@@ -349,13 +360,18 @@ test("affected step re-bases TURBO_SCM_BASE onto HEAD^1 of a pull_request merge 
   const current = git("rev-parse", "HEAD");
   git("checkout", "-q", "-b", "merge");
   git("merge", "-q", "--no-ff", "-m", "merge", "pr");
-  const envFile = join(repo, "..", `env-${Date.now()}`);
+  const envFile = join(mkTmp("hull-env-"), "env");
   await writeFile(envFile, "");
   const go = (event) =>
     execFileSync("bash", ["-c", `${pre}\necho "base=$TURBO_SCM_BASE"`], {
       cwd: repo,
       encoding: "utf8",
-      env: { ...process.env, TURBO_SCM_BASE: stale, GITHUB_EVENT_NAME: event, GITHUB_ENV: envFile },
+      env: {
+        ...process.env,
+        TURBO_SCM_BASE: stale,
+        GITHUB_EVENT_NAME: event,
+        GITHUB_ENV: envFile,
+      },
     }).trim();
   assert.equal(go("pull_request"), `base=${current}`);
   assert.match(await readFile(envFile, "utf8"), new RegExp(`TURBO_SCM_BASE=${current}`));

@@ -1,6 +1,7 @@
 // Finds `uses:` references in workflow sources (raw text, jinja included) for the SHA-pin test and
 // the docs/actions.md generator.
-import { mkdtemp, readdir, readFile } from "node:fs/promises";
+import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import YAML from "yaml";
@@ -79,12 +80,23 @@ export async function sourceFiles() {
   return files.sort();
 }
 
-/** Render every combo; returns [{ label, dir, files }] with the rendered workflow/action files. */
-export async function renderedFiles(combos = loadCombos().combos) {
+/**
+ * Render every combo; returns [{ label, dir, files }] with the rendered workflow/action files.
+ * With `root` the combos render under it and the caller removes it; without, a temp root is made
+ * and removed when the process exits.
+ * @param {import("./combos.mjs").Combo[]} [combos]
+ * @param {string} [root]
+ */
+export async function renderedFiles(combos = loadCombos().combos, root) {
   const { vars } = loadCombos();
   const out = [];
+  if (root === undefined) {
+    const own = mkdtempSync(join(tmpdir(), "hull-pins-"));
+    process.on("exit", () => rmSync(own, { recursive: true, force: true }));
+    root = own;
+  }
   for (const c of combos) {
-    const dir = join(await mkdtemp(join(tmpdir(), "hull-pins-")), "out");
+    const dir = join(await mkdtemp(join(root, "c-")), "out");
     await renderNew({
       template: join(ROOT, comboTemplate(c)),
       out: dir,
@@ -109,10 +121,15 @@ export async function allUses() {
   const tasks = join(ROOT, "scripts/lib/ci-tasks.mjs");
   for (const u of findUses(await readFile(tasks, "utf8")))
     out.push({ file: relative(ROOT, tasks), ...u });
-  for (const r of await renderedFiles())
-    for (const f of r.files)
-      for (const u of scanYaml(await readFile(f, "utf8")))
-        out.push({ file: `rendered:${r.label}/${relative(r.dir, f)}`, ...u });
+  const root = await mkdtemp(join(tmpdir(), "hull-pins-"));
+  try {
+    for (const r of await renderedFiles(undefined, root))
+      for (const f of r.files)
+        for (const u of scanYaml(await readFile(f, "utf8")))
+          out.push({ file: `rendered:${r.label}/${relative(r.dir, f)}`, ...u });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
   return out;
 }
 
@@ -126,7 +143,16 @@ export const HOIST_EXEMPT = /^keelstackhq\/hoist\/secrets@0{40}$/;
  * @returns {Promise<string[]>}
  */
 export async function uncoveredSources(combos) {
-  const rendered = await renderedFiles(combos);
+  const root = await mkdtemp(join(tmpdir(), "hull-pins-"));
+  try {
+    return await uncovered(combos, root);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+async function uncovered(combos, root) {
+  const rendered = await renderedFiles(combos, root);
   const covered = new Set();
   for (const f of await sourceFiles()) {
     const src = relative(ROOT, f);

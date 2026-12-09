@@ -4,14 +4,15 @@
 // a GH_HOST / token env prefix are refused; a body comes from a repo file (`--body-file pr.md`,
 // `-F body=@pr.md`). Both template copies; every DENY probe is denied by origin/main's guard too.
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
+import { mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
+import { mkTmp } from "./helpers.mjs";
 
 const COPIES = ["template", "template-rust"];
 const bash = (command) => ({ tool_name: "Bash", tool_input: { command } });
-const dir = mkdtempSync(join(tmpdir(), "guard-literal-"));
+const dir = mkTmp("guard-literal-");
 writeFileSync(join(dir, "pr.md"), "Closes #1\n");
 mkdirSync(join(dir, "docs"));
 writeFileSync(join(dir, "docs/pr.md"), "Closes #1\n");

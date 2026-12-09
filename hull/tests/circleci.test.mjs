@@ -1,15 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { mkdir, readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { cliPin, structuralProblems } from "../scripts/circleci-check.mjs";
 import { CI_PLAN, CI_TASKS } from "../scripts/lib/ci-tasks.mjs";
-import { renderCombo } from "./helpers.mjs";
+import { renderCombo, mkTmp } from "./helpers.mjs";
 
 const PIECE = fileURLToPath(new URL("../template/pieces/circleci/", import.meta.url));
 const FILES = join(PIECE, "files/.circleci");
@@ -201,11 +200,15 @@ test("rust cache keys come from .rust-cache-key, not from Cargo.lock; rust-affec
   const step = CI_PLAN.find((s) => s.id === "rust-affected").circleci;
   const command = YAML.parse(step)[0].run.command;
   const run = async (env, { script = true, lock = false } = {}) => {
-    const dir = await mkdtemp(join(tmpdir(), "hull-rust-affected-"));
+    const dir = mkTmp("hull-rust-affected-");
     const bin = join(dir, "bin");
     await mkdir(bin);
-    await writeFile(join(bin, "pnpm"), "#!/bin/sh\necho '{}'\n", { mode: 0o755 });
-    await writeFile(join(bin, "node"), '#!/bin/sh\necho "rust=$FAKE_RUST"\n', { mode: 0o755 });
+    await writeFile(join(bin, "pnpm"), "#!/bin/sh\necho '{}'\n", {
+      mode: 0o755,
+    });
+    await writeFile(join(bin, "node"), '#!/bin/sh\necho "rust=$FAKE_RUST"\n', {
+      mode: 0o755,
+    });
     if (script) {
       await mkdir(join(dir, ".github/scripts"), { recursive: true });
       await writeFile(join(dir, ".github/scripts/rust-affected.mjs"), "");
@@ -219,6 +222,7 @@ test("rust cache keys come from .rust-cache-key, not from Cargo.lock; rust-affec
         ...process.env,
         PATH: `${bin}:${process.env.PATH}`,
         BASH_ENV: join(dir, "env"),
+        TMPDIR: dir,
         ...env,
       },
     });
@@ -227,8 +231,14 @@ test("rust cache keys come from .rust-cache-key, not from Cargo.lock; rust-affec
       exported: (await readFile(join(dir, "env"), "utf8")).includes("RUST=true"),
     };
   };
-  assert.deepEqual(await run({ FAKE_RUST: "false" }), { key: "skip", exported: false });
-  assert.deepEqual(await run({}, { script: false }), { key: "skip", exported: false });
+  assert.deepEqual(await run({ FAKE_RUST: "false" }), {
+    key: "skip",
+    exported: false,
+  });
+  assert.deepEqual(await run({}, { script: false }), {
+    key: "skip",
+    exported: false,
+  });
   const noLock = await run({ FAKE_RUST: "true" });
   assert.match(noLock.key, /^[0-9a-f]{64}$/);
   assert.equal(noLock.exported, true);
@@ -240,7 +250,10 @@ test(".rust-cache-key is git-ignored in a rendered repo (it must not show up as 
   const cwd = web.dir;
   execFileSync("git", ["init", "-q"], { cwd });
   assert.equal(
-    execFileSync("git", ["check-ignore", ".rust-cache-key"], { cwd, encoding: "utf8" }).trim(),
+    execFileSync("git", ["check-ignore", ".rust-cache-key"], {
+      cwd,
+      encoding: "utf8",
+    }).trim(),
     ".rust-cache-key",
   );
 });

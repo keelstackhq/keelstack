@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { git } from "../scripts/lib/splice.mjs";
+import { mkTmp } from "./helpers.mjs";
 
 const BIN = process.env.SPLICE_BIN;
 const HULL = fileURLToPath(new URL("..", import.meta.url));
@@ -47,7 +47,9 @@ function previousTag() {
   });
   const own = r.status === 0 ? r.stdout.split("\n").filter((t) => SEMVER.test(t)) : [];
   const legacy = [...LEGACY].filter(([, sha]) => {
-    const a = spawnSync("git", ["merge-base", "--is-ancestor", sha, "HEAD"], { cwd: HULL });
+    const a = spawnSync("git", ["merge-base", "--is-ancestor", sha, "HEAD"], {
+      cwd: HULL,
+    });
     return a.status === 0;
   });
   return [...own, ...legacy.map(([t]) => t)].sort(bySemver).at(-1);
@@ -97,7 +99,7 @@ async function templateRepo(root, from = prev) {
 const run = (cwd, ...args) => spawnSync(BIN, args, { cwd, encoding: "utf8" });
 
 test("update keeps seed, merges shared, guards owned", { skip }, async (t) => {
-  const root = await mkdtemp(join(tmpdir(), "hull-update-"));
+  const root = mkTmp("hull-update-");
   t.after(() => rm(root, { recursive: true, force: true }));
   const { source, next } = await templateRepo(root);
   const app = join(root, "app");
@@ -159,7 +161,7 @@ test(
   "update deletes an unedited pre-0.1.0 explorer.md, keeps an edited one",
   { skip },
   async (t) => {
-    const root = await mkdtemp(join(tmpdir(), "hull-update-"));
+    const root = mkTmp("hull-update-");
     t.after(() => rm(root, { recursive: true, force: true }));
     const { source, next } = await templateRepo(root, FROM_EXPLORER);
     // The copy hull shipped (git blob ad17ec0f; tests/ai-layer.test.mjs checks the hash).
