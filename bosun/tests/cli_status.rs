@@ -167,7 +167,8 @@ fn pull_requests_in_the_bulk_read_are_not_counted() {
     let (code, v) = run(&fake, "session_a", T0, &["status"]);
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["issues_by_state"], json!({"ready": 1}));
-    assert_eq!(v["data"]["stale_ready"]["count"], 1);
+    // A ready issue with no age is fresh: it is not stale (the inbox threshold).
+    assert_eq!(v["data"]["stale_ready"]["count"], 0);
     assert_eq!(v["data"]["bot_issues"], json!([]));
 }
 
@@ -205,4 +206,20 @@ fn bot_issues_and_stale_ready_have_counts_and_ages() {
         ])
     );
     assert_eq!(d["stale_ready"], json!({"count": 2, "oldest_days": 10}));
+}
+
+#[test]
+fn stale_ready_counts_only_ready_issues_at_the_inbox_threshold() {
+    let fake = FakeGithub::start();
+    fake.issue(40, "old", &["bosun:state/ready"], "");
+    fake.issue_updated(40, "2026-10-20T10:00:00Z");
+    fake.issue(41, "fresh", &["bosun:state/ready"], "");
+    fake.issue_updated(41, "2026-10-22T08:00:00Z");
+    let (code, v) = run(&fake, "session_a", T0, &["status"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["issues_by_state"], json!({"ready": 2}));
+    assert_eq!(
+        v["data"]["stale_ready"],
+        json!({"count": 1, "oldest_days": 2})
+    );
 }

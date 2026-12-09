@@ -31,6 +31,9 @@ pub fn process_red(gh: &dyn Github) -> Result<Option<u64>> {
         .map(|i| i.number))
 }
 
+/// Open issues in `ready` for at least this many days count as stale (`status` and `inbox`).
+pub(crate) const STALE_READY_DAYS: i64 = 1;
+
 /// Labels of the issues bosun files itself; `status` counts them with their age.
 pub(crate) const BOT_LABELS: [&str; 3] = ["bosun:process-fix", "bosun:fix-task", "bosun:lesson"];
 
@@ -135,7 +138,10 @@ pub fn run(dir: Option<&Path>) -> CmdResult {
             .filter(|(st, _)| *st == State::Ready)
             .flat_map(|(_, g)| g),
         now,
-    );
+    )
+    .into_iter()
+    .filter(|d| *d >= STALE_READY_DAYS)
+    .collect();
 
     let daily = limits_from_default(gh, ctx)?.budget.daily_usd;
     let pct = if daily > 0.0 {

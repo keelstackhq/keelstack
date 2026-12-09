@@ -274,6 +274,14 @@ impl Run<'_> {
                 r => r?,
             }
         }
+        // `[merge] keep_commits_when_changed` of the default branch: no squash auto-merge.
+        if let Some((glob, path)) = crate::cli::merge::keep_commits_match(gh, m)? {
+            return skip(format!(
+                "no auto-merge: revert PR #{m} changes {} and keep_commits_when_changed has {}; the orchestrator merges it with a merge commit (`bosun merge {m}`)",
+                crate::core::text::inert(&path, 200),
+                crate::core::text::inert(&glob, 200)
+            ));
+        }
         match enable_auto_merge_any(gh, &pull) {
             Ok(_) => Ok(json!({"action": "ready", "pr": n, "revert_pr": m,
                 "why": "auto-merge is on; the revert merges when ci-ok is green"})),

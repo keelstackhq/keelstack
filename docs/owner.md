@@ -1,6 +1,6 @@
 # Owner page: what you must do
 
-Pointers and commands only. Rules: `bosun/src/core/risk_default.toml`; process: `AGENTS.md`.
+Pointers and commands only. Rules: `.bosun/risk.toml`; process: `AGENTS.md`.
 
 ## Daily
 - `bosun inbox --for owner` shows what waits on you.

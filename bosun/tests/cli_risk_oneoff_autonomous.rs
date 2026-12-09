@@ -78,7 +78,8 @@ fn sign_with(
         "approved": true, "confidence": 0.95, "major": 0});
     let verdict = format!("Review verdict: approve 0.95, 0 blocker.\n\n{r}");
     fake.comment_by(1, "github-actions[bot]", &verdict);
-    let dir = tempfile::tempdir().unwrap().keep();
+    let _guard = tempfile::tempdir().unwrap();
+    let dir = _guard.path().to_path_buf();
     std::fs::write(dir.join("key.pem"), pem).unwrap();
     let out = bosun()
         .env("BOSUN_GITHUB_API", fake.url())

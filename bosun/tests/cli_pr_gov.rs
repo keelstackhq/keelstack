@@ -331,3 +331,21 @@ fn a_governance_path_the_base_r_gov_misses_or_does_not_gate_for_the_owner_is_ref
         assert_eq!(code, 3, "{rules}: {v}");
     }
 }
+
+#[test]
+fn a_keep_commits_match_turns_on_no_auto_merge() {
+    let (fake, dir) = setup();
+    fake.pull_file(30, ".bosun/bosun.toml", "modified", 1, 1, None);
+    let rule = "[merge]\nkeep_commits_when_changed = [\".bosun/**\"]\n";
+    fake.content(".bosun/bosun.toml", "main", rule);
+    fake.content(".bosun/bosun.toml", "refs/heads/main", rule);
+    stamps::ready(&fake, dir.path(), 30);
+    let (code, v) = pr(&fake, dir.path(), &["--pr", "30", "--ready"]);
+    assert_eq!(code, 0, "{v}");
+    let d = &v["data"];
+    assert_eq!(d["auto_merge"], false, "{v}");
+    assert_eq!(d["ready"], "orchestrator", "{v}");
+    assert!(d["note"].as_str().unwrap().contains("merge commit"), "{v}");
+    assert_eq!(d["merge_next"], "bosun merge 30", "{v}");
+    assert_eq!(fake.auto_merge_enabled(30), None);
+}

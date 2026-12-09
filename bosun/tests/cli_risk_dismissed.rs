@@ -241,7 +241,8 @@ fn a_newer_review_or_plain_comment_approves() {
 }
 
 fn sign_cmd(fake: &FakeGithub, print: bool) -> (i32, Value) {
-    let key = tempfile::tempdir().unwrap().keep().join("key.pem");
+    let _guard = tempfile::tempdir().unwrap();
+    let key = _guard.path().join("key.pem");
     std::fs::write(&key, PEM).unwrap();
     let out = bosun()
         .env("BOSUN_GITHUB_API", fake.url())

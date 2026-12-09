@@ -242,7 +242,8 @@ fn other_policies_are_unchanged() {
 }
 
 fn sign(fake: &FakeGithub, k: &Key, session: &str) -> (i32, Value) {
-    let dir = tempfile::tempdir().unwrap().keep();
+    let _guard = tempfile::tempdir().unwrap();
+    let dir = _guard.path().to_path_buf();
     let path = dir.join("key.pem");
     std::fs::write(&path, &k.1).unwrap();
     let out = bosun()

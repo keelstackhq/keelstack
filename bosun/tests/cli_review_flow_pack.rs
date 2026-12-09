@@ -109,7 +109,7 @@ fn a_head_not_in_the_checkout_has_no_stamps() {
     assert_eq!(v["data"]["draft"], false);
     let text = v["data"]["instructions"].as_str().unwrap();
     assert!(
-        text.contains("scratchpad") && text.contains("--from -"),
+        !text.contains("scratchpad") && text.contains("--from -"),
         "{text}"
     );
     assert!(v["data"]["gate_stamps"].is_null(), "{v}");

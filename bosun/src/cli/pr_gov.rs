@@ -177,6 +177,27 @@ pub(crate) fn queue(app: &App, mut pull: Pull, base: &str, rerun: &str, ready: b
             Err(e) => return Err(e),
         }
     }
+    // A PR whose commits must stay (`[merge] keep_commits_when_changed` of the default branch
+    // matches a changed path) never gets squash auto-merge: the orchestrator merges it with
+    // `bosun merge`, which picks a merge commit.
+    if let Some((glob, path)) = super::merge::keep_commits_match(gh, n)? {
+        let note = format!(
+            "no auto-merge: PR #{n} changes {} and the default branch's [merge] keep_commits_when_changed has {}, so the orchestrator merges it with a merge commit",
+            crate::core::text::inert(&path, 200),
+            crate::core::text::inert(&glob, 200)
+        );
+        eprintln!("bosun: {note}");
+        let merge_next = format!("bosun merge {n}");
+        return Ok(Outcome::data(json!({
+            "pr": pr_json(&pull), "task": null, "ready": "orchestrator", "auto_merge": false,
+            "auto_merge_route": null, "enforced_checks": enforced, "trailers": trailers,
+            "gates": gates.iter().map(|(c, s)| json!({"context": c, "state": s})).collect::<Vec<_>>(),
+            "pending_checks": pending.iter().map(|(c, s)| json!({"context": c, "state": s}))
+                .collect::<Vec<_>>(),
+            "note": note, "merge_next": merge_next,
+        }))
+        .with_next("Bash", json!({"command": merge_next})));
+    }
     let route = enable_auto_merge_any(gh, &pull).map_err(|e| {
         let mut e = if is_already_clean(&e) {
             let clean = BosunError::needs_human(
