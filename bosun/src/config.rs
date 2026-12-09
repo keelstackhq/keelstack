@@ -62,6 +62,10 @@ pub struct Config {
     /// `[main_health]` (D-028): whether a red main blocks. Release ordering as for `intake`.
     #[serde(skip_serializing_if = "MainHealth::is_default")]
     pub main_health: MainHealth,
+    /// `[merge]` (plan r5 G4): how `bosun merge` merges. Read only from the default branch's
+    /// config, never the PR head. Release ordering as for `intake`.
+    #[serde(skip_serializing_if = "Merge::is_default")]
+    pub merge: Merge,
 }
 
 /// `intake` is the zero-touch flag (`intake = true`) or the `[intake]` table (its keys are read by
@@ -202,6 +206,7 @@ impl Default for Config {
             ci: Ci::default(),
             folders: Vec::new(),
             main_health: MainHealth::default(),
+            merge: Merge::default(),
         }
     }
 }
@@ -280,6 +285,22 @@ pub struct MainHealth {
     /// True (default): a red main blocks `main-open`, approvals, spawns and leases. False: it only
     /// warns.
     pub block: bool,
+}
+
+/// `[merge]`: `keep_commits_when_changed` lists touch globs; a PR that changes a matching path is
+/// merged with a merge commit (its commits stay on the default branch) unless `--method` says
+/// otherwise, and `bosun pr --ready` leaves it to the orchestrator's `bosun merge`.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize, Default)]
+#[serde(deny_unknown_fields, default)]
+pub struct Merge {
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub keep_commits_when_changed: Vec<String>,
+}
+
+impl Merge {
+    fn is_default(&self) -> bool {
+        *self == Merge::default()
+    }
 }
 
 impl Default for MainHealth {
@@ -755,6 +776,14 @@ impl Config {
             }
         }
         c.session.resolve(file)?;
+        if let Err(e) = crate::core::glob::parse_all(&c.merge.keep_commits_when_changed) {
+            return Err(BosunError::error(
+                format!("{file}: merge.keep_commits_when_changed: {e}"),
+                format!(
+                    "edit {file}: list repo paths or globs (* ? ** only) in merge.keep_commits_when_changed"
+                ),
+            ));
+        }
         if c.mode.policy.is_some() {
             return Err(BosunError::error(
                 format!("{file}: policy is not a [mode] key"),

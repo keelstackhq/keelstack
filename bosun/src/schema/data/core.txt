@@ -190,7 +190,7 @@ verdict apply = {pr: int, head_sha: str, approved: bool, status: str, reasons: [
     | {comment_id: int, author: str, refused: str, status: null, accepted: bool}
     | {comment_id: int, author: str, accepted: bool};
 pr = {pr: int, created: bool, draft: bool, head_sha: str, auto_merge: bool,
-    task_state: str | null, ready?: bool | "pending", merged?: bool, epic_closed?: bool,
+    task_state: str | null, ready?: bool | "pending" | "orchestrator", merged?: bool, epic_closed?: bool,
     auto_merge_route?: str | null, enforced_checks?: str | null, note?: str, touch_check?: str,
     gates?: [{context: str, state: str}], pending_checks?: [{context: str, state: str}],
     trailers?: {checked: int, required: bool, unread: int, missing: [{sha: str, missing: [str]}]},
@@ -203,7 +203,7 @@ pr = {pr: int, created: bool, draft: bool, head_sha: str, auto_merge: bool,
     | {pr: null, task: null, mode: str, created: bool, branch: str, draft: bool,
     ready: bool | "pending", auto_merge: bool, note: str};
 merge = {pr: int, head_sha: str, merged: bool, already_merged?: bool, method?: str,
-    ci_provider?: str, enforcement?: str, tasks: [int]};
+    method_why?: str, ci_provider?: str, enforcement?: str, tasks: [int]};
 enforcement = {enforcement: str, changed: bool, file: str};
 mode = {mode: str, mode_source: str, knobs: {[str]: {value: str | int, source: str}}, brake: any,
     brake_note: str};
