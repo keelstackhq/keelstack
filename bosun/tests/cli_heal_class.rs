@@ -73,10 +73,15 @@ fn merged(fake: &FakeGithub, n: u64, sha: &str, ci: &str, at: &str) {
 
 /// Red main; #4 merged green, #5 (adds `broken`) merged red.
 fn world(sha5: &str) -> FakeGithub {
+    world_ci(sha5, "failure")
+}
+
+/// As [`world`], with `ci-ok` of #5's merge commit ending in `ci`.
+fn world_ci(sha5: &str, ci: &str) -> FakeGithub {
     let fake = FakeGithub::start();
     fake.issue(3, "main is red", &["bosun:main-red"], "");
     merged(&fake, 4, "good4", "success", "2026-11-10T10:00:00Z");
-    merged(&fake, 5, sha5, "failure", "2026-11-11T10:00:00Z");
+    merged(&fake, 5, sha5, ci, "2026-11-11T10:00:00Z");
     fake.pull_file(5, "broken", "added", 1, 0, Some("@@ -0,0 +1 @@\n+x"));
     fake.status("sha5", "risk-check", "success", "normal risk");
     fake
@@ -84,17 +89,22 @@ fn world(sha5: &str) -> FakeGithub {
 
 /// The red run of `sha` (workflow file `path`, run conclusion `conclusion`) with its jobs.
 fn red_run(fake: &FakeGithub, sha: &str, path: &str, conclusion: &str, jobs: Value) {
+    run_as(fake, RUN, sha, path, conclusion, jobs);
+}
+
+/// Workflow run `id` of `sha`, listed after the runs already there.
+fn run_as(fake: &FakeGithub, id: u64, sha: &str, path: &str, conclusion: &str, jobs: Value) {
     let mut s = fake.state.lock().unwrap();
     s.runs.push(
-        json!({"id": RUN, "head_sha": sha, "path": path, "name": "CI",
+        json!({"id": id, "head_sha": sha, "path": path, "name": "CI",
         "event": "push", "status": "completed", "conclusion": conclusion,
-        "html_url": format!("https://github.test/acme/widget/actions/runs/{RUN}")}),
+        "html_url": format!("https://github.test/acme/widget/actions/runs/{id}")}),
     );
-    let mut r = common::fake::verdict_run_json(RUN);
+    let mut r = common::fake::verdict_run_json(id);
     r["path"] = json!(path);
     r["run_attempt"] = json!(1);
-    s.verdict_runs.insert(RUN, r);
-    s.verdict_jobs.insert((RUN, 1), jobs);
+    s.verdict_runs.insert(id, r);
+    s.verdict_jobs.insert((id, 1), jobs);
 }
 
 fn heal(fake: &FakeGithub, dir: &Path) -> Value {
@@ -179,7 +189,8 @@ fn a_gate_skipped_run_asks_the_owner_without_a_revert() {
 #[test]
 fn a_run_that_never_started_asks_the_owner() {
     let (_t, dir, sha) = repo();
-    let fake = world(&sha);
+    // The red `ci-ok` itself never started, so the run that never started is its run.
+    let fake = world_ci(&sha, "startup_failure");
     red_run(
         &fake,
         &sha,
@@ -216,6 +227,141 @@ fn an_unknown_class_heals_as_today() {
     assert_eq!(v["data"]["main"]["class"], "unknown", "{v}");
 }
 
+/// A failed `ci-ok` job run of a test failure (the run that owns the red `ci-ok`).
+fn test_jobs() -> Value {
+    json!([
+        {"name": "ci", "conclusion": "failure", "steps": [
+            {"name": "cargo test", "conclusion": "failure"}]},
+        {"name": "ci-ok", "conclusion": "failure", "steps": [
+            {"name": "check", "conclusion": "failure"}]}])
+}
+
+#[test]
+fn a_green_ci_ok_with_an_unrelated_startup_failure_does_not_ask_the_owner() {
+    // ci-ok of the newest merge is green; another workflow never started on that sha.
+    let (_t, dir, sha) = repo();
+    let fake = world_ci(&sha, "success");
+    red_run(
+        &fake,
+        &sha,
+        ".github/workflows/release.yml",
+        "startup_failure",
+        json!([]),
+    );
+    let before = pull_numbers(&fake);
+    let v = heal(&fake, &dir);
+    assert_eq!(v["exit_code"], 0, "{v}");
+    let row = &v["data"]["main"];
+    assert_eq!(row["action"], "skip", "{v}");
+    assert_eq!(row["why"], "the newest merge is not red (yet)", "{v}");
+    assert!(v["error"].is_null(), "{v}");
+    assert_eq!(pull_numbers(&fake), before, "no revert PR is opened");
+}
+
+#[test]
+fn the_run_that_owns_the_red_ci_ok_is_classified_not_the_first_red_run() {
+    // Listed first: a startup_failure of another workflow and a red main-health run without
+    // an aggregator. The red ci-ok belongs to the CI run with a failed test: heal as today.
+    let (_t, dir, sha) = repo();
+    let fake = world(&sha);
+    run_as(
+        &fake,
+        70,
+        &sha,
+        ".github/workflows/release.yml",
+        "startup_failure",
+        json!([]),
+    );
+    let health = json!([{"name": "health", "conclusion": "failure", "steps": [
+        {"name": "check", "conclusion": "failure"}]}]);
+    run_as(
+        &fake,
+        71,
+        &sha,
+        ".github/workflows/main-health.yml",
+        "failure",
+        health,
+    );
+    red_run(
+        &fake,
+        &sha,
+        ".github/workflows/ci.yml",
+        "failure",
+        test_jobs(),
+    );
+    let v = heal(&fake, &dir);
+    assert_today(&v, &fake);
+    assert_eq!(v["data"]["main"]["class"], "test", "{v}");
+}
+
+/// Task #7 with a live lease and its open PR #30 failing `ci-ok`: heal notifies the holder.
+fn red_pr_row(fake: &FakeGithub) {
+    fake.issue(7, "Task seven", &["bosun:state/review"], "");
+    let live = "2026-11-12T12:20:00Z";
+    fake.comment(7, &common::lease_note("session_w", live, "src/x.rs"));
+    fake.comment(7, r#"{"bosun":"task-pr","session":"session_w","pr":30}"#);
+    fake.pull(30, "PR 30", "feat/7", "Closes #7");
+    fake.pull_as_issue(30, "PR 30");
+    fake.pull_commit_shas(30, &["sha30"]);
+    fake.check_run_by("sha30", "ci", "failure", ACTIONS);
+    fake.check_run_by("sha30", "ci-ok", "failure", ACTIONS);
+    fake.run_with_job("sha30", "ci", "failure", "error[E0308]: mismatched types");
+}
+
+fn gate_skipped_jobs() -> Value {
+    json!([
+        {"name": "ci-bosun", "conclusion": "skipped", "steps": []},
+        {"name": "ci-ok", "conclusion": "failure", "steps": [
+            {"name": "check", "conclusion": "failure"}]}])
+}
+
+#[test]
+fn ask_owner_with_pr_calls_exits_0_and_keeps_the_calls() {
+    let (_t, dir, sha) = repo();
+    let fake = world(&sha);
+    red_pr_row(&fake);
+    red_run(
+        &fake,
+        &sha,
+        ".github/workflows/ci.yml",
+        "failure",
+        gate_skipped_jobs(),
+    );
+    let before = pull_numbers(&fake);
+    let v = heal(&fake, &dir);
+    assert_eq!(v["exit_code"], 0, "{v}");
+    assert_eq!(v["ok"], true, "{v}");
+    let row = &v["data"]["main"];
+    assert_eq!(row["action"], "ask-owner", "{v}");
+    assert_eq!(row["class"], "gate-skipped", "{v}");
+    assert!(
+        row["why"].as_str().unwrap().contains("ask the owner"),
+        "{v}"
+    );
+    assert_eq!(v["data"]["prs"][0]["action"], "notify", "{v}");
+    assert_eq!(v["next"][0]["tool"], "send_message", "{v}");
+    assert_eq!(v["next"][0]["args"]["session_id"], "session_w", "{v}");
+    assert_eq!(pull_numbers(&fake), before, "no revert PR is opened");
+}
+
+#[test]
+fn ask_owner_without_pr_calls_exits_5() {
+    let (_t, dir, sha) = repo();
+    let fake = world(&sha);
+    red_run(
+        &fake,
+        &sha,
+        ".github/workflows/ci.yml",
+        "failure",
+        gate_skipped_jobs(),
+    );
+    let v = heal(&fake, &dir);
+    assert_eq!(v["exit_code"], 5, "{v}");
+    assert_eq!(v["error"]["kind"], "needs-human", "{v}");
+    assert_eq!(v["data"]["main"]["action"], "ask-owner", "{v}");
+    assert_eq!(v["next"], json!([]), "{v}");
+}
+
 #[test]
 fn decide_main_asks_the_owner_only_when_no_code_change_helps() {
     let ask = |c| {
@@ -232,6 +378,11 @@ fn decide_main_asks_the_owner_only_when_no_code_change_helps() {
             }
             a => panic!("{c:?}: {a:?}"),
         }
+    }
+    // A run that never started may come from a PR that changed the workflow file.
+    match ask(Class::InfraStartup) {
+        MainAction::AskOwner(w) => assert!(w.contains("revert"), "{w}"),
+        a => panic!("{a:?}"),
     }
     for c in [Class::Test, Class::Unknown, Class::CancelledSuperseded] {
         assert_eq!(ask(c), MainAction::Walk, "{c:?}");

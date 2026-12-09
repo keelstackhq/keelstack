@@ -86,7 +86,7 @@ pub fn decide_main(m: &RedMain) -> MainAction {
             "only the aggregator gate failed and every gated job was skipped (a workflow or path filter problem)"
         }
         Class::InfraStartup => {
-            "the run never started (startup_failure: the workflow file, runners or billing)"
+            "the run never started (startup_failure: the workflow file, runners or billing; when a merged PR changed the workflow file, a revert of that PR may also fix it)"
         }
         Class::Test | Class::CancelledSuperseded | Class::Unknown => return MainAction::Walk,
     };
