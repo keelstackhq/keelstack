@@ -21,12 +21,12 @@ follows [the start checklist](start-checklist.md) instead. This file is versione
 check its sha256 before running it, from the repo root:
 
 ```bash
-curl -fsSL https://keelstack.dev/assess/v0.27.1.mjs -o /tmp/assess.mjs
+curl -fsSL https://keelstack.dev/assess/v0.27.2.mjs -o /tmp/assess.mjs
 echo "3a1c8d61efc5770f500d2bfe571497a5071f97b2665a41639f20a47c384c6701  /tmp/assess.mjs" | sha256sum -c
 node /tmp/assess.mjs --assess --json
 ```
 
-The sha256 is that of hull v0.27.1's `template/pieces/base/files/scripts/ready.mjs` (a hull test
+The sha256 is that of hull v0.27.2's `template/pieces/base/files/scripts/ready.mjs` (a hull test
 keeps it equal); never use an unpinned latest URL. With a hull clone, run that file directly. It
 reads files (regular files up to 1 MB, never symlinks) and writes nothing.
 
