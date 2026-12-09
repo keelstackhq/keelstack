@@ -26,6 +26,9 @@ pub struct Issue {
     /// RFC 3339 time of the last change; empty when GitHub did not say.
     #[serde(default)]
     pub updated_at: String,
+    /// RFC 3339 time the issue was opened; empty when GitHub did not say.
+    #[serde(default)]
+    pub created_at: String,
     /// The slug of the GitHub App that wrote the issue or PR (`performed_via_github_app`).
     #[serde(
         default,
@@ -580,6 +583,9 @@ pub struct WorkflowRun {
     pub run_started_at: String,
     #[serde(default)]
     pub updated_at: String,
+    /// The latest attempt of the run (`run_attempt`); 0 when GitHub does not say.
+    #[serde(default)]
+    pub run_attempt: u64,
 }
 
 /// One workflow run of a head sha (`GET /actions/runs?head_sha=`): which file ran, on what event.
@@ -627,6 +633,18 @@ pub struct RunPullBase {
 pub struct RunJob {
     #[serde(default)]
     pub name: String,
+    #[serde(default)]
+    pub steps: Vec<RunStep>,
+}
+
+/// A job of a workflow run attempt with its own result (`conclusion`: `failure`, `timed_out`,
+/// `skipped`, ...; empty while it runs) and its steps, as main-health classifies it (spec §9).
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+pub struct AttemptJob {
+    #[serde(default, deserialize_with = "text_or_empty")]
+    pub name: String,
+    #[serde(default, deserialize_with = "text_or_empty")]
+    pub conclusion: String,
     #[serde(default)]
     pub steps: Vec<RunStep>,
 }

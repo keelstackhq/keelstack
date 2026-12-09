@@ -612,7 +612,15 @@ High-risk PRs:
   the status text and are printed as `risk_from_status` (advisory); `files` is the comparison
   of base and the listed head, so statuses, files and head describe one commit
   (`files_truncated` is true at GitHub's compare cap of 300 files: review the PR on GitHub then). PRs that wait
-  for an owner but are not ready are listed under `waiting`. A bare PR number is a usage
+  for an owner but are not ready are listed under `waiting`. A gate workflow (a workflow file of
+  the trust list: risk, verdict, signer, main-open, review) whose newest run on the head ended with
+  `startup_failure` (GitHub ends a `pull_request_target` run that way when an Actions policy does
+  not allow it) is named in `waiting[].why`, inert in a code span and each name once, after the
+  reason ("...; workflow `risk` had `startup_failure` on this head: the owner checks Settings >
+  Actions > General > Policies (allow pull_request_target runs)"). A head with no `risk-check`
+  status at all (the risk workflow never posted its `pending`) is read for such runs once, and is
+  listed as waiting with the reason "no risk-check on this head" only when one is found; a failed
+  runs read adds nothing. A bare PR number is a usage
   error: each argument names the head the owner saw. The command recomputes the list and
   posts `/bosun approve <head>` on each PR only if every named PR is ready at exactly that
   head; otherwise nothing is posted (exit 3, `data.not_ready`, for example `head changed`) and

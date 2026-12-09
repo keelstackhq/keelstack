@@ -38,15 +38,32 @@ pub(crate) fn has(issue: &crate::github::Issue, label: &str) -> bool {
     issue.labels.iter().any(|l| l == label)
 }
 
-/// Whole days since each issue last changed. The issue type carries no creation time, so this
-/// is `updated_at`; one with no time counts as 0.
+/// Whole days since each issue was opened (`created_at`; `updated_at` when GitHub sent no
+/// creation time, so a comment never makes an old issue look fresh). No time counts as 0.
 pub(crate) fn ages_days<'a>(
     issues: impl Iterator<Item = &'a crate::github::Issue>,
     now: Timestamp,
 ) -> Vec<i64> {
     issues
-        .map(|i| parse_rfc3339(&i.updated_at).map_or(0, |t| (now.0 - t.0).max(0) / 86_400))
+        .map(|i| {
+            let at = if i.created_at.is_empty() {
+                &i.updated_at
+            } else {
+                &i.created_at
+            };
+            parse_rfc3339(at).map_or(0, |t| (now.0 - t.0).max(0) / 86_400)
+        })
         .collect()
+}
+
+/// The open PRs of the approve board: how many wait for the owner's approval, how many wait on
+/// something else (as `bosun inbox` lists them), and how many could not be read.
+fn pr_counts(app: &App) -> serde_json::Value {
+    match super::approve::board(app.gh.as_ref(), &app.ctx, true) {
+        Ok(b) => json!({"ready": b.ready.len(), "waiting": b.waiting.len(),
+            "skipped": b.skipped.len()}),
+        Err(_) => json!({"ready": 0, "waiting": 0, "skipped": 1}),
+    }
 }
 
 pub fn run(dir: Option<&Path>) -> CmdResult {
@@ -72,11 +89,16 @@ pub fn run(dir: Option<&Path>) -> CmdResult {
         spend = spend_total_today(&registry::trusted_spend_notes(gh)?, now.day_start());
     }
 
+    // Any active state label holds a lease, also next to an inactive one (`ready` + `building`);
+    // `by_state` files an issue under its first state only, so it serves the counts alone.
     let mut active: Vec<&crate::github::Issue> = open
-        .by_state
+        .all
         .iter()
-        .filter(|(st, _)| st.is_active())
-        .flat_map(|(_, group)| group)
+        .filter(|i| {
+            State::ALL
+                .iter()
+                .any(|s| s.is_active() && has(i, &s.label()))
+        })
         .collect();
     active.sort_by_key(|i| i.number);
     let mut held = Vec::new();
@@ -139,6 +161,7 @@ pub fn run(dir: Option<&Path>) -> CmdResult {
         "daily_usd": daily,
         "budget_pct": pct,
         "integrity": if reduced.is_some() { "reduced" } else { "full" },
+        "prs": pr_counts(&app),
     });
     if let Some(why) = reduced {
         data["integrity_reason"] = json!(why);
@@ -229,4 +252,24 @@ fn archive_children(
         &results,
         &live_leases(&held, now),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn issue(created: &str, updated: &str) -> crate::github::Issue {
+        serde_json::from_value(json!({"number": 1, "title": "t", "state": "open",
+            "created_at": created, "updated_at": updated}))
+        .unwrap()
+    }
+
+    #[test]
+    fn age_counts_from_creation_not_from_the_last_comment() {
+        let now = parse_rfc3339("2026-10-22T10:00:00Z").unwrap();
+        let old = issue("2026-10-12T10:00:00Z", "2026-10-22T09:00:00Z");
+        assert_eq!(ages_days([&old].into_iter(), now), vec![10]);
+        let unsaid = issue("", "2026-10-20T10:00:00Z");
+        assert_eq!(ages_days([&unsaid].into_iter(), now), vec![2]);
+    }
 }

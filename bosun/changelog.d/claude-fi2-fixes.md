@@ -1,0 +1,1 @@
+- `approve --list` lists a PR whose gate workflow never started; `inbox` and `digest` read the board once and show its owner rows; main-health and `heal` classify the latest attempt by job conclusion; `status` keeps every lease and `wait` matches its schema.

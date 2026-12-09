@@ -84,6 +84,10 @@ pub const RECENT_PAGES: usize = 5;
 /// What `permission` returns when a proxy hides the answer: not a writer, not known to lack access.
 pub const UNKNOWN_PERMISSION: &str = "unknown";
 
+/// Most pages of `GET /actions/runs?status=waiting` one read takes (100 runs a page); each
+/// waiting run may cost one more `pending_deployments` read in `inbox`.
+pub const WAITING_RUNS_PAGES: usize = 3;
+
 pub trait Github {
     /// Issues (never pull requests) carrying all of `labels`.
     fn list_issues(&self, labels: &[&str], state: IssueState) -> Result<Vec<Issue>>;
@@ -210,13 +214,26 @@ pub trait Github {
     fn workflow_run_attempt(&self, id: u64, n: u64) -> Result<Option<WorkflowRun>>;
     /// The jobs of attempt `n` of run `id`, with their steps; a 404 is an error.
     fn run_attempt_jobs(&self, id: u64, n: u64) -> Result<Vec<RunJob>>;
+    /// The same jobs with each job's own conclusion (spec §9, main-health); a 404 is an error.
+    fn attempt_job_results(&self, id: u64, n: u64) -> Result<Vec<types::AttemptJob>>;
     /// The workflow runs of `sha` (`GET /actions/runs?head_sha=`, every page), each with its
     /// workflow file (`path`) and event, newest first as GitHub lists them.
     fn workflow_runs_of(&self, sha: &str) -> Result<Vec<ShaRun>>;
-    /// The runs GitHub says wait (`GET /actions/runs?status=waiting`, every page), for example
-    /// on an environment's required reviewers. The default knows none.
+    /// The runs GitHub says wait (`GET /actions/runs?status=waiting`), for example on an
+    /// environment's required reviewers: at most [`WAITING_RUNS_PAGES`] pages, and whether a
+    /// page was left (`truncated`). The default knows none.
+    fn waiting_runs_capped(&self) -> Result<(Vec<ShaRun>, bool)> {
+        Ok((Vec::new(), false))
+    }
+    /// [`Github::waiting_runs_capped`] without the flag; a cut list is said on stderr.
     fn waiting_runs(&self) -> Result<Vec<ShaRun>> {
-        Ok(Vec::new())
+        let (runs, truncated) = self.waiting_runs_capped()?;
+        if truncated {
+            eprintln!(
+                "bosun: warning: more than {WAITING_RUNS_PAGES} pages of waiting runs; only the first are listed"
+            );
+        }
+        Ok(runs)
     }
     /// The environments run `id` waits on (`GET /actions/runs/{id}/pending_deployments`);
     /// `None` when that is unknown (the read failed or this client cannot read it).
@@ -602,6 +619,13 @@ impl Github for LiveGithub {
     }
 
     fn run_attempt_jobs(&self, id: u64, n: u64) -> Result<Vec<RunJob>> {
+        let path = self.path(&format!(
+            "/actions/runs/{id}/attempts/{n}/jobs?per_page=100"
+        ));
+        self.parse_all("job", self.http.get_all_in(&path, "jobs")?)
+    }
+
+    fn attempt_job_results(&self, id: u64, n: u64) -> Result<Vec<types::AttemptJob>> {
         let path = self.path(&format!(
             "/actions/runs/{id}/attempts/{n}/jobs?per_page=100"
         ));
@@ -1305,12 +1329,12 @@ impl Github for LiveGithub {
         )
     }
 
-    fn waiting_runs(&self) -> Result<Vec<ShaRun>> {
+    fn waiting_runs_capped(&self) -> Result<(Vec<ShaRun>, bool)> {
         let path = self.path("/actions/runs?status=waiting&per_page=100");
-        self.parse_all(
-            "workflow run",
-            self.http.get_all_in(&path, "workflow_runs")?,
-        )
+        let (items, truncated) =
+            self.http
+                .get_pages_in(&path, "workflow_runs", WAITING_RUNS_PAGES)?;
+        Ok((self.parse_all("workflow run", items)?, truncated))
     }
 
     fn pending_deployments(&self, id: u64) -> Result<Option<Vec<String>>> {
@@ -1476,5 +1500,58 @@ mod commit_list_tests {
         assert!(gh.pull_commit_messages(1).is_err());
         let gh = serve(r#"[{"sha":"a","commit":{"message":"Closes #3"}}]"#);
         assert_eq!(gh.pull_commit_messages(1).unwrap(), ["Closes #3"]);
+    }
+}
+
+#[cfg(test)]
+mod waiting_runs_tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// A server whose every `actions/runs` page holds one waiting run and links a next page.
+    fn endless() -> (LiveGithub, Arc<AtomicUsize>) {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}", l.local_addr().unwrap());
+        let served = Arc::new(AtomicUsize::new(0));
+        let (count, base) = (served.clone(), url.clone());
+        std::thread::spawn(move || {
+            for conn in l.incoming().take(50) {
+                let mut c = conn.unwrap();
+                let mut buf = [0u8; 2048];
+                let _ = c.read(&mut buf);
+                let k = count.fetch_add(1, Ordering::SeqCst) + 1;
+                let body = format!(
+                    r#"{{"workflow_runs":[{{"id":{k},"status":"waiting","path":".github/workflows/release.yml"}}]}}"#
+                );
+                let _ = write!(
+                    c,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nLink: <{base}/repos/o/r/actions/runs?status=waiting&per_page=100&page={}>; rel=\"next\"\r\nConnection: close\r\n\r\n{body}",
+                    body.len(),
+                    k + 1
+                );
+            }
+        });
+        let gh = LiveGithub {
+            http: Http::new(&url, "", 0),
+            owner: "o".into(),
+            repo: "r".into(),
+            login: std::sync::OnceLock::new(),
+            collab_blocked: std::sync::atomic::AtomicBool::new(false),
+        };
+        (gh, served)
+    }
+
+    #[test]
+    fn waiting_runs_stop_at_the_page_cap_and_say_so() {
+        let (gh, served) = endless();
+        let (runs, truncated) = gh.waiting_runs_capped().unwrap();
+        assert!(truncated);
+        assert_eq!(runs.len(), WAITING_RUNS_PAGES);
+        assert_eq!(served.load(Ordering::SeqCst), WAITING_RUNS_PAGES);
+        let (gh, served) = endless();
+        assert_eq!(gh.waiting_runs().unwrap().len(), WAITING_RUNS_PAGES);
+        assert_eq!(served.load(Ordering::SeqCst), WAITING_RUNS_PAGES);
     }
 }

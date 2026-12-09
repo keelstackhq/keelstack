@@ -74,9 +74,10 @@ fn the_digest_lists_owner_waiting_prs_and_open_asks_and_skips_mainfix() {
     let d = &v["data"];
     let id = d["message_id"].as_str().unwrap();
     let want = format!(
-        "Daily digest acme/widget 2026-11-12 {id}\nApprovals (2):\n- #12@abc1234 R-gov, R-ci: `first change`\n- #15@def5678 R-gov, R-ci: `second change`\nOpen asks (1):\n- #30 `which db?`\nBudget asks (0):\nA chat reply approves nothing (D-025). Approve on each PR with a comment:\n- #12: /bosun approve {a}\n- #15: /bosun approve {b}",
+        "Daily digest acme/widget 2026-11-12 {id}\nApprovals (2):\n- #12@abc1234 R-gov, R-ci: `first change`\n- #15@def5678 R-gov, R-ci: `second change`\nOpen asks (1):\n- #30 `which db?`\nBudget asks (0):\nWaiting on the owner (4):\n| who | what | ref | age_h | why | do |\n| --- | --- | --- | --- | --- | --- |\n| owner | PR #12 `first change` | #12 |  | approval wanted (`R-gov, R-ci`) | comment `/bosun approve {a}` on PR #12, or run `bosun approve 12@{a}` on your machine |\n| owner | PR #15 `second change` | #15 |  | approval wanted (`R-gov, R-ci`) | comment `/bosun approve {b}` on PR #15, or run `bosun approve 15@{b}` on your machine |\n| owner | PR #20 `fix main` | #20 |  | approval wanted (`R-gov, R-ci`) | comment `/bosun approve {c}` on PR #20, or run `bosun approve 20@{c}` on your machine |\n| owner | ask on #30 `which db?` | #30 | 500 | an open question waits for an owner's answer | answer on issue #30 (the Slack or chat form `bosun answer 30`) |\nA chat reply approves nothing (D-025). Approve on each PR with a comment:\n- #12: /bosun approve {a}\n- #15: /bosun approve {b}",
         a = head("abc1234"),
-        b = head("def5678")
+        b = head("def5678"),
+        c = head("fff0000")
     );
     assert_eq!(d["message"], json!(want));
     let pairs = format!("12@{} 15@{}", head("abc1234"), head("def5678"));

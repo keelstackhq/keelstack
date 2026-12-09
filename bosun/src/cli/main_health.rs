@@ -150,20 +150,9 @@ pub fn run(dir: Option<&Path>, a: &MainHealthArgs) -> CmdResult {
 /// Reading the jobs is best effort: a failure gives class `unknown`. `newer_run_exists` is not
 /// known here (the client lists no runs of a workflow), so `cancelled-superseded` is not set.
 fn red_body(gh: &dyn Github, url: &str, result: &str) -> String {
-    let jobs = run_ids(url).and_then(|(id, n)| gh.run_attempt_jobs(id, n).ok());
-    let jobs: Vec<JobIn> = jobs
-        .unwrap_or_default()
-        .iter()
-        .map(|j| JobIn {
-            name: j.name.clone(),
-            conclusion: job_conclusion(&j.steps),
-            failed_step: j
-                .steps
-                .iter()
-                .find(|s| matches!(s.conclusion.as_str(), "failure" | "timed_out"))
-                .map(|s| s.name.clone()),
-        })
-        .collect();
+    let jobs = run_ids(url)
+        .and_then(|(id, n)| job_inputs(gh, id, n))
+        .unwrap_or_default();
     let class: Class = ci_class::classify(result, &jobs, false);
     let failed = ci_class::first_failure(&jobs);
     let name = |t: Option<&str>| {
@@ -182,21 +171,61 @@ fn red_body(gh: &dyn Github, url: &str, result: &str) -> String {
     )
 }
 
-/// `(run id, attempt)` from a run URL `.../runs/ID[/attempts/N]`; the attempt defaults to 1.
-fn run_ids(url: &str) -> Option<(u64, u64)> {
+/// `(run id, attempt)` from a run URL `.../runs/ID[/attempts/N]`; `None` when it names no
+/// attempt (a `workflow_run` event's `html_url` never does).
+fn run_ids(url: &str) -> Option<(u64, Option<u64>)> {
     let mut parts = url
         .split(['/', '?', '#'])
         .skip_while(|p| *p != "runs")
         .skip(1);
     let id = parts.next()?.parse().ok()?;
     let attempt = match (parts.next(), parts.next()) {
-        (Some("attempts"), Some(n)) => n.parse().ok()?,
-        _ => 1,
+        (Some("attempts"), Some(n)) => Some(n.parse().ok()?),
+        _ => None,
     };
     Some((id, attempt))
 }
 
-/// A job's conclusion from its steps (the jobs read carries no job conclusion): no step or only
+/// The classifier input for attempt `attempt` of run `id`, or of its latest attempt when
+/// `attempt` is `None` (one run read for `run_attempt`; 1 when GitHub does not say). `None`
+/// when the run or its jobs cannot be read (the caller says class `unknown`). Best effort.
+pub(crate) fn job_inputs(gh: &dyn Github, id: u64, attempt: Option<u64>) -> Option<Vec<JobIn>> {
+    let n = match attempt {
+        Some(n) => n,
+        None => gh.workflow_run(id).ok()??.run_attempt.max(1),
+    };
+    let jobs = gh.attempt_job_results(id, n).ok()?;
+    Some(jobs.iter().map(job_in).collect())
+}
+
+/// One job as the classifier reads it: the job's own conclusion, or the step rule when GitHub
+/// gives none. The failed step is the first `failure`/`timed_out` step; for a failed job without
+/// one (a timeout cancels the running step) the first `cancelled` step.
+fn job_in(j: &crate::github::types::AttemptJob) -> JobIn {
+    let conclusion = if j.conclusion.is_empty() {
+        job_conclusion(&j.steps)
+    } else {
+        j.conclusion.clone()
+    };
+    let step = |c: &[&str]| {
+        j.steps
+            .iter()
+            .find(|s| c.contains(&s.conclusion.as_str()))
+            .map(|s| s.name.clone())
+    };
+    let failed_step = step(&["failure", "timed_out"]).or_else(|| {
+        matches!(conclusion.as_str(), "failure" | "timed_out")
+            .then(|| step(&["cancelled"]))
+            .flatten()
+    });
+    JobIn {
+        name: j.name.clone(),
+        conclusion,
+        failed_step,
+    }
+}
+
+/// A job's conclusion from its steps, for a job GitHub gives no conclusion: no step or only
 /// skipped steps is `skipped`.
 fn job_conclusion(steps: &[crate::github::RunStep]) -> String {
     let has = |c: &[&str]| steps.iter().any(|s| c.contains(&s.conclusion.as_str()));

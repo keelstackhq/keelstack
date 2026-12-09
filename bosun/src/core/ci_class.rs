@@ -7,7 +7,8 @@
 pub enum Class {
     /// A named user step failed (also when the run was cancelled afterwards).
     Test,
-    /// Only an aggregator job such as `ci-ok` failed; every other job was skipped.
+    /// Only an aggregator job such as `ci-ok` failed; every other job was skipped
+    /// (a green setup job from [`SETUP_JOBS`] aside).
     GateSkipped,
     /// The run was cancelled and a newer run of the same workflow and branch exists.
     CancelledSuperseded,
@@ -28,11 +29,16 @@ impl Class {
     }
 }
 
+/// Setup jobs that run (and succeed) before every gated job, such as the change detector of
+/// this repo's ci.yml. A green one does not stop `gate-skipped` (R3-04); a red one is a failure.
+pub const SETUP_JOBS: &[&str] = &["detect"];
+
 /// One job as the classifier reads it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct JobIn {
     pub name: String,
-    /// `success`, `failure`, `cancelled`, `skipped` or empty when unknown.
+    /// The job's own conclusion (`success`, `failure`, `timed_out`, `cancelled`, `skipped`) or
+    /// empty when unknown. A timed-out job counts as failed.
     pub conclusion: String,
     /// The first step that failed (`failure` or `timed_out`), if any.
     pub failed_step: Option<String>,
@@ -40,7 +46,12 @@ pub struct JobIn {
 
 impl JobIn {
     fn failed(&self) -> bool {
-        self.failed_step.is_some() || self.conclusion == "failure"
+        self.failed_step.is_some() || matches!(self.conclusion.as_str(), "failure" | "timed_out")
+    }
+
+    fn green_setup(&self) -> bool {
+        self.conclusion == "success"
+            && SETUP_JOBS.contains(&self.name.to_ascii_lowercase().as_str())
     }
 
     fn aggregator(&self) -> bool {
@@ -66,7 +77,7 @@ pub fn classify(run_conclusion: &str, jobs: &[JobIn], newer_run_exists: bool) ->
     let aggregator_failed = jobs.iter().any(|j| j.failed() && j.aggregator());
     let others_skipped = jobs
         .iter()
-        .filter(|j| !j.aggregator())
+        .filter(|j| !j.aggregator() && !j.green_setup())
         .all(|j| j.conclusion == "skipped");
     if aggregator_failed && others_skipped {
         return Class::GateSkipped;
@@ -147,6 +158,40 @@ mod tests {
             job("ci-ok", "failure", Some("check")),
         ];
         assert_eq!(classify("failure", &jobs, false), Class::Unknown);
+    }
+
+    #[test]
+    fn gate_skipped_beside_a_green_setup_job() {
+        let jobs = [
+            job("detect", "success", None),
+            job("ci-bosun", "skipped", None),
+            job("ci-ok", "failure", Some("check")),
+        ];
+        assert_eq!(classify("failure", &jobs, false), Class::GateSkipped);
+        let red_detect = [
+            job("detect", "failure", Some("changes")),
+            job("ci-ok", "failure", Some("check")),
+        ];
+        assert_eq!(classify("failure", &red_detect, false), Class::Test);
+    }
+
+    #[test]
+    fn a_timed_out_job_is_a_failed_job() {
+        let jobs = [
+            job("ci", "timed_out", None),
+            job("ci-ok", "failure", Some("check")),
+        ];
+        assert_eq!(classify("failure", &jobs, false), Class::Test);
+        assert_eq!(first_failure(&jobs).unwrap().name, "ci");
+    }
+
+    #[test]
+    fn a_failed_job_without_a_step_is_never_gate_skipped() {
+        let jobs = [
+            job("ci", "failure", None),
+            job("ci-ok", "failure", Some("check")),
+        ];
+        assert_eq!(classify("failure", &jobs, false), Class::Test);
     }
 
     #[test]
