@@ -96,36 +96,38 @@ pub(crate) fn repo_root(dir: &Path) -> Result<PathBuf, BosunError> {
 }
 
 pub fn run(dir: Option<&Path>, args: &GateArgs) -> CmdResult {
+    let name = args.name.clone().unwrap_or_default();
+    let name = name.as_str();
     // Built in, not in the profile: the same code as `bosun test-integrity`.
-    if args.name == "test-integrity" {
+    if name == "test-integrity" {
         let out = crate::cli::test_integrity::check(dir, args.base.as_deref())?;
         return Ok(stamped(
             dir.unwrap_or(Path::new(".")),
-            &args.name,
+            name,
             args.base.is_some(),
             out,
         ));
     }
     // Built in: the CI-minute rules over .github/workflows (docs/ci-minutes.md).
-    if args.name == "ci-minutes" {
+    if name == "ci-minutes" {
         let out = crate::cli::ci_minutes::check(dir)?;
         return Ok(stamped(
             dir.unwrap_or(Path::new(".")),
-            &args.name,
+            name,
             args.base.is_some(),
             out,
         ));
     }
     // Not a profile gate: it reads GitHub, not the checkout.
-    if args.name == "main-open" {
+    if name == "main-open" {
         return gates::main_open::run(dir, args.pr);
     }
     // Mirrors ci.yml's ci-ok job as the gate App's check run, for the CI signer (spec §8).
-    if args.name == "ci-ok" {
+    if name == "ci-ok" {
         return gates::ci_ok::run(dir, args.pr);
     }
     // Read-only: who posted each gate context on the PR head (spec §15).
-    if args.name == "sources" {
+    if name == "sources" {
         return gates::sources::run(dir, args.pr);
     }
     let dir = dir.map(Path::to_path_buf).unwrap_or_else(|| ".".into());
@@ -135,7 +137,7 @@ pub fn run(dir: Option<&Path>, args: &GateArgs) -> CmdResult {
     let run = gates::run(&Request {
         root: &root,
         stacks: &config.stack,
-        gate: &args.name,
+        gate: name,
         base: &base,
         all: args.all || ci.all,
     });
@@ -151,7 +153,7 @@ pub fn run(dir: Option<&Path>, args: &GateArgs) -> CmdResult {
         let (p, e) = (ci.provider.name(), ci.event.name());
         out.data["ci"] = serde_json::json!({"provider": p, "event": e, "base": base});
     }
-    Ok(stamped(&root, &args.name, args.base.is_some(), out))
+    Ok(stamped(&root, name, args.base.is_some(), out))
 }
 
 /// Whether the gate did nothing: every run it made was a skip (empty diff, missing manifest).

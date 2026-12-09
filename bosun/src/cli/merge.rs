@@ -118,7 +118,7 @@ pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
             ),
         ));
     }
-    gh.merge_pull(pr, &head, &args.method)
+    gh.merge_pull(pr, &head, args.method.as_deref().unwrap_or("squash"))
         .map_err(|e| match e.exit {
             Exit::Conflict => e,
             _ if http_status(&e.message, 403) => BosunError::needs_human(
@@ -131,7 +131,7 @@ pub fn run(dir: Option<&Path>, args: &MergeArgs) -> CmdResult {
     fresh.merged = true;
     let tasks = sync_tasks(&app, &fresh)?;
     Ok(Outcome::data(json!({
-        "pr": pr, "head_sha": head, "merged": true, "method": args.method,
+        "pr": pr, "head_sha": head, "merged": true, "method": args.method.as_deref().unwrap_or("squash"),
         "ci_provider": if provider == CiProvider::None { "none" } else { "ci" },
         "enforcement": if local { "local" } else { "github" }, "tasks": tasks,
     })))

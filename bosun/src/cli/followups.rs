@@ -20,7 +20,8 @@ use crate::output::{BosunError, CmdResult, Outcome};
 pub fn run(dir: Option<&Path>, cmd: &FollowupsCmd) -> CmdResult {
     match cmd {
         FollowupsCmd::Add(a) => add(dir, a),
-        FollowupsCmd::List => list(dir),
+        FollowupsCmd::List(_) => list(dir),
+        FollowupsCmd::Done(_) => unimplemented!("G2"),
     }
 }
 
