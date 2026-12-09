@@ -8,9 +8,11 @@ use std::path::Path;
 
 use serde_json::{Value, json};
 
+use super::DigestArgs;
+use super::approve::Ready;
 use super::budget::{feature_levels, knob_from_default};
-use super::{ApproveArgs, DigestArgs};
-use crate::app::{App, kill_switch, limits_from_default, main_red};
+use super::inbox;
+use crate::app::{App, MAIN_RED_LABEL, kill_switch, limits_from_default, main_red};
 use crate::cli::approve::read_key;
 use crate::cli::risk_check::enrolled_keys;
 use crate::core::answer::text_sha256;
@@ -19,6 +21,7 @@ use crate::core::digest::{Item, digest_with, parse_header, parse_reply, pick, ra
 use crate::core::mode::BudgetFeature;
 use crate::gates::main_open::is_mainfix;
 use crate::github::{IssueState, b64};
+use crate::hooks::answers;
 use crate::output::{BosunError, CmdResult, Outcome};
 
 const NEEDS_HUMAN: &str = "bosun:state/needs-human";
@@ -39,38 +42,23 @@ fn read_text(from: &str) -> Result<String, BosunError> {
     })
 }
 
-/// From `approve --list`: owner-waiting PRs, mainfix PRs (only while main is red) and what a
-/// tokenless listing could not read.
+/// Owner-waiting PRs, mainfix PRs (only while main is red) and what a lenient listing could
+/// not read.
 pub(crate) type Board = (Vec<Item>, Vec<u64>, Value);
 
-fn board(dir: Option<&Path>, app: &App) -> Result<Board, BosunError> {
-    let list = ApproveArgs {
-        prs: Vec::new(),
-        list: true,
-        main_open: None,
-        sign_key: None,
-        print: false,
-        role: None,
-        bootstrap: false,
-        via_signer: false,
-        requester: None,
-    };
-    let data = super::approve::run(dir, &list)?.data;
-    let strs = |v: &Value| -> Vec<String> {
-        let a = v.as_array().into_iter().flatten();
-        a.filter_map(|s| s.as_str().map(String::from)).collect()
-    };
-    let ready = data["ready"]
-        .as_array()
-        .into_iter()
-        .flatten()
+/// The board's ready PRs as digest items, less those the owner holds at this head (PostToolUse
+/// answers), as `approve --list` leaves them out.
+fn items_of(app: &App, ready: Vec<Ready>) -> Vec<Item> {
+    let repo = app.ctx.repo.to_string();
+    (ready.into_iter())
+        .filter(|r| !answers::held(&app.ctx.dir, &repo, r.pr, &r.head_sha))
         .map(|r| Item {
-            pr: r["pr"].as_u64().unwrap_or_default(),
-            head: r["head_sha"].as_str().unwrap_or_default().to_string(),
-            rules: strs(&r["risk_from_status"]),
-            title: r["title"].as_str().unwrap_or_default().to_string(),
-        });
-    finish(app, ready.collect(), data["skipped"].clone())
+            pr: r.pr,
+            head: r.head_sha,
+            rules: r.risk,
+            title: r.title,
+        })
+        .collect()
 }
 
 /// The same board read with the session's own read token (`app.gh`), leniently: a PR it cannot
@@ -94,6 +82,16 @@ pub(crate) fn board_read(app: &App) -> Result<Board, BosunError> {
 /// Mainfix PRs skip the batch only while main is red, as main-open judges them.
 fn finish(app: &App, ready: Vec<Item>, skipped: Value) -> Result<Board, BosunError> {
     let red = main_red(app.gh.as_ref())?.is_some();
+    let (items, bypass) = split_mainfix(app, red, ready)?;
+    Ok((items, bypass, skipped))
+}
+
+/// `ready` less the mainfix PRs, and those PRs; the open PRs are listed only while main is red.
+fn split_mainfix(
+    app: &App,
+    red: bool,
+    ready: Vec<Item>,
+) -> Result<(Vec<Item>, Vec<u64>), BosunError> {
     let pulls = if red {
         app.gh.list_pulls(None, IssueState::Open)?
     } else {
@@ -109,7 +107,7 @@ fn finish(app: &App, ready: Vec<Item>, skipped: Value) -> Result<Board, BosunErr
         }
         items.push(i);
     }
-    Ok((items, bypass, skipped))
+    Ok((items, bypass))
 }
 
 fn repo(app: &App) -> String {
@@ -126,15 +124,21 @@ pub fn run(dir: Option<&Path>, args: &DigestArgs) -> CmdResult {
     }
     let app = App::load(dir)?;
     if args.answer {
-        return answer(dir, &app, args);
+        return answer(&app, args);
     }
-    let (items, bypass, skipped) = board(dir, &app)?;
-    let mut asks = Vec::new();
-    for i in app.gh.list_issues(&[NEEDS_HUMAN], IssueState::Open)? {
-        if !i.pull_request {
-            asks.push((i.number, i.title));
-        }
-    }
+    // One inbox read gives the owner rows, the board and the open issues: no read of its own.
+    let read = inbox::read(app.gh.as_ref(), &app)?;
+    let red = read.open.with_label(MAIN_RED_LABEL).is_some();
+    let (items, bypass) = split_mainfix(&app, red, items_of(&app, read.ready))?;
+    let skipped = Value::Array(read.skipped);
+    let asks: Vec<(u64, String)> = (read.open.all.iter())
+        .filter(|i| !i.pull_request && i.labels.iter().any(|l| l == NEEDS_HUMAN))
+        .map(|i| (i.number, i.title.clone()))
+        .collect();
+    let owner: Vec<inbox::Row> = (read.rows.into_iter())
+        .filter(|r| r.who == "owner")
+        .collect();
+    let table = inbox::markdown(&owner);
     let day = app.ctx.now.to_string();
     // Budget asks (knob `ask`): the indexed epics at 100 % of their feature budget.
     let knob = knob_from_default(app.gh.as_ref())?;
@@ -164,6 +168,7 @@ pub fn run(dir: Option<&Path>, args: &DigestArgs) -> CmdResult {
         &over,
         &warns,
         per_task,
+        Some((owner.len(), &table)),
     );
     let summary = summary(&app, &items, &asks)?;
     let mut data = json!({
@@ -193,6 +198,9 @@ pub fn run(dir: Option<&Path>, args: &DigestArgs) -> CmdResult {
     }
     if !budget_skipped.is_empty() {
         data["budget_skipped"] = json!(budget_skipped);
+    }
+    if !owner.is_empty() {
+        data["inbox"] = owner.iter().map(inbox::Row::json).collect();
     }
     Ok(Outcome::data(data))
 }
@@ -243,7 +251,7 @@ fn summary(app: &App, items: &[Item], asks: &[(u64, String)]) -> Result<Value, B
     }))
 }
 
-fn answer(dir: Option<&Path>, app: &App, args: &DigestArgs) -> CmdResult {
+fn answer(app: &App, args: &DigestArgs) -> CmdResult {
     kill_switch(app.gh.as_ref())?;
     let text = read_text(&args.from)?;
     super::refuse_secret("the reply", &text)?;
@@ -283,7 +291,9 @@ fn answer(dir: Option<&Path>, app: &App, args: &DigestArgs) -> CmdResult {
             "ask the owner for one `raise <epic> +<usd>` per epic and relay that reply",
         ));
     }
-    let now: Vec<(u64, String)> = board(dir, app)?
+    let b = super::approve::board(app.gh.as_ref(), &app.ctx, true)?;
+    let red = main_red(app.gh.as_ref())?.is_some();
+    let now: Vec<(u64, String)> = split_mainfix(app, red, items_of(app, b.ready))?
         .0
         .iter()
         .map(|i| (i.pr, i.head.clone()))

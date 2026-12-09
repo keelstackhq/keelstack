@@ -7,8 +7,9 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::InboxArgs;
+use super::approve::Ready;
 use super::status::{BOT_LABELS, ages_days, has};
-use crate::app::{App, MAIN_RED_LABEL, Result, open_issues_grouped, trusted_notes};
+use crate::app::{App, MAIN_RED_LABEL, OpenIssues, Result, open_issues_grouped, trusted_notes};
 use crate::core::lease::leases_of;
 use crate::core::state::State;
 use crate::core::text::inert;
@@ -29,7 +30,7 @@ pub struct Row {
 }
 
 impl Row {
-    fn json(&self) -> Value {
+    pub(crate) fn json(&self) -> Value {
         json!({"who": self.who, "what": self.what, "ref": self.reference,
             "age_hours": self.age_hours, "why": self.why, "do": self.todo})
     }
@@ -108,13 +109,19 @@ pub fn markdown(rows: &[Row]) -> String {
 
 /// The PR rows, all from one board read: ready PRs wait on the owner, waiting ones on whoever
 /// their `why` names. A PR the board could not read is in `skipped`, never re-read.
-fn pr_rows(gh: &dyn Github, app: &App, rows: &mut Vec<Row>, skipped: &mut Vec<Value>) {
+/// Returns the board's ready PRs.
+fn pr_rows(
+    gh: &dyn Github,
+    app: &App,
+    rows: &mut Vec<Row>,
+    skipped: &mut Vec<Value>,
+) -> Vec<Ready> {
     let now = app.ctx.now;
     let board = match super::approve::board(gh, &app.ctx, true) {
         Ok(b) => b,
         Err(e) => {
             skipped.push(json!({"pr": null, "why": inert(&e.message, 200)}));
-            return;
+            return Vec::new();
         }
     };
     for (pr, why) in &board.skipped {
@@ -150,6 +157,7 @@ fn pr_rows(gh: &dyn Github, app: &App, rows: &mut Vec<Row>, skipped: &mut Vec<Va
     }
     prs.sort_by_key(|(n, _)| *n);
     rows.extend(prs.into_iter().map(|(_, r)| r));
+    board.ready
 }
 
 fn release_rows(gh: &dyn Github, rows: &mut Vec<Row>) {
@@ -186,12 +194,27 @@ fn release_rows(gh: &dyn Github, rows: &mut Vec<Row>) {
 /// Every inbox row, in order (PRs, release runs, then issues), and what could not be read.
 /// One board read and one paged read of the open issues.
 pub(crate) fn rows(gh: &dyn Github, app: &App) -> Result<(Vec<Row>, Vec<Value>)> {
+    let r = read(gh, app)?;
+    Ok((r.rows, r.skipped))
+}
+
+/// One inbox read: its rows and skipped, and the board's ready PRs and the open issues it read,
+/// so `bosun digest` reads nothing twice.
+pub(crate) struct Read {
+    pub(crate) rows: Vec<Row>,
+    pub(crate) skipped: Vec<Value>,
+    pub(crate) ready: Vec<Ready>,
+    pub(crate) open: OpenIssues,
+}
+
+/// [`rows`], keeping what it read.
+pub(crate) fn read(gh: &dyn Github, app: &App) -> Result<Read> {
     let ctx = &app.ctx;
     let now = ctx.now;
     let mut rows: Vec<Row> = Vec::new();
     let mut skipped = Vec::new();
 
-    pr_rows(gh, app, &mut rows, &mut skipped);
+    let board_ready = pr_rows(gh, app, &mut rows, &mut skipped);
     release_rows(gh, &mut rows);
 
     let open = open_issues_grouped(gh)?;
@@ -275,7 +298,12 @@ pub(crate) fn rows(gh: &dyn Github, app: &App) -> Result<(Vec<Row>, Vec<Value>)>
             todo: "`bosun wave plan <epic>`, then `bosun claim <issue>`".into(),
         });
     }
-    Ok((rows, skipped))
+    Ok(Read {
+        rows,
+        skipped,
+        ready: board_ready,
+        open,
+    })
 }
 
 pub fn run(dir: Option<&Path>, args: &InboxArgs) -> CmdResult {

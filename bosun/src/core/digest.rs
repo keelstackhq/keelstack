@@ -36,7 +36,7 @@ fn rule_ok(r: &str) -> bool {
 /// title)` of open asks), made on `day` (YYYY-MM-DD): the day is in the id, so an unchanged
 /// board gives a new digest, and a reply binds to one day's digest.
 pub fn digest(repo: &str, day: &str, items: &[Item], asks: &[(u64, String)]) -> Digest {
-    digest_with(repo, day, items, asks, &[], &[], 0.0)
+    digest_with(repo, day, items, asks, &[], &[], 0.0, None)
 }
 
 /// As [`digest`], with `raises`: `(epic, spent, budget, room)` of the epics over their feature
@@ -44,6 +44,9 @@ pub fn digest(repo: &str, day: &str, items: &[Item], asks: &[(u64, String)]) -> 
 /// and the day). Each adds the reply line `<id> raise <epic> +<usd>`, the overspend rounded up to
 /// whole dollars plus one task's estimate `per_task` (so the claim that hit the ask passes), at least 1 and at most `room`; with no room it says an R-gov plan PR is needed.
 /// `warns` (`(epic, spent, budget)` at 80 % or more) are info lines with no reply hint.
+/// `owner` is `(rows, table)`: the owner rows of `bosun inbox` and their markdown table, shown
+/// as is; with no rows (or `None`) the section is absent.
+#[allow(clippy::too_many_arguments)]
 pub fn digest_with(
     repo: &str,
     day: &str,
@@ -52,6 +55,7 @@ pub fn digest_with(
     raises: &[(u64, f64, f64, u64)],
     warns: &[(u64, f64, f64)],
     per_task: f64,
+    owner: Option<(usize, &str)>,
 ) -> Digest {
     let pairs: Vec<String> = items
         .iter()
@@ -95,6 +99,9 @@ pub fn digest_with(
         text.push_str(&format!(
             "\n- epic #{epic} ${spent:.2} of ${budget:.2} ({pct} %)"
         ));
+    }
+    if let Some((n, table)) = owner.filter(|(n, _)| *n > 0) {
+        text.push_str(&format!("\nWaiting on the owner ({n}):\n{table}"));
     }
     // D-025: a chat reply approves nothing; each head is approved by the owner's PR comment.
     if !items.is_empty() {
