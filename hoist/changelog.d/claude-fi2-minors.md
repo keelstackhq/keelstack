@@ -1,1 +1,0 @@
-- hoist: the release action fails on a non-matching sha256 input (an empty one still only warns); the template-rust apply test supplies the read-back and asserts custom branch policies.

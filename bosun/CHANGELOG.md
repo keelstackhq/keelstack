@@ -4,6 +4,18 @@ All notable changes to bosun. The format follows [Keep a Changelog](https://keep
 
 ## Unreleased
 
+## 0.27.2 (2026-12-09)
+
+- `bosun approve --list`: a waiting PR whose head has a workflow run that ended with `startup_failure` names that workflow in `why` and points the owner to Settings > Actions > Policies (pull_request_target).
+- `bosun risk-check` summaries list each matched rule with its reason and up to 5 paths; `bosun approve --list` ready items carry `url`, `age_hours` and `rules`, the message shows the full head sha, and a refused `approve --sign` writes the reason to `$GITHUB_STEP_SUMMARY`.
+- `bosun` docs: one loop text (`bosun/AGENTS.md`), resume steps in `.claude/loop.md`; an unknown config key names the pinned version; SessionStart shows the PR of the branch.
+- `bosun merge` runs with a 300 s HTTP budget and tells a root session with a lapsed record to run `bosun join`; review text states that merge needs confidence 0.9 and the reviewer agent returns only the verdict JSON; main-red issues name the failure class, job and step; `trust_root_inputs` lists files through git so ignored build output no longer changes it.
+- `bosun inbox`: one read-only list of what waits on whom (owner, ci, reviewer, agent), with `--for` and `--md`.
+- `approve --list` lists a PR whose gate workflow never started; `inbox` and `digest` read the board once and show its owner rows; main-health and `heal` classify the latest attempt by job conclusion; `status` keeps every lease and `wait` matches its schema.
+- `bosun gate --set` runs gates in order with stamps; `followups list --area` and `followups done`, follow-ups in the review pack; `[[stack]] deps = "report"` reports advisories without failing; `bosun merge` keeps the commits when the base `[merge] keep_commits_when_changed` matches (explicit `--method` wins) and honours `BOSUN_HTTP_BUDGET_SECS`.
+- Tests no longer leave directories in `TMPDIR`: fixtures live under `target/` or in held temp dirs, and `leaves_no_temp_dir` guards it.
+- Review follow-ups: auto-merge in pr_gov/heal honours keep_commits_when_changed; review pack marks followups text untrusted; status stale_ready uses the inbox threshold; wait --timeout 0 prints the short output; test temp dirs no longer leak.
+
 ## 0.27.1 (2026-12-08)
 
 - `bosun enforcement --set local` writes a one-line comment above `enforcement = "local"` that points to D-032.

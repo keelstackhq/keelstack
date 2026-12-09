@@ -1,1 +1,0 @@
-- hull: every hull test file now removes the temp dirs it makes (`mkTmp` helper; `renderCombo` and the action-pin renderer clean up).

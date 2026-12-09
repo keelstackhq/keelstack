@@ -4,6 +4,12 @@ All notable changes to splice. The format follows [Keep a Changelog](https://kee
 
 ## Unreleased
 
+## 0.27.2 - 2026-12-09
+
+- `splice diff --json` lists the migrations `update` would run in a `migrations` key.
+- Test helpers and the launcher and action node tests no longer leave files in `TMPDIR`; `leaves_no_temp_dir` and a node leak test guard it.
+- `splice diff` prints `update runs migrations: V` in human output; docs and tests cover the `migrations` key and migration removals.
+
 ## 0.27.1 - 2026-12-08
 
 ## 0.27.0 - 2026-12-01

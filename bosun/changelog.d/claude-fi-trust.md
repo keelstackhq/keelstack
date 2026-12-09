@@ -1,1 +1,0 @@
-- `bosun merge` runs with a 300 s HTTP budget and tells a root session with a lapsed record to run `bosun join`; review text states that merge needs confidence 0.9 and the reviewer agent returns only the verdict JSON; main-red issues name the failure class, job and step; `trust_root_inputs` lists files through git so ignored build output no longer changes it.

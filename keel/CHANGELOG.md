@@ -4,6 +4,8 @@ All notable changes to keel. The format follows [Keep a Changelog](https://keepa
 
 ## Unreleased
 
+## 0.27.2 - 2026-12-09
+
 ## 0.27.1 - 2026-12-08
 
 - `keel up --enforcement local|github` fixes the path without reading the owner plan (a repo with `[ci] enforcement = "local"` takes the free-private path on its own), the enforcement and mode-preset changes are committed and pushed to the migration PR before `gate-app` runs, and a `plan-unknown` finding names `--enforcement local`.

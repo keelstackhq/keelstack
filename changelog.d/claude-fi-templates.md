@@ -1,1 +1,0 @@
-- Rust template: rust-cache saves on main only, an honest CI budget text, timeouts on every release job, and `hoist apply` in the environment docs.
