@@ -1,1 +1,0 @@
-- `bosun gate --set` runs gates in order with stamps; `followups list --area` and `followups done`, follow-ups in the review pack; `[[stack]] deps = "report"` reports advisories without failing; `bosun merge` keeps the commits when the base `[merge] keep_commits_when_changed` matches (explicit `--method` wins) and honours `BOSUN_HTTP_BUDGET_SECS`.

@@ -1,1 +1,0 @@
-- Review follow-ups: auto-merge in pr_gov/heal honours keep_commits_when_changed; review pack marks followups text untrusted; status stale_ready uses the inbox threshold; wait --timeout 0 prints the short output; test temp dirs no longer leak.

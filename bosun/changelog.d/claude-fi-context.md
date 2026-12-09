@@ -1,1 +1,0 @@
-- `bosun` docs: one loop text (`bosun/AGENTS.md`), resume steps in `.claude/loop.md`; an unknown config key names the pinned version; SessionStart shows the PR of the branch.

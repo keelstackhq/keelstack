@@ -1,1 +1,0 @@
-- `bosun risk-check` summaries list each matched rule with its reason and up to 5 paths; `bosun approve --list` ready items carry `url`, `age_hours` and `rules`, the message shows the full head sha, and a refused `approve --sign` writes the reason to `$GITHUB_STEP_SUMMARY`.

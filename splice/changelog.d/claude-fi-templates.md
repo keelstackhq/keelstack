@@ -1,1 +1,0 @@
-- `splice diff --json` lists the migrations `update` would run in a `migrations` key.

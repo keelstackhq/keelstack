@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 0.27.2 (2026-12-09)
+
+- The `hoist/release` action warns when the `sha256` input is empty; the Rust template docs say `hoist apply` creates the `splice-bot` and `release-pr` environments.
+- hoist: the release action fails on a non-matching sha256 input (an empty one still only warns); the template-rust apply test supplies the read-back and asserts custom branch policies.
+
 ## 0.27.1 (2026-12-08)
 
 - `hoist secrets grant` reads the owner plan case-insensitively, so a plan spelled `Free` is still refused for a private repo.
