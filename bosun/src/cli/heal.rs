@@ -19,8 +19,10 @@ use crate::cli::prereqs_gate::refuse_epic_if_held;
 use crate::cli::risk_check::{base_rules, revert_findings, review_models, verdict_inputs};
 use crate::cli::status::process_red;
 use crate::config::{CONFIG_FILE, Config};
+use crate::core::ci_class::{self, Class};
 use crate::core::heal::{
-    Action, MAX_ROUNDS, RedPr, capped, capped_main, decide, healed_heads, marker, since_green,
+    Action, MAX_ROUNDS, MainAction, RedMain, RedPr, capped, capped_main, decide, decide_main,
+    healed_heads, marker, since_green,
 };
 use crate::core::lease::{TTL_SECS, leases_of, members};
 use crate::core::meta::closing_issues;
@@ -64,6 +66,7 @@ pub fn run(dir: Option<&Path>, args: &HealArgs) -> CmdResult {
         env: config.cloud.environment_id.clone(),
         spawned: 0,
         out: Outcome::default(),
+        class: None,
     };
     let mut rows = Vec::new();
     if knob != HealPr::Off {
@@ -87,10 +90,28 @@ pub fn run(dir: Option<&Path>, args: &HealArgs) -> CmdResult {
         }
     }
     let err = |e: crate::output::BosunError| json!({"action": "error", "why": e.message});
-    let main = (args.pr.is_none()).then(|| run.main_inner().unwrap_or_else(err));
+    let mut main = (args.pr.is_none()).then(|| run.main_inner().unwrap_or_else(err));
+    let class = run.class.map(Class::as_str);
+    if let (Some(c), Some(m)) = (class, main.as_mut().and_then(Value::as_object_mut)) {
+        m.insert("class".into(), json!(c));
+    }
     let mut out = run.out;
     let brake = json!({"on": brake_on, "reasons": st.reasons});
+    let ask = main.as_ref().filter(|m| m["action"] == "ask-owner");
+    let why = ask.and_then(|m| m["why"].as_str()).map(str::to_string);
     out.data = json!({"knob": knob.as_str(), "brake": brake, "prs": rows, "main": main});
+    // A red main no code change fixes: the owner acts (exit 5); the PR rows and calls stay.
+    if let Some(why) = why {
+        let mut e = crate::output::BosunError::needs_human(
+            format!("main is red and {why}"),
+            "the owner fixes the workflow (or re-runs it), then reruns `bosun heal`; bosun opens no revert or mainfix for this class",
+        )
+        .with_data(out.data);
+        for n in out.next {
+            e = e.with_next(n.tool, n.args);
+        }
+        return Err(e);
+    }
     Ok(out)
 }
 
@@ -101,6 +122,8 @@ struct Run<'a> {
     env: Option<String>,
     spawned: u32, // fixers returned in this run, counted against the session limits
     out: Outcome,
+    /// The class of main's red run, once `main_inner` read it.
+    class: Option<Class>,
 }
 
 impl Run<'_> {
@@ -122,6 +145,17 @@ impl Run<'_> {
             })
             .collect();
         pulls.sort_by(|a, b| b.merged_at.cmp(&a.merged_at));
+        // What kind of red this is, before any revert candidate is looked for (no re-run).
+        let newest = pulls.first().and_then(|p| p.merge_commit_sha.as_deref());
+        let (class, workflow) =
+            newest.map_or((Class::Unknown, String::new()), |s| red_class(gh, s));
+        self.class = Some(class);
+        if let MainAction::AskOwner(why) = decide_main(&RedMain {
+            class,
+            workflow: &workflow,
+        }) {
+            return Ok(json!({"action": "ask-owner", "why": why}));
+        }
         let mut heads = Vec::new();
         for p in pulls.iter().take(10) {
             let sha = p.merge_commit_sha.as_deref().unwrap_or_default();
@@ -439,6 +473,26 @@ fn ci_runs(gh: &dyn Github, sha: &str) -> Result<Vec<CiRun>> {
             conclusion: r.conclusion,
         })
         .collect())
+}
+
+/// The class of the newest red workflow run of main's merge commit `sha` and its workflow
+/// (file path, else name). Best effort: a failed read or no red run is `unknown`.
+fn red_class(gh: &dyn Github, sha: &str) -> (Class, String) {
+    let red = |c: &str| matches!(c, "failure" | "timed_out" | "startup_failure");
+    let runs = gh.workflow_runs_of(sha).unwrap_or_default();
+    let Some(run) = runs.into_iter().find(|r| red(&r.conclusion)) else {
+        return (Class::Unknown, String::new());
+    };
+    let workflow = if run.path.is_empty() {
+        run.name
+    } else {
+        run.path
+    };
+    let class = match crate::cli::main_health::job_inputs(gh, run.id, None) {
+        Some(jobs) => ci_class::classify(&run.conclusion, &jobs, false),
+        None => Class::Unknown,
+    };
+    (class, workflow)
 }
 
 /// The head fails `ci-ok` (a draft's lone red `ci-ok` is excused, as in `bosun metrics`).

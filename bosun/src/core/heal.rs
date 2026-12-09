@@ -1,8 +1,10 @@
 //! `bosun heal` logic (plan PR 3a): what to do about one open PR whose head fails `ci-ok`.
 //! Pure: the command reads the PR, its task and the brake.
 
+use super::ci_class::Class;
 use super::mode::{HealMain, HealPr};
 use super::stop::Stop;
+use super::text::inert;
 
 /// Heal rounds per PR; one more red head after that goes to the digest as needs-human.
 pub const MAX_ROUNDS: usize = 2;
@@ -58,6 +60,44 @@ pub fn since_green(heads: &[(u64, bool)]) -> Result<u64, String> {
         )),
         None => Err("no green merge in the window".into()),
     }
+}
+
+/// A red main as [`decide_main`] sees it: the class of the red run (`core::ci_class`) and the
+/// workflow it belongs to (untrusted text: a file path or name from GitHub).
+pub struct RedMain<'a> {
+    pub class: Class,
+    pub workflow: &'a str,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum MainAction {
+    /// Walk the merges since green for the one revert candidate (as before the class existed).
+    Walk,
+    /// No code change turns this run green: ask the owner (needs-human); no revert walk.
+    AskOwner(String),
+}
+
+/// A run that only failed its gate with every gated job skipped, or that never started, is no
+/// code failure: a revert or a mainfix would not help. Anything else (also `unknown`) walks.
+/// No automatic re-run.
+pub fn decide_main(m: &RedMain) -> MainAction {
+    let what = match m.class {
+        Class::GateSkipped => {
+            "only the aggregator gate failed and every gated job was skipped (a workflow or path filter problem)"
+        }
+        Class::InfraStartup => {
+            "the run never started (startup_failure: the workflow file, runners or billing)"
+        }
+        Class::Test | Class::CancelledSuperseded | Class::Unknown => return MainAction::Walk,
+    };
+    let name = match inert(m.workflow, 120) {
+        n if n.is_empty() => "(unnamed workflow)".to_string(),
+        n => n,
+    };
+    MainAction::AskOwner(format!(
+        "the red run of workflow {name} is {}: {what}; no code change fixes it, ask the owner to fix the workflow or re-run it",
+        m.class.as_str()
+    ))
 }
 
 /// One red PR as `decide` sees it.
