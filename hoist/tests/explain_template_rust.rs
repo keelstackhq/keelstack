@@ -6,6 +6,10 @@ use std::path::Path;
 
 const SITE: &str = "https://github.com/acme/x.git";
 const EMPTY: &str = "github/environments_empty.json";
+const READ_BACK: &str = r#"{"total_count":3,"environments":[
+  {"id":1,"name":"splice-bot","deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}},
+  {"id":2,"name":"release-pr","deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}},
+  {"id":3,"name":"release","protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{"id":42,"login":"owner"}}]}],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}]}"#;
 
 /// The two workflow files of the pure Rust template, copied into a fresh repo.
 fn repo() -> tempfile::TempDir {
@@ -118,8 +122,46 @@ fn the_template_workflows_need_splice_bot_and_release_pr_and_apply_creates_them_
     }
     api.assert_only_get();
 
+    // The first read sees no environment; the read-back after the writes sees all three,
+    // each restricted to custom branch policies with the `main` policy in place.
     let mut r = routes(&[("GET /repos/acme/x/environments", 200, EMPTY)]);
+    r.push((
+        "GET /repos/acme/x/environments".into(),
+        200,
+        READ_BACK.into(),
+    ));
+    // Secrets and variables exist, so no human step is left and apply exits 0.
+    r.retain(|(k, ..)| k != "GET /repos/acme/x/actions/secrets");
+    let secrets = [
+        "HOIST_RELEASE_APP_KEY",
+        "HOIST_RELEASE_TOKEN",
+        "SPLICE_APP_KEY",
+        "SPLICE_BOT_TOKEN",
+    ]
+    .map(|n| format!(r#"{{"name":"{n}","updated_at":"2026-01-01T00:00:00Z"}}"#));
+    r.push((
+        "GET /repos/acme/x/actions/secrets".into(),
+        200,
+        format!(r#"{{"total_count":4,"secrets":[{}]}}"#, secrets.join(",")),
+    ));
+    let vars = [
+        "HOIST_RELEASE",
+        "HOIST_RELEASE_APP_CLIENT_ID",
+        "SPLICE_APP_CLIENT_ID",
+    ]
+    .map(|n| format!(r#"{{"name":"{n}","value":"1"}}"#));
+    r.push((
+        "GET /repos/acme/x/actions/variables".into(),
+        200,
+        format!(r#"{{"total_count":3,"variables":[{}]}}"#, vars.join(",")),
+    ));
     for env in ["splice-bot", "release-pr", "release"] {
+        r.push((
+            format!("GET /repos/acme/x/environments/{env}/deployment-branch-policies"),
+            200,
+            r#"{"total_count":1,"branch_policies":[{"id":1,"name":"main","type":"branch"}]}"#
+                .into(),
+        ));
         r.push((
             format!("PUT /repos/acme/x/environments/{env}"),
             200,
@@ -132,8 +174,8 @@ fn the_template_workflows_need_splice_bot_and_release_pr_and_apply_creates_them_
         ));
     }
     let api = start(&r);
-    let _ = run(&api, dir.path(), &["apply", "--yes", "--json"], 1);
-    for env in ["splice-bot", "release-pr"] {
+    let _ = run(&api, dir.path(), &["apply", "--yes", "--json"], 0);
+    for env in ["splice-bot", "release-pr", "release"] {
         let path = format!("/repos/acme/x/environments/{env}/deployment-branch-policies");
         let posted = api
             .requests()
@@ -142,5 +184,15 @@ fn the_template_workflows_need_splice_bot_and_release_pr_and_apply_creates_them_
             .unwrap_or_else(|| panic!("no branch policy for {env}"));
         let body: Value = serde_json::from_str(posted.body.as_deref().unwrap()).unwrap();
         assert_eq!(body["name"], "main", "{env}: {body}");
+        let put = api
+            .requests()
+            .into_iter()
+            .find(|q| q.method == "PUT" && q.path == format!("/repos/acme/x/environments/{env}"))
+            .unwrap_or_else(|| panic!("no PUT for {env}"));
+        let body: Value = serde_json::from_str(put.body.as_deref().unwrap()).unwrap();
+        assert_eq!(
+            body["deployment_branch_policy"]["custom_branch_policies"], true,
+            "{env}: {body}"
+        );
     }
 }

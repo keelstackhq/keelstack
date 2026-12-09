@@ -96,8 +96,22 @@ fn release_action_warns_when_sha256_is_empty_and_still_verifies_when_given() {
         .position(|l| l.contains("-z \"$INPUT_SHA256\""))
         .expect("a branch for the empty sha256 input");
     assert!(empty < warn, "the warning sits in the empty-input branch");
+    let lines: Vec<&str> = run.lines().collect();
+    let mismatch = lines
+        .iter()
+        .position(|l| l.contains("::error::") && l.contains("the sha256 input does not match"))
+        .expect("an ::error:: for a sha256 input that does not match");
+    let test = lines[..mismatch]
+        .iter()
+        .rposition(|l| l.trim_start().starts_with("elif ") || l.trim_start().starts_with("if "))
+        .unwrap();
     assert!(
-        run.contains("-n \"$INPUT_SHA256\"") && run.contains("the sha256 input does not match"),
-        "the non-empty branch still verifies"
+        lines[test].contains("\"$INPUT_SHA256\" != \"$want\"") && !lines[test].contains("-n "),
+        "the mismatch branch compares the input to the release checksum: {}",
+        lines[test]
+    );
+    assert!(
+        lines[mismatch].contains("exit 1"),
+        "a mismatching sha256 input fails the step"
     );
 }
