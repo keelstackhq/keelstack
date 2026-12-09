@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use super::InboxArgs;
 use super::approve::Ready;
-use super::status::{BOT_LABELS, ages_days, has};
+use super::status::{BOT_LABELS, STALE_READY_DAYS, ages_days, has};
 use crate::app::{App, MAIN_RED_LABEL, OpenIssues, Result, open_issues_grouped, trusted_notes};
 use crate::core::lease::leases_of;
 use crate::core::state::State;
@@ -16,9 +16,6 @@ use crate::core::text::inert;
 use crate::github::Github;
 use crate::output::{CmdResult, Outcome};
 use crate::time::{Timestamp, parse_rfc3339};
-
-/// Open issues in `ready` for at least this many days count as stale.
-const STALE_READY_DAYS: i64 = 1;
 
 pub struct Row {
     pub who: &'static str,
