@@ -32,8 +32,8 @@ the one JSON object it prints (`ok`, `exit_code`, `data`, `error.fix`, `next`). 
    on a draft) and moves the task to review.
 6. Review locally: pack with `bosun review-pack <pr>`; a fresh reviewer subagent reads the pack and
    returns the verdict JSON, listing every chunk number of the pack in `chunks_reviewed` (a
-   missing one is refused). Before it returns, the reviewer writes the verdict JSON to a file in
-   the scratchpad (it survives a restart). Relay it with `bosun verdict comment --from -`
+   missing one is refused). The reviewer's final message is only the verdict JSON and it writes no
+   file; the orchestrator keeps the copy and relays it with `bosun verdict comment --from -`
    (JSON on stdin); name `bosun verdict post --from -` only for repos without `[checks]`. Merge
    needs a clean verdict of at least 0.9 here (D-028). `bosun review-loop <pr>` says the next
    step (reviewer, fix, ready, or ask the owner at the round limit). Fix findings, then review again.

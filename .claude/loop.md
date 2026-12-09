@@ -4,6 +4,10 @@ The one loop text is "The loop for one task" in `bosun/AGENTS.md`; follow it, do
 Take the next task in plan order (skip Blocked ones); delegate searches to `explorer`, one task
 to `implementer`, review to `reviewer`, red CI to `ci-fixer`.
 
+Review (step 6): the reviewer's final message is only the verdict JSON and it writes no file; the
+orchestrator keeps the copy and relays it with `bosun verdict comment --from -`. A merge needs a
+clean verdict of at least 0.9 (`verdicts_needed = 1`, D-028).
+
 After a restart (lost container): run `bosun resume` (renews the join and your leases, lists
 your PRs), check out the pushed branch, run the gate loop again (stamps live in the git dir and
 are lost with the container), then go on at the step you were in.

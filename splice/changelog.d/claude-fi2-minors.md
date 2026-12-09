@@ -1,0 +1,1 @@
+- `splice diff` prints `update runs migrations: V` in human output; docs and tests cover the `migrations` key and migration removals.
