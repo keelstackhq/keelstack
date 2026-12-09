@@ -21,11 +21,12 @@ use crate::cli::risk_check::{
 };
 use crate::config::{CONFIG_FILE, Config};
 use crate::core::approve::{
-    APPROVERS_PATH, AUTONOMOUS_LINE, BOOTSTRAP_END, DELEGATION_LINE, Form, Policy, QUORUM_LINE,
-    Readiness, Role, Run, Stat, TRUSTED_CREATOR, api_url_ok, approve_command, batch_message,
-    bootstrap_line, ci_green_named, in_cloud, only_r_ci, parse_ready_summary, parse_target,
-    policy_line, readiness, signed_comment, signed_message, signed_message_autonomous,
-    signed_message_bootstrap, signed_message_v2, summary_readiness,
+    APPROVERS_PATH, AUTONOMOUS_LINE, BOOTSTRAP_END, DELEGATION_LINE, Form, HeadRun, NO_RISK_CHECK,
+    Policy, QUORUM_LINE, Readiness, Role, Run, Stat, TRUSTED_CREATOR, api_url_ok, approve_command,
+    batch_message, bootstrap_line, ci_green_named, has_risk_check, in_cloud, only_r_ci,
+    parse_ready_summary, parse_target, policy_line, readiness, signed_comment, signed_message,
+    signed_message_autonomous, signed_message_bootstrap, signed_message_v2, startup_failures,
+    startup_text, summary_readiness,
 };
 use crate::core::ask;
 use crate::core::records::{PrHead, Record};
@@ -129,28 +130,22 @@ fn hold(gh: &dyn Github, p: &Pull, board: &mut Board) -> Result<bool> {
     Ok(true)
 }
 
-/// `why`, plus the workflows that ended with `startup_failure` on `p`'s head (GitHub ends a
-/// `pull_request_target` run that way when an Actions policy does not allow it). A failed runs
-/// read leaves `why` as it is.
-fn startup_why(gh: &dyn Github, p: &Pull, why: &str) -> String {
+/// The gate workflows whose newest run on `p`'s head ended with `startup_failure` (GitHub ends
+/// a `pull_request_target` run that way when an Actions policy does not allow it), inert and
+/// each once. One `workflow_runs_of` read; a failed read gives none.
+pub(crate) fn startup_names(gh: &dyn Github, p: &Pull) -> Vec<String> {
     let Ok(runs) = gh.workflow_runs_of(&p.head_sha) else {
-        return why.to_string();
+        return Vec::new();
     };
-    let mut names: Vec<String> = (runs.iter())
-        .filter(|r| r.head_sha == p.head_sha && r.conclusion == "startup_failure")
-        .map(|r| {
-            let name = if r.name.is_empty() { &r.path } else { &r.name };
-            crate::core::text::inert(name, 80)
+    let runs: Vec<HeadRun> = (runs.iter())
+        .filter(|r| r.head_sha == p.head_sha)
+        .map(|r| HeadRun {
+            path: &r.path,
+            name: &r.name,
+            conclusion: &r.conclusion,
         })
         .collect();
-    names.dedup();
-    if names.is_empty() {
-        return why.to_string();
-    }
-    format!(
-        "{why}; workflow {} had `startup_failure` on this head: the owner checks Settings > Actions > General > Policies (allow pull_request_target runs)",
-        names.join(", ")
-    )
+    startup_failures(&runs)
 }
 
 /// The open PRs whose risk-check waits for an owner, split into ready and waiting, by number.
@@ -259,8 +254,19 @@ fn board_of(gh: &dyn Github, ctx: &Ctx, pulls: Vec<Pull>) -> Result<Board> {
             })
             .collect();
         match readiness(&statuses, &runs) {
+            // No risk-check at all: the risk workflow may never have started on this head.
+            Readiness::NotWaiting if !has_risk_check(&statuses) => {
+                let names = startup_names(gh, &p);
+                if !names.is_empty() {
+                    let why = startup_text(NO_RISK_CHECK, &names);
+                    board.waiting.push((p.number, why));
+                }
+            }
             Readiness::NotWaiting => {}
-            Readiness::Waiting(why) => board.waiting.push((p.number, startup_why(gh, &p, why))),
+            Readiness::Waiting(why) => {
+                let why = startup_text(why, &startup_names(gh, &p));
+                board.waiting.push((p.number, why));
+            }
             Readiness::Ready(_) if hold(gh, &p, &mut board)? => {}
             Readiness::Ready(risk) => board.ready.push(Ready {
                 verdict: (statuses.iter())
