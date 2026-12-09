@@ -112,7 +112,11 @@ fn only_the_newest_run_of_a_check_counts() {
         runs[0]["id"] = json!(9);
         runs[1]["id"] = json!(3);
     }
-    let (code, v) = wait(&fake, "session_c", &["--pr", "5", "--timeout", "0"]);
+    let (code, v) = wait(
+        &fake,
+        "session_c",
+        &["--pr", "5", "--timeout", "0", "--full"],
+    );
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["after"]["checks"]["ci"], "success");
 }
