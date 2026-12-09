@@ -41,6 +41,31 @@ pub fn safe_name(gate: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
+/// The gates of `gate --set <list>` in run order: a comma list, where `ready` stands for the
+/// ready gates of the configured stacks (`ready`, in `READY_GATES` order). A repeat is dropped.
+/// `Err` names the first entry that is not a usable gate name.
+pub fn parse_set(list: &str, ready: &[String]) -> Result<Vec<String>, String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in list.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let items: Vec<String> = if item == "ready" {
+            ready.to_vec()
+        } else if safe_name(item) {
+            vec![item.to_string()]
+        } else {
+            return Err(item.to_string());
+        };
+        for g in items {
+            if !out.contains(&g) {
+                out.push(g);
+            }
+        }
+    }
+    if out.is_empty() {
+        return Err(list.to_string());
+    }
+    Ok(out)
+}
+
 /// The shell loop that stamps `gates`, for the `fix` of a missing-stamps error.
 pub fn gate_loop(gates: &[String]) -> String {
     format!(
@@ -123,6 +148,17 @@ mod tests {
             required_gates(&[]),
             names(&["test-integrity", "ci-minutes"])
         );
+    }
+
+    #[test]
+    fn a_set_expands_ready_and_drops_repeats() {
+        let ready = names(&["test-integrity", "fmt"]);
+        assert_eq!(
+            parse_set("fmt, ready,lint,fmt", &ready).unwrap(),
+            names(&["fmt", "test-integrity", "lint"])
+        );
+        assert_eq!(parse_set("a/b", &ready), Err("a/b".to_string()));
+        assert!(parse_set(" , ", &ready).is_err());
     }
 
     #[test]

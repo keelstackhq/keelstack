@@ -95,7 +95,96 @@ pub(crate) fn repo_root(dir: &Path) -> Result<PathBuf, BosunError> {
     Ok(PathBuf::from(String::from_utf8_lossy(&out.stdout).trim()))
 }
 
+/// `gate --set a,b,c`: each gate in order through the single-gate path, the first failure ends
+/// the run with that gate's own error. Outside CI, without `--base` and without `--all`, a gate
+/// whose stamp exists for the working tree is skipped (r3 finding 8). Each step is appended to
+/// `<git common dir>/bosun/gate-set.log`, which is not in the working tree.
+fn run_set(dir: Option<&Path>, args: &GateArgs, list: &str) -> CmdResult {
+    let root = repo_root(dir.unwrap_or(Path::new(".")))?;
+    let ready = if list.split(',').any(|g| g.trim() == "ready") {
+        stamps::ready_gates(&root)?
+    } else {
+        Vec::new()
+    };
+    let set = crate::core::stamps::parse_set(list, &ready).map_err(|bad| {
+        BosunError::usage(
+            format!("--set {bad:?} is not a list of gate names"),
+            "pass gate names separated by commas, e.g. --set fmt,lint,test, or `ready`",
+        )
+    })?;
+    let env = |k: &str| std::env::var(k).ok();
+    let in_ci = std::env::var_os("CI").is_some()
+        || std::env::var_os("GITHUB_ACTIONS").is_some()
+        || ci_env::detect(&env, "main").provider != Provider::Local;
+    let may_skip = !in_ci && args.base.is_none() && !args.all;
+    let log = cmd("git")
+        .arg("-C")
+        .arg(&root)
+        .args(["rev-parse", "--path-format=absolute", "--git-common-dir"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .map(|o| {
+            PathBuf::from(String::from_utf8_lossy(&o.stdout).trim()).join("bosun/gate-set.log")
+        });
+    let note = |line: String| {
+        use std::io::Write;
+        let file = log.as_ref().and_then(|p| {
+            std::fs::create_dir_all(p.parent()?).ok()?;
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(p)
+                .ok()
+        });
+        if let Some(mut f) = file {
+            let _ = writeln!(f, "{line}");
+        }
+    };
+    let mut done = Vec::new();
+    for gate in &set {
+        let started = std::time::Instant::now();
+        let stamped_already = may_skip
+            && stamps::working_tree(&root).is_some_and(|tree| stamps::has(&root, &tree, gate));
+        if stamped_already {
+            note(format!("{gate} pass skipped (stamp)"));
+            done.push(serde_json::json!({
+                "gate": gate, "pass": true, "skipped": true, "seconds": 0.0,
+            }));
+            continue;
+        }
+        let one = GateArgs {
+            name: Some(gate.clone()),
+            set: None,
+            base: args.base.clone(),
+            all: args.all,
+            pr: args.pr,
+        };
+        match run(dir, &one) {
+            Ok(_) => {
+                let seconds = started.elapsed().as_secs_f64();
+                note(format!("{gate} pass {seconds:.1}s"));
+                done.push(serde_json::json!({
+                    "gate": gate, "pass": true, "skipped": false, "seconds": seconds,
+                }));
+            }
+            Err(e) => {
+                note(format!("{gate} fail: {}", e.message));
+                return Err(e);
+            }
+        }
+    }
+    Ok(Outcome::data(serde_json::json!({
+        "gates": done,
+        "pass": true,
+        "log": log.map(|p| p.display().to_string()),
+    })))
+}
+
 pub fn run(dir: Option<&Path>, args: &GateArgs) -> CmdResult {
+    if let Some(list) = &args.set {
+        return run_set(dir, args, list);
+    }
     let name = args.name.clone().unwrap_or_default();
     let name = name.as_str();
     // Built in, not in the profile: the same code as `bosun test-integrity`.

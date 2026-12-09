@@ -15,6 +15,17 @@ Gate contract (stack-agnostic):
   statuses today, check runs of the bosun App pinned in the ruleset after B2 (§15, D33);
   `bosun gate sources --pr N` checks which App posted each (read-only, §15).
 
+`bosun gate --set <name,...>` (not with a name) runs the gates in the order given, `ready`
+standing for the ready gates of the configured stacks (`READY_GATES` order, only those a profile
+has), repeats dropped. It stops at the first failure and returns that gate's own error and exit
+code. Outside CI (no `CI`, no `GITHUB_ACTIONS`, not CircleCI), without `--base` and without
+`--all`, a gate whose stamp (§4) exists for the working tree is skipped; in every other case
+nothing is skipped, since a stamp proves nothing for another base or for CI. `data` is
+`{gates: [{gate, pass, skipped, seconds}], pass, log}`; `skipped` means skipped by stamp. `log`
+(one line per gate) is `<git common dir>/bosun/gate-set.log`, outside the working tree, so it
+never changes the tree hash. Consumer text keeps the `for g in ...; do bosun gate $g || break;
+done` loop: older pins do not know the flag.
+
 CI templates call only `bosun gate <name>`. The channel's bosun.yml runs every gate in one job
 `ci-ok` (or `bosun-ok`), which fails unless all succeeded: every job is billed as at least one
 minute on a private repo (docs/ci-minutes.md). With a ts-pnpm stack (or mixed) it is two jobs
