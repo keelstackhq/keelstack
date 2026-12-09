@@ -89,7 +89,7 @@ pub fn run(dir: Option<&Path>, args: &WaitArgs) -> CmdResult {
     // `--once` is the status check: print the short check form in `after` (`before` is the same
     // read, so it drops its `checks`) unless the global `--full` is given. Only the printed
     // value is trimmed; the comparison above used the full snapshots.
-    let (before, after) = if args.once && !args.full {
+    let (before, after) = if timeout == 0 && !args.full {
         let mut b = before;
         if let Some(o) = b.as_object_mut() {
             o.remove("checks");

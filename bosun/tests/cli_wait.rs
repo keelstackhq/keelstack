@@ -143,7 +143,8 @@ fn a_pr_with_no_checks_yet_says_so() {
     fake.pull(5, "Work", "claude/work", "");
     let (code, v) = wait(&fake, &["--pr", "5", "--timeout", "0"]);
     assert_eq!(code, 0, "{v}");
-    assert_eq!(v["data"]["before"]["checks"], "no checks yet", "{v}");
+    // `--timeout 0` is `--once`: the short form drops `checks` from `before`.
+    assert_eq!(v["data"]["before"].get("checks"), None, "{v}");
     assert_eq!(v["data"]["after"]["checks"], "no checks yet", "{v}");
 }
 
@@ -231,4 +232,23 @@ fn once_names_the_failing_and_pending_checks() {
         json!({"ok": 1, "failing": ["b"], "pending": ["c"]}),
         "{v}"
     );
+}
+
+#[test]
+fn timeout_zero_prints_the_same_short_output_as_once() {
+    let fake = FakeGithub::start();
+    fake.pull(5, "Work", "claude/work", "");
+    for i in 0..5 {
+        fake.check_run("sha5", &format!("check-{i}"), "completed", Some("success"));
+    }
+    let (_, once) = wait(&fake, &["--pr", "5", "--once"]);
+    let (code, zero) = wait(&fake, &["--pr", "5", "--timeout", "0"]);
+    assert_eq!(code, 0, "{zero}");
+    assert_eq!(zero["data"]["before"].get("checks"), None, "{zero}");
+    assert_eq!(
+        zero["data"]["after"]["checks"],
+        json!({"ok": 5, "failing": [], "pending": []}),
+        "{zero}"
+    );
+    assert_eq!(zero["data"], once["data"]);
 }
