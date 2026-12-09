@@ -89,11 +89,16 @@ pub fn run(dir: Option<&Path>) -> CmdResult {
         spend = spend_total_today(&registry::trusted_spend_notes(gh)?, now.day_start());
     }
 
+    // Any active state label holds a lease, also next to an inactive one (`ready` + `building`);
+    // `by_state` files an issue under its first state only, so it serves the counts alone.
     let mut active: Vec<&crate::github::Issue> = open
-        .by_state
+        .all
         .iter()
-        .filter(|(st, _)| st.is_active())
-        .flat_map(|(_, group)| group)
+        .filter(|i| {
+            State::ALL
+                .iter()
+                .any(|s| s.is_active() && has(i, &s.label()))
+        })
         .collect();
     active.sort_by_key(|i| i.number);
     let mut held = Vec::new();

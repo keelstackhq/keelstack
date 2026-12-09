@@ -46,6 +46,8 @@ pub(crate) struct Ready {
     pub(crate) title: String,
     pub(crate) head_sha: String,
     pub(crate) base_sha: String,
+    /// The base branch (`main`): the `--list` rules are read there, once per branch.
+    pub(crate) base_ref: String,
     pub(crate) risk: Vec<String>,
     pub(crate) files: Vec<String>,
     /// The newest Actions `review-verdict` description on the head.
@@ -322,6 +324,7 @@ fn board_of(gh: &dyn Github, ctx: &Ctx, no_ci: bool, pulls: Vec<Pull>) -> Result
                     .collect(),
                 head_sha: p.head_sha,
                 base_sha: p.base_sha,
+                base_ref: p.base_ref,
                 risk,
             }),
         }
@@ -339,6 +342,7 @@ fn ready_of(gh: &dyn Github, p: Pull, risk: Vec<String>, verdict: String) -> Res
         files: files.into_iter().map(|f| f.filename).collect(),
         head_sha: p.head_sha,
         base_sha: p.base_sha,
+        base_ref: p.base_ref,
         risk,
     })
 }
@@ -435,7 +439,9 @@ fn exec(
             Some(m) => (json!(m.id), json!(m.text), json!(m.pairs)),
             None => (Value::Null, Value::Null, Value::Null),
         };
-        // The rules at each base are read once, however many ready PRs share it.
+        // The rules at each base branch are read once, however many ready PRs share it (each
+        // PR has its own base sha, so a sha key would read them per PR). They only explain the
+        // risk ids here; the risk-check status itself was judged at the PR's base.
         let mut rules_at = |base: &str| -> Option<std::rc::Rc<crate::core::risk::Rules>> {
             rules_cache
                 .entry(base.to_string())
@@ -599,14 +605,20 @@ const RULE_PATHS_CAP: usize = 5;
 /// One ready item. Beyond the board's data: `url` (the PR page), `age_hours` (hours since the PR
 /// was opened, one decimal, as of now; left out when GitHub gave no valid `created_at`) and
 /// `rules` (`{id, why, paths}` for each `risk_from_status` id: `why` from the rules at the PR's
-/// base, `"unknown rule"` for an id they lack or when they cannot be read, never an error;
-/// `paths` the changed files that match the rule's path globs, at most [`RULE_PATHS_CAP`]).
+/// base branch (its base sha when the pull names none), `"unknown rule"` for an id they lack
+/// or when they cannot be read, never an error; `paths` the changed files that match the
+/// rule's path globs, at most [`RULE_PATHS_CAP`]).
 fn ready_json(
     rules_at: &mut impl FnMut(&str) -> Option<std::rc::Rc<crate::core::risk::Rules>>,
     ctx: &Ctx,
     r: &Ready,
 ) -> Value {
-    let rules = rules_at(&r.base_sha);
+    let base = if r.base_ref.is_empty() {
+        &r.base_sha
+    } else {
+        &r.base_ref
+    };
+    let rules = rules_at(base);
     let rules_json: Vec<Value> = (r.risk.iter())
         .map(|id| {
             match rules

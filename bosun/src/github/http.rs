@@ -281,6 +281,11 @@ impl Http {
         self.pages_capped(path, None, max, None)
     }
 
+    /// Like `get_all_in`, but reads at most `max` pages; the flag says that a next page was left.
+    pub fn get_pages_in(&self, path: &str, key: &str, max: usize) -> Result<(Vec<Value>, bool)> {
+        self.pages_capped(path, Some(key), max, None)
+    }
+
     fn pages_capped(
         &self,
         path: &str,

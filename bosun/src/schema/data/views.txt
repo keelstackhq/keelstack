@@ -1,5 +1,6 @@
-wait = {changed: bool, polls: int, before: {checks?: str | {ok: int, failing: [str],
-    pending: [str]} | {[str]: str | null}, ..}, after: {..}, heartbeat: {beats: int,
+wait = {changed: bool, polls: int, before: {checks?: str | {[str]: str | null}, ..},
+    after: {checks?: str | {ok: int, failing: [str], pending: [str]} | {[str]: str | null}, ..},
+    heartbeat: {beats: int,
     error: str | null, leases: [int], left: [str], reaped: [{issue: int, session: str}],
     registry: bool}};
 status = {repo: str, session: str, origin: str, halted: bool, integrity: str,
