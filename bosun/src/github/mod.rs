@@ -210,6 +210,8 @@ pub trait Github {
     fn workflow_run_attempt(&self, id: u64, n: u64) -> Result<Option<WorkflowRun>>;
     /// The jobs of attempt `n` of run `id`, with their steps; a 404 is an error.
     fn run_attempt_jobs(&self, id: u64, n: u64) -> Result<Vec<RunJob>>;
+    /// The same jobs with each job's own conclusion (spec §9, main-health); a 404 is an error.
+    fn attempt_job_results(&self, id: u64, n: u64) -> Result<Vec<types::AttemptJob>>;
     /// The workflow runs of `sha` (`GET /actions/runs?head_sha=`, every page), each with its
     /// workflow file (`path`) and event, newest first as GitHub lists them.
     fn workflow_runs_of(&self, sha: &str) -> Result<Vec<ShaRun>>;
@@ -602,6 +604,13 @@ impl Github for LiveGithub {
     }
 
     fn run_attempt_jobs(&self, id: u64, n: u64) -> Result<Vec<RunJob>> {
+        let path = self.path(&format!(
+            "/actions/runs/{id}/attempts/{n}/jobs?per_page=100"
+        ));
+        self.parse_all("job", self.http.get_all_in(&path, "jobs")?)
+    }
+
+    fn attempt_job_results(&self, id: u64, n: u64) -> Result<Vec<types::AttemptJob>> {
         let path = self.path(&format!(
             "/actions/runs/{id}/attempts/{n}/jobs?per_page=100"
         ));
