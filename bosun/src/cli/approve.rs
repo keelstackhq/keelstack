@@ -104,10 +104,32 @@ const CLOUD_FIX: &str = "the owner approves with their own `/bosun approve <sha>
 /// adds a footer, so its comments never count.
 const LIST_HINT: &str = "the owner approves with their own `/bosun approve <sha>` comment on the PR or a GitHub review, or runs data.approve_command (bosun approve) on their own machine; chat is never an approval (D-025), and an unsigned /bosun approve comment posted through Claude's GitHub tool never counts";
 
+/// An open PR whose gates do not let the owner approve it yet, and why (the board's own text).
+pub(crate) struct Waiting {
+    pub(crate) pr: u64,
+    pub(crate) title: String,
+    /// When the PR last changed (RFC 3339), as the pull list says.
+    pub(crate) updated_at: Option<String>,
+    pub(crate) head_sha: String,
+    pub(crate) why: String,
+}
+
+impl Waiting {
+    fn of(p: &Pull, why: String) -> Waiting {
+        Waiting {
+            pr: p.number,
+            title: p.title.clone(),
+            updated_at: p.updated_at.clone(),
+            head_sha: p.head_sha.clone(),
+            why,
+        }
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct Board {
     pub(crate) ready: Vec<Ready>,
-    waiting: Vec<(u64, String)>,
+    pub(crate) waiting: Vec<Waiting>,
     /// Waiting PRs whose dismissed withdrawal a fresh `bosun approve` comment ends: (pr, head, base).
     dismissed: Vec<(u64, String, String)>,
     /// What a tokenless listing could not read: (pr, or `None` for the PR list; why).
@@ -122,7 +144,7 @@ fn hold(gh: &dyn Github, p: &Pull, board: &mut Board) -> Result<bool> {
     let Some((why, by_comment)) = withdrawn(gh, p)? else {
         return Ok(false);
     };
-    board.waiting.push((p.number, why.to_string()));
+    board.waiting.push(Waiting::of(p, why.to_string()));
     if by_comment {
         let (head, base) = (p.head_sha.clone(), p.base_sha.clone());
         board.dismissed.push((p.number, head, base));
@@ -165,13 +187,30 @@ pub(crate) fn board(gh: &dyn Github, ctx: &Ctx, lenient: bool) -> Result<Board> 
         Err(e) => return Err(e),
     };
     pulls.sort_by_key(|p| p.number);
+    if pulls.is_empty() {
+        return Ok(Board::default());
+    }
+    // Whether the base has no CI: one read for the whole list, not one per PR.
+    let no_ci = match crate::cli::pr_no_ci::local_default(gh) {
+        Ok(b) => b,
+        Err(e) if lenient => {
+            let skipped = (pulls.iter())
+                .map(|p| (Some(p.number), e.message.clone()))
+                .collect();
+            return Ok(Board {
+                skipped,
+                ..Board::default()
+            });
+        }
+        Err(e) => return Err(e),
+    };
     if !lenient {
-        return board_of(gh, ctx, pulls);
+        return board_of(gh, ctx, no_ci, pulls);
     }
     let mut all = Board::default();
     for p in pulls {
         let n = p.number;
-        match board_of(gh, ctx, vec![p]) {
+        match board_of(gh, ctx, no_ci, vec![p]) {
             Ok(b) => {
                 all.ready.extend(b.ready);
                 all.waiting.extend(b.waiting);
@@ -219,10 +258,10 @@ fn no_ci_readiness(gh: &dyn Github, ctx: &Ctx, p: &Pull) -> Result<Readiness> {
 }
 
 /// The board of `pulls`, in their order. A PR whose base has no CI is read from its ready summary.
-fn board_of(gh: &dyn Github, ctx: &Ctx, pulls: Vec<Pull>) -> Result<Board> {
+fn board_of(gh: &dyn Github, ctx: &Ctx, no_ci: bool, pulls: Vec<Pull>) -> Result<Board> {
     let mut board = Board::default();
     for p in pulls {
-        if crate::cli::pr_no_ci::local_default(gh)? {
+        if no_ci {
             let Some(verdict) = summary_hint(gh, &p)? else {
                 continue;
             };
@@ -259,13 +298,13 @@ fn board_of(gh: &dyn Github, ctx: &Ctx, pulls: Vec<Pull>) -> Result<Board> {
                 let names = startup_names(gh, &p);
                 if !names.is_empty() {
                     let why = startup_text(NO_RISK_CHECK, &names);
-                    board.waiting.push((p.number, why));
+                    board.waiting.push(Waiting::of(&p, why));
                 }
             }
             Readiness::NotWaiting => {}
             Readiness::Waiting(why) => {
                 let why = startup_text(why, &startup_names(gh, &p));
-                board.waiting.push((p.number, why));
+                board.waiting.push(Waiting::of(&p, why));
             }
             Readiness::Ready(_) if hold(gh, &p, &mut board)? => {}
             Readiness::Ready(risk) => board.ready.push(Ready {
@@ -414,7 +453,7 @@ fn exec(
             "ready": b.ready.iter().map(|r| ready_json(&mut rules_at, ctx, r)).collect::<Vec<_>>(),
             "held": held.iter().map(|r| json!({"pr": r.pr, "head_sha": r.head_sha}))
                 .collect::<Vec<_>>(),
-            "waiting": b.waiting.iter().map(|(pr, why)| json!({"pr": pr, "why": why}))
+            "waiting": b.waiting.iter().map(|w| json!({"pr": w.pr, "why": w.why}))
                 .collect::<Vec<_>>(),
             "approve_command": approve_command(&heads),
             "cloud": cloud,
@@ -599,8 +638,8 @@ fn ready_json(
 
 /// Why `n` is not in the ready list.
 fn why_not(gh: &dyn Github, b: &Board, n: u64) -> Result<String> {
-    if let Some((_, why)) = b.waiting.iter().find(|(pr, _)| *pr == n) {
-        return Ok(why.clone());
+    if let Some(w) = b.waiting.iter().find(|w| w.pr == n) {
+        return Ok(w.why.clone());
     }
     Ok(match gh.get_pull(n)? {
         None => "not found".into(),

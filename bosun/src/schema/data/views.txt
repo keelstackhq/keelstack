@@ -11,7 +11,7 @@ status = {repo: str, session: str, origin: str, halted: bool, integrity: str,
     expires: str}], budget_pct: num, daily_usd: num, spend_today_usd: num,
     budget_feature?: [{epic: int, spent_usd: num, budget_usd: num, level: str,
     raise_room_usd?: int}], budget_skipped?: [{epic: int | null, error: str}],
-    archive_error?: str};
+    archive_error?: str, prs: {ready: int, waiting: int, skipped: int}};
 inbox = {rows: [{who: str, what: str, ref: str, age_hours: int | null, why: str, do: str}],
     skipped: [{pr: int | null, why: str}], md?: str};
 digest = {summary: {since: str, merged: [{pr: int, title: str, merged_at: str | null}],

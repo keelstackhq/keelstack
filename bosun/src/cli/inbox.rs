@@ -9,11 +9,10 @@ use serde_json::{Value, json};
 use super::InboxArgs;
 use super::status::{BOT_LABELS, ages_days, has};
 use crate::app::{App, MAIN_RED_LABEL, Result, open_issues_grouped, trusted_notes};
-use crate::core::approve::{Readiness, Run, Stat, readiness};
 use crate::core::lease::leases_of;
 use crate::core::state::State;
 use crate::core::text::inert;
-use crate::github::{Github, IssueState};
+use crate::github::Github;
 use crate::output::{CmdResult, Outcome};
 use crate::time::{Timestamp, parse_rfc3339};
 
@@ -41,12 +40,30 @@ fn hours_since(at: Option<&str>, now: Timestamp) -> Option<i64> {
     Some((now.0 - t.0).max(0) / 3600)
 }
 
-/// Who a PR waits on while its gates are not green.
+/// Who a PR on the board's waiting list waits on, from the board's own `why`: a gate workflow
+/// that never started (`startup_failure`) or a withdrawn owner approval waits on the owner, a
+/// missing review verdict on the reviewer, anything else on CI.
 fn who_waits(why: &str) -> &'static str {
-    if why.starts_with("review-verdict") {
+    if why.contains("`startup_failure`") || why.starts_with("an owner's") {
+        "owner"
+    } else if why.starts_with("review-verdict") {
         "reviewer"
     } else {
         "ci"
+    }
+}
+
+/// What to do about a waiting PR, by who it waits on.
+fn waiting_todo(who: &str, why: &str, n: u64, head: &str) -> String {
+    if why.contains("`startup_failure`") {
+        "the owner allows the gate workflow in Settings > Actions > General > Policies, then re-runs it".into()
+    } else if who == "owner" {
+        format!(
+            "approve head {} again with a GitHub review; `bosun approve --list` says more",
+            inert(head, 80)
+        )
+    } else {
+        format!("wait; `bosun review-loop {n}` says the next step")
     }
 }
 
@@ -89,94 +106,50 @@ pub fn markdown(rows: &[Row]) -> String {
     out
 }
 
-fn pr_rows(
-    gh: &dyn Github,
-    app: &App,
-    rows: &mut Vec<Row>,
-    skipped: &mut Vec<Value>,
-) -> Result<()> {
+/// The PR rows, all from one board read: ready PRs wait on the owner, waiting ones on whoever
+/// their `why` names. A PR the board could not read is in `skipped`, never re-read.
+fn pr_rows(gh: &dyn Github, app: &App, rows: &mut Vec<Row>, skipped: &mut Vec<Value>) {
     let now = app.ctx.now;
-    let board = super::approve::board(gh, &app.ctx, true)?;
+    let board = match super::approve::board(gh, &app.ctx, true) {
+        Ok(b) => b,
+        Err(e) => {
+            skipped.push(json!({"pr": null, "why": inert(&e.message, 200)}));
+            return;
+        }
+    };
     for (pr, why) in &board.skipped {
         skipped.push(json!({"pr": pr, "why": inert(why, 200)}));
     }
-    // The no-CI path reads PRs from their ready summaries: there are no gates to re-read.
-    let no_ci = crate::cli::pr_no_ci::local_default(gh)?;
-    let mut pulls = match gh.list_pulls(None, IssueState::Open) {
-        Ok(p) => p,
-        Err(_) => return Ok(()),
-    };
-    pulls.sort_by_key(|p| p.number);
-    for p in pulls {
-        let n = p.number;
-        let age = hours_since(p.updated_at.as_deref(), now);
-        let what = format!("PR #{n} {}", inert(&p.title, 80));
-        if let Some(r) = board.ready.iter().find(|r| r.pr == n) {
-            rows.push(Row {
-                who: "owner",
-                what,
-                reference: format!("#{n}"),
-                age_hours: age,
-                why: format!("approval wanted ({})", inert(&r.risk.join(", "), 80)),
-                todo: format!(
-                    "comment `/bosun approve {}` on PR #{n}, or run `bosun approve {n}@{}` on your machine",
-                    r.head_sha, r.head_sha
-                ),
-            });
-            continue;
-        }
-        if no_ci || board.skipped.iter().any(|(pr, _)| *pr == Some(n)) {
-            continue;
-        }
-        // Not ready: read its gates the way the board does, to say who it waits on. (The board
-        // keeps its waiting list private, and `approve.rs` stays as it is.)
-        let Ok(history) = crate::github::gate::gate_history(gh, &p.head_sha) else {
-            continue;
+    let mut prs: Vec<(u64, Row)> = Vec::new();
+    for r in &board.ready {
+        let n = r.pr;
+        let row = Row {
+            who: "owner",
+            what: format!("PR #{n} {}", inert(&r.title, 80)),
+            reference: format!("#{n}"),
+            age_hours: hours_since(r.created_at.as_deref(), now),
+            why: format!("approval wanted ({})", inert(&r.risk.join(", "), 80)),
+            todo: format!(
+                "comment `/bosun approve {}` on PR #{n}, or run `bosun approve {n}@{}` on your machine",
+                r.head_sha, r.head_sha
+            ),
         };
-        let stats: Vec<Stat> = history
-            .into_iter()
-            .map(|s| Stat {
-                context: s.context,
-                state: s.state,
-                description: s.description,
-                creator: s.creator,
-            })
-            .collect();
-        let Ok(checks) = gh.check_runs(&p.head_sha) else {
-            continue;
-        };
-        let runs: Vec<Run> = checks
-            .into_iter()
-            .map(|r| Run {
-                id: r.id,
-                name: r.name,
-                conclusion: r.conclusion,
-                at: r.completed_at.or(r.started_at).unwrap_or_default(),
-                app: r.app,
-            })
-            .collect();
-        match readiness(&stats, &runs) {
-            Readiness::NotWaiting => {}
-            Readiness::Waiting(why) => rows.push(Row {
-                who: who_waits(why),
-                what,
-                reference: format!("#{n}"),
-                age_hours: age,
-                why: why.into(),
-                todo: format!("wait; `bosun review-loop {n}` says the next step"),
-            }),
-            // Ready by its statuses but not on the board: an owner's review withdrew it.
-            Readiness::Ready(_) => rows.push(Row {
-                who: "owner",
-                what,
-                reference: format!("#{n}"),
-                age_hours: age,
-                why: "an owner's approval of this head is withdrawn".into(),
-                todo: "approve again with a GitHub review; `bosun approve --list` says more".into(),
-            }),
-        }
+        prs.push((n, row));
     }
-    Ok(())
+    for w in &board.waiting {
+        let (n, who) = (w.pr, who_waits(&w.why));
+        let row = Row {
+            who,
+            what: format!("PR #{n} {}", inert(&w.title, 80)),
+            reference: format!("#{n}"),
+            age_hours: hours_since(w.updated_at.as_deref(), now),
+            why: w.why.clone(),
+            todo: waiting_todo(who, &w.why, n, &w.head_sha),
+        };
+        prs.push((n, row));
+    }
+    prs.sort_by_key(|(n, _)| *n);
+    rows.extend(prs.into_iter().map(|(_, r)| r));
 }
 
 fn release_rows(gh: &dyn Github, rows: &mut Vec<Row>) {
@@ -210,14 +183,15 @@ fn release_rows(gh: &dyn Github, rows: &mut Vec<Row>) {
     }
 }
 
-pub fn run(dir: Option<&Path>, args: &InboxArgs) -> CmdResult {
-    let app = App::load(dir)?;
-    let (gh, ctx) = (app.gh.as_ref(), &app.ctx);
+/// Every inbox row, in order (PRs, release runs, then issues), and what could not be read.
+/// One board read and one paged read of the open issues.
+pub(crate) fn rows(gh: &dyn Github, app: &App) -> Result<(Vec<Row>, Vec<Value>)> {
+    let ctx = &app.ctx;
     let now = ctx.now;
     let mut rows: Vec<Row> = Vec::new();
     let mut skipped = Vec::new();
 
-    pr_rows(gh, &app, &mut rows, &mut skipped)?;
+    pr_rows(gh, app, &mut rows, &mut skipped);
     release_rows(gh, &mut rows);
 
     let open = open_issues_grouped(gh)?;
@@ -301,7 +275,12 @@ pub fn run(dir: Option<&Path>, args: &InboxArgs) -> CmdResult {
             todo: "`bosun wave plan <epic>`, then `bosun claim <issue>`".into(),
         });
     }
+    Ok((rows, skipped))
+}
 
+pub fn run(dir: Option<&Path>, args: &InboxArgs) -> CmdResult {
+    let app = App::load(dir)?;
+    let (mut rows, skipped) = rows(app.gh.as_ref(), &app)?;
     match args.for_who.as_deref() {
         Some("owner") => rows.retain(|r| r.who == "owner"),
         Some("agent") => rows.retain(|r| r.who != "owner"),
