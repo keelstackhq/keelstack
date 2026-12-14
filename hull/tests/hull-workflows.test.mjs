@@ -201,6 +201,20 @@ test("root release.yml plans on merged PRs to main and releases behind the relea
   assert.ok(release.needs.includes("publish") && release.needs.includes("draft"));
   assert.match(release.if, /needs\.plan\.outputs\.release == 'true'/);
   const runOf = (job) => job.steps.map((s) => s.run ?? "").join("\n");
+  // Preflight (before any registry): the owner's tap has a required reviewer and the tag key
+  // exists in release-tags. No checkout and no repo code; the key is only tested for non-empty.
+  const { preflight } = wf.jobs;
+  assert.equal(preflight.environment, "release-tags");
+  assert.deepEqual(preflight.permissions, { actions: "read" });
+  assert.ok(publish.needs.includes("preflight"));
+  assert.match(publish.if, /needs\.preflight\.result == 'success'/);
+  assert.ok(!preflight.steps.some((s) => s.uses?.startsWith("actions/checkout@")));
+  assert.match(runOf(preflight), /environments\/release"/);
+  assert.match(runOf(preflight), /required_reviewers/);
+  assert.match(runOf(preflight), /RELEASE_TAG_KEY/);
+  assert.doesNotMatch(runOf(preflight), /echo[^\n]*\$RELEASE_TAG_KEY|printf[^\n]*\$RELEASE_TAG_KEY/);
+  // The npm dist-tag is `latest` or v<major>.<minor>-latest before it reaches `npm publish`.
+  assert.match(runOf(publish), /\^\(latest\|v\[0-9\]\+\\\.\[0-9\]\+-latest\)\$/);
   // The draft carries the release notes; the tag job pushes the tag and publishes the draft.
   assert.match(runOf(draft), /--notes-start-tag/);
   assert.doesNotMatch(runOf(release), /gh release create/);

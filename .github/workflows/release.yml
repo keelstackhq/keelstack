@@ -8,6 +8,8 @@ name: release
 #   action    hoard's GitHub Action: bake the tarball checksums, rebuild hoard/action/dist
 #   draft     the draft GitHub release with every asset (SHA256SUMS), made once; no environment, no
 #             dependency code; its assets are what publish and release use, on a retry too
+#   preflight environment `release-tags`, no repo code: fails before any registry when `release`
+#             has no required reviewer or RELEASE_TAG_KEY is missing from `release-tags`
 #   publish   environment `release` (the owner's one tap): crates.io and npm through
 #             `hoist release publish --only`, trusted publishing; contents: read, no tag key
 #   release   environment `release-tags` (no reviewers): release commit (baked hoard checksums +
@@ -704,6 +706,43 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # Fails before any registry is touched: the tap (environment `release`) has a required reviewer
+  # (else `publish` would run with no human tap) and the tag deploy key exists in `release-tags`
+  # (else `hoist apply` was skipped and the tag would fail after crates.io and npm are published).
+  # No checkout, no repo code. The key is tested for non-empty and never printed; the reviewer
+  # rule is read with the job token (`actions: read`) from the environment's protection rules.
+  preflight:
+    needs: [plan]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && needs.plan.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: release-tags
+    permissions:
+      actions: read
+    env:
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Environment release has a required reviewer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          n=$(gh api "repos/$GH_REPO/environments/release" \
+            --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')
+          if [ "$n" -lt 1 ]; then
+            echo "::error::environment release has no required reviewer: the owner's tap would not stop the publish. Run hoist apply (hoist.toml [release] reviewers), then re-run; nothing was published"
+            exit 1
+          fi
+      - name: The tag deploy key exists in release-tags
+        env:
+          RELEASE_TAG_KEY: ${{ secrets.RELEASE_TAG_KEY }}
+        run: |
+          if [ -z "${RELEASE_TAG_KEY:-}" ]; then
+            echo "::error::secret RELEASE_TAG_KEY of the environment release-tags is missing: only that deploy key may push v* tags. Write it with hoist apply (.github/SETUP.md), then re-run; nothing was published"
+            exit 1
+          fi
+
   # The registries, in the one job that needs the owner's tap (environment `release`, the name
   # the trusted publishers on crates.io and npm pin, with this workflow file). It runs
   # `hoist release publish --only <registry>`, the same command a consumer repo's release
@@ -719,10 +758,10 @@ jobs:
   # the major tag. `hoist release bootstrap` (local, owner) publishes it and registers the npm
   # trusted publisher; the crates.io trusted publisher is added by hand (docs/releasing.md).
   publish:
-    needs: [plan, draft]
+    needs: [plan, draft, preflight]
     if: >-
       !cancelled() && github.event_name == 'workflow_dispatch' && needs.plan.outputs.release == 'true' &&
-      needs.draft.result == 'success'
+      needs.draft.result == 'success' && needs.preflight.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     # One run at a time per version for this job (see the top-level concurrency).
@@ -837,6 +876,8 @@ jobs:
             dist_tag="v${VERSION%.*}-latest"
             echo "::notice::newest stable tag is ${newest:-none}, not $TAG: npm dist-tag $dist_tag, latest not moved"
           fi
+          [[ $dist_tag =~ ^(latest|v[0-9]+\.[0-9]+-latest)$ ]] \
+            || { echo "::error::npm dist-tag '$dist_tag' is not latest or v<major>.<minor>-latest (version $VERSION)"; exit 1; }
           echo "tag=$dist_tag" >>"$GITHUB_OUTPUT"
       - name: Publish to npm (trusted publishing, provenance), platform packages before their launcher
         id: npm
