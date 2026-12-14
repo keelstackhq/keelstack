@@ -40,6 +40,7 @@ case "$name $*" in
   "splice --json --yes update --all")
     [ "$KEEL_SCENARIO" = conflict ] && { echo "<<<<<<< ours" > AGENTS.md; echo '{"ok":false,"exit_code":1}'; exit 1; }
     [ -n "$KEEL_REWRITE_GITIGNORE" ] && printf "dist/\\n" > .gitignore
+    [ -n "$KEEL_DELETE_GITIGNORE" ] && rm -f .gitignore
     [ -n "$KEEL_CREATE_ENV" ] && echo "TOKEN=from-the-step" > .env
     echo "template v2" > .splice/template.txt
     echo '{"ok":true,"changes":[{"path":".splice/template.txt"}]}';;
@@ -901,6 +902,47 @@ fn a_step_that_unignores_a_file_it_created_fails_without_committing_it() {
     let o = env
         .keel("ok", &["--to", "0.23.0", "--pr"])
         .env("KEEL_REWRITE_GITIGNORE", "1")
+        .env("KEEL_CREATE_ENV", "1")
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(1), "{v}");
+    let detail = v["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "splice")
+        .unwrap()["detail"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        detail.contains(".env") && detail.contains("un-ignore"),
+        "{detail}"
+    );
+    assert!(
+        git(&env.repo, &["log", "--all", "--format=%H", "--", ".env"])
+            .trim()
+            .is_empty()
+    );
+    assert!(no_keel_branch(&env));
+    assert!(
+        !env.calls()
+            .iter()
+            .any(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
+    );
+}
+
+#[test]
+fn a_step_that_deletes_the_gitignore_fails_without_committing_what_it_ignored() {
+    let env = Env::new(&ALL);
+    write(&env.repo, ".gitignore", ".env\n");
+    git(&env.repo, &["add", "-A"]);
+    git(&env.repo, &["commit", "-m", "ignore .env"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let o = env
+        .keel("ok", &["--to", "0.23.0", "--pr"])
+        .env("KEEL_DELETE_GITIGNORE", "1")
         .env("KEEL_CREATE_ENV", "1")
         .output()
         .unwrap();

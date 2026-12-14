@@ -215,17 +215,15 @@ pub fn fetch_pinned(
 
 /// The pin of `tool` at `version` for a release that is not in keel's embedded table: the
 /// `dist.integrity` (sha512) the registry serves for the launcher and this platform's package
-/// (`npm view <spec> dist.integrity`, run in the repo so its `.npmrc` applies). `install_pinned`
+/// (`npm view <spec> dist.integrity`, run in a temp dir like `npm pack`, so both read the same
+/// registry config and not the repo's `.npmrc`). `install_pinned`
 /// then checks the packed tarballs against those values. This is NOT an independent check: the
 /// registry vouches for itself, so it catches a corrupted or swapped download, not a registry that
 /// serves the wrong bytes with a matching integrity. keel's embedded sha512 is the independent one.
-pub fn registry_pin(
-    r: &dyn Runner,
-    dir: &Path,
-    tool: &str,
-    version: &str,
-) -> Result<ToolPin, String> {
+pub fn registry_pin(r: &dyn Runner, tool: &str, version: &str) -> Result<ToolPin, String> {
     let key = platform_key();
+    let tmp = TmpDir::new(tool).map_err(|e| format!("cannot make a temp dir: {e}"))?;
+    let dir = tmp.path();
     let integrity = |spec: &str| -> Result<String, String> {
         let c = Cmd::new("npm", &["view", spec, "dist.integrity"]).dir(dir);
         let o = r.run(&c);
