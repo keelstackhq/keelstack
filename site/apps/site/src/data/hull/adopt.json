@@ -1,13 +1,13 @@
 {
   "repo": "keelstackhq/keelstack",
-  "ref": "b13ab66bb1b38cbfce2f45588812e5195d182dfe",
+  "ref": "c54883b3a577bf8ae8469f6727c51015fec39dfe",
   "doc": {
     "path": "hull/docs/adopt.md",
-    "sha256": "20d159e51e494f32799b64ceacb4c390416d48d43403f0f54a63fc03a8ca94c3"
+    "sha256": "5716390bec4a63c14d3e7174944e91e9426cc1aec61e398430369acb3e01427e"
   },
   "assess": {
     "path": "hull/template/pieces/base/files/scripts/ready.mjs",
-    "url": "/assess/v0.27.2.mjs",
+    "url": "/assess/v0.28.0.mjs",
     "sha256": "3a1c8d61efc5770f500d2bfe571497a5071f97b2665a41639f20a47c384c6701"
   },
   "hosted": {
@@ -69,6 +69,10 @@
     },
     "v0.27.2": {
       "ref": "b13ab66bb1b38cbfce2f45588812e5195d182dfe",
+      "sha256": "3a1c8d61efc5770f500d2bfe571497a5071f97b2665a41639f20a47c384c6701"
+    },
+    "v0.28.0": {
+      "ref": "c54883b3a577bf8ae8469f6727c51015fec39dfe",
       "sha256": "3a1c8d61efc5770f500d2bfe571497a5071f97b2665a41639f20a47c384c6701"
     },
     "v0.6.0": {
