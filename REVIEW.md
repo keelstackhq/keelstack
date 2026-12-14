@@ -27,4 +27,5 @@ every folder of the monorepo; the folder's own `<folder>/CLAUDE.md` adds its rul
 
 Each finding names the file and line, the claim, and the evidence (a quote, a failing input or
 a test). Set `escalate_risk` when the change touches governance, CI, secrets, dependencies or
-production writes and the risk rules did not catch it.
+production writes and the risk rules did not catch it. Under the unattended policy (D-033) never set
+it: write a blocker finding.
