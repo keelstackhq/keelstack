@@ -161,7 +161,13 @@ pub fn release_check(dir: &Path, verbose: bool) -> Result<Report, HoistError> {
             trust_where(p),
         ));
     }
-    let exit_code = crate::ops::check::exit_code(&items);
+    // Every registry read failed: nothing was checked, so that is an API error (3), not a pass.
+    let none_read = !items.is_empty() && items.iter().all(|i| i.action == Action::Unknown);
+    let exit_code = if none_read {
+        3
+    } else {
+        crate::ops::check::exit_code(&items)
+    };
     Ok(Report {
         command: COMMAND.to_string(),
         items,

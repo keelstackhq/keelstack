@@ -1174,7 +1174,7 @@ platform packages, `[registry.*]` entries) it reads the registry anonymously and
 (newest Y)"), `update` when the package exists but not at the workspace version (the release
 workflow publishes it; exit 1), `pending` when the package is not on the registry at all (the
 `first-publish:<name>` human step, "run `hoist release bootstrap`"; exit 2), `unknown` when the
-registry cannot be read. Existing packages also get a `release/trusted_publisher` item,
+registry cannot be read (when every package is `unknown`, nothing was checked: exit 3). Existing packages also get a `release/trusted_publisher` item,
 `unknown`: npm lists them only with a login (`npm trust list <pkg>`) and crates.io has no API
 (§13); `release bootstrap --dry-run` reads npm's with the maintainer's login.
 

@@ -2331,3 +2331,33 @@ fn only_provenance_restores_package_json_after_publishing() {
         "package.json was left rewritten"
     );
 }
+
+#[test]
+fn only_provenance_restores_package_json_when_npm_publish_fails() {
+    let env = setup();
+    let pj = env.repo.path().join("packages/lib/package.json");
+    let before = std::fs::read(&pj).unwrap();
+    stub(
+        env.tools.path(),
+        "npm",
+        &format!(
+            "if [ \"$1\" = --version ]; then echo 12.2.0; elif [ \"$1\" = pkg ]; then echo '{{\"changed\":true}}' > '{}'; elif [ \"$1\" = publish ]; then echo boom >&2; exit 1; fi",
+            pj.display()
+        ),
+    );
+    let api = api_done(
+        &env.head,
+        &[
+            (LIB_V, 404, "", &[]),
+            (LIB_V, 200, "{}", &[]),
+            (LIB_PKG, 200, "{}", &[]),
+        ],
+    );
+    let output = only_run(&env, &api, &["--provenance"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        std::fs::read(&pj).unwrap(),
+        before,
+        "package.json was left rewritten after a failed publish"
+    );
+}
