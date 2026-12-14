@@ -476,20 +476,25 @@ impl Mig<'_> {
     }
 
     /// The untracked files the ignore rules of HEAD (the base plus keel's own commits) ignore,
-    /// found with any `.gitignore` a step modified or added put back as it is at HEAD.
+    /// found with any `.gitignore` a step modified, added or deleted put back as it is at HEAD.
     fn ignored_by_base_rules(&self) -> Vec<String> {
         let st = self.git(&["status", "--porcelain=v1", "-z", "--untracked-files=all"]);
+        // `now` is the step's text; `None` when a step deleted a tracked `.gitignore`.
         let mut touched: Vec<(String, Option<String>)> = Vec::new();
         for e in st.stdout.split('\0') {
             let Some((code, path)) = e.split_at_checked(3) else {
                 continue;
             };
             let name = path.rsplit('/').next().unwrap_or(path);
-            if name != ".gitignore" || !(code.starts_with(" M") || code == "?? ") {
+            if name != ".gitignore" {
                 continue;
             }
-            let now = std::fs::read_to_string(self.dir.join(path)).ok();
-            touched.push((path.to_string(), now));
+            if code.starts_with(" D") {
+                touched.push((path.to_string(), None));
+            } else if code.starts_with(" M") || code == "?? " {
+                let now = std::fs::read_to_string(self.dir.join(path)).ok();
+                touched.push((path.to_string(), now));
+            }
         }
         for (path, _) in &touched {
             let at_head = self.git(&["show", &format!("HEAD:{path}")]);
@@ -508,8 +513,14 @@ impl Mig<'_> {
             .map(String::from)
             .collect();
         for (path, now) in &touched {
-            if let Some(text) = now {
-                let _ = std::fs::write(self.dir.join(path), text);
+            match now {
+                Some(text) => {
+                    let _ = std::fs::write(self.dir.join(path), text);
+                }
+                // The step's deletion stays.
+                None => {
+                    let _ = std::fs::remove_file(self.dir.join(path));
+                }
             }
         }
         ignored
@@ -569,7 +580,7 @@ impl Mig<'_> {
         {
             return Ok(p);
         }
-        npm::registry_pin(self.r, &self.dir, tool, &self.target)
+        npm::registry_pin(self.r, tool, &self.target)
     }
 
     /// `splice check` on the base with the target splice, before any update: the drift that is
@@ -1898,6 +1909,23 @@ pub fn run(dir: &Path, args: &MigrateArgs, r: &dyn Runner) -> Result<MigrateRepo
     let keel_dir = common.join("keel");
     let wt = keel_dir.join(format!("migrate-v{target}"));
     let _ = std::fs::create_dir_all(&keel_dir);
+    // One run per target at a time: a second would remove the first's worktree. The advisory
+    // lock goes with the process, so a crashed run never blocks the next one.
+    let lock_path = keel_dir.join(format!("migrate-v{target}.lock"));
+    let _lock = match std::fs::File::create(&lock_path) {
+        Ok(f) => match f.try_lock() {
+            Ok(()) => Some(f),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(env_err(
+                    format!("another `keel migrate --to {target}` is already running in this repo"),
+                    "wait for it to finish, then rerun",
+                ));
+            }
+            // A filesystem without locks: carry on unguarded rather than refuse.
+            Err(_) => None,
+        },
+        Err(_) => None,
+    };
     if wt.exists() {
         // A crashed earlier run left it behind.
         let _ = gitc(&["worktree", "remove", "--force", &wt.display().to_string()]);
@@ -2295,14 +2323,21 @@ mod tests {
     #[test]
     fn registry_pin_reads_dist_integrity_of_both_packages() {
         let r = crate::exec::FakeRunner::new().on(&["npm", "view"], Out::ok("sha512-QUJD\n"));
-        let pin = npm::registry_pin(&r, Path::new("."), "splice", "0.23.0").unwrap();
+        let pin = npm::registry_pin(&r, "splice", "0.23.0").unwrap();
         let s = pin.sha512.unwrap();
         assert_eq!(s.launcher, "QUJD");
         assert_eq!(s.platform.values().next().unwrap(), "QUJD");
         let calls = r.calls();
         assert!(calls[0].line().contains("@keelstackhq/splice@0.23.0"));
         assert!(calls[1].line().contains("@keelstackhq/splice-"));
+        // `npm view` runs outside the repo, like `npm pack`: both read the same registry config.
+        let views: Vec<_> = calls.iter().map(|c| c.dir.clone()).collect();
+        assert!(
+            views
+                .iter()
+                .all(|d| d.as_deref().is_some_and(|d| d != Path::new(".")))
+        );
         let none = crate::exec::FakeRunner::new().on(&["npm", "view"], Out::with(1, "", "E404"));
-        assert!(npm::registry_pin(&none, Path::new("."), "splice", "9.9.9").is_err());
+        assert!(npm::registry_pin(&none, "splice", "9.9.9").is_err());
     }
 }
