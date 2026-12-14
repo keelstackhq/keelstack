@@ -2400,7 +2400,9 @@ fn only_dry_run_names_the_flags_the_publish_would_pass() {
         .unwrap();
     let v = json(&output);
     assert_eq!(output.status.code(), Some(0), "{v:#}\n{}", stderr(&output));
-    let npm = item(&v, "npm", "@acme/lib@1.0.0")["reason"].as_str().unwrap();
+    let npm = item(&v, "npm", "@acme/lib@1.0.0")["reason"]
+        .as_str()
+        .unwrap();
     assert!(
         npm.contains("npm publish --access public --ignore-scripts --provenance --tag v1-latest"),
         "{npm}"

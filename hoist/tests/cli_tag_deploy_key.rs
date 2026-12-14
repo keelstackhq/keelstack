@@ -796,7 +796,12 @@ fn re_key_with_old_secret_delete(status: u16, code: i32) -> (FakeApi, String) {
     );
     // Reads in order: plan, apply's own, and apply's read-back.
     run(&api, dir.path(), &["plan", "--area", "github"], 0);
-    let out = run(&api, dir.path(), &["apply", "--yes", "--area", "github"], code);
+    let out = run(
+        &api,
+        dir.path(),
+        &["apply", "--yes", "--area", "github"],
+        code,
+    );
     (api, format!("{}{}", out.stdout, out.stderr))
 }
 

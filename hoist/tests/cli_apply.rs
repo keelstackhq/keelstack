@@ -1897,3 +1897,32 @@ fn an_unresolvable_check_app_slug_exits_3_with_no_write() {
     }
     assert_eq!(writes(&api), Vec::<String>::new());
 }
+
+const ENV_ALICE: &str = r#"{"total_count":1,"environments":[{"name":"release","protection_rules":[{"type":"required_reviewers","prevent_self_review":true,"reviewers":[{"type":"User","reviewer":{"id":7,"login":"alice"}}]}]}]}"#;
+
+const ENV_BOTH: &str = r#"{"total_count":1,"environments":[{"name":"release","protection_rules":[{"type":"required_reviewers","prevent_self_review":true,"reviewers":[{"type":"User","reviewer":{"id":7,"login":"alice"}},{"type":"User","reviewer":{"id":8,"login":"bob"}}]}]}]}"#;
+
+#[test]
+fn a_missing_configured_reviewer_on_the_existing_release_environment_is_drift_then_written() {
+    let dir = fixture_repo("publish", SITE);
+    with_reviewers(dir.path());
+    let api = release_env_routes(ENV_ALICE)
+        .set(ENVS, 200, ENV_ALICE)
+        .then(ENVS, 200, ENV_ALICE)
+        .then(ENVS, 200, ENV_BOTH)
+        .set("GET /users/alice", 200, r#"{"id":7,"login":"alice"}"#)
+        .set("GET /users/bob", 200, r#"{"id":8,"login":"bob"}"#)
+        .set(ENV_PUT, 200, "empty.json")
+        .set(ENV_POLICY, 200, "empty.json")
+        .start();
+    let r = run_release(&api, dir.path(), &["plan", "--json"], 0);
+    let report = r.report.expect("json");
+    let it = item(&report, "environment", "release");
+    assert_eq!(it["action"], "update", "{report}");
+    assert!(it["reason"].as_str().unwrap().contains("bob"), "{it}");
+    run_release(&api, dir.path(), &["apply", "--yes", "--json"], 2);
+    assert_eq!(
+        put_body(&api)["reviewers"],
+        serde_json::json!([{"type":"User","id":7},{"type":"User","id":8}])
+    );
+}

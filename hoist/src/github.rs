@@ -911,11 +911,7 @@ type TagKeyRead = (
 /// `tags_bypass = "deploy_key"`: the repo's deploy keys and whether the release environment
 /// holds `RELEASE_TAG_KEY`. GET-only; nothing is read in `actions` mode.
 #[allow(clippy::type_complexity)]
-fn read_tag_key(
-    http: &Http,
-    d: &Desired,
-    base: &str,
-) -> Result<TagKeyRead, HttpError> {
+fn read_tag_key(http: &Http, d: &Desired, base: &str) -> Result<TagKeyRead, HttpError> {
     let Some(t) = d.github.tag_ruleset.as_ref().filter(|t| t.deploy_key()) else {
         return Ok((None, None, None));
     };
