@@ -1,0 +1,1 @@
+- bosun and keel follow-ups: ci-ok tracks brace depth in package.json steering blocks, followups retry keeps its added count, `keel migrate` takes a per-target lock, reads registry integrity outside the repo and restores a deleted `.gitignore` for its commit guard.

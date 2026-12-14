@@ -1909,6 +1909,23 @@ pub fn run(dir: &Path, args: &MigrateArgs, r: &dyn Runner) -> Result<MigrateRepo
     let keel_dir = common.join("keel");
     let wt = keel_dir.join(format!("migrate-v{target}"));
     let _ = std::fs::create_dir_all(&keel_dir);
+    // One run per target at a time: a second would remove the first's worktree. The advisory
+    // lock goes with the process, so a crashed run never blocks the next one.
+    let lock_path = keel_dir.join(format!("migrate-v{target}.lock"));
+    let _lock = match std::fs::File::create(&lock_path) {
+        Ok(f) => match f.try_lock() {
+            Ok(()) => Some(f),
+            Err(std::fs::TryLockError::WouldBlock) => {
+                return Err(env_err(
+                    format!("another `keel migrate --to {target}` is already running in this repo"),
+                    "wait for it to finish, then rerun",
+                ));
+            }
+            // A filesystem without locks: carry on unguarded rather than refuse.
+            Err(_) => None,
+        },
+        Err(_) => None,
+    };
     if wt.exists() {
         // A crashed earlier run left it behind.
         let _ = gitc(&["worktree", "remove", "--force", &wt.display().to_string()]);
