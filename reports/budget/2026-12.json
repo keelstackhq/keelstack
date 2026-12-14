@@ -3,6 +3,17 @@
   "rows": [
     {
       "issue": null,
+      "merged_at": null,
+      "models": null,
+      "outcome": "closed",
+      "pr": 148,
+      "sessions": null,
+      "title": "site: control plane and system description on the landing page",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
       "merged_at": "2026-12-01T08:37:44Z",
       "models": null,
       "outcome": "held",
@@ -36,12 +47,100 @@
     },
     {
       "issue": null,
-      "merged_at": null,
+      "merged_at": "2026-12-08T07:22:31Z",
       "models": null,
-      "outcome": "open",
+      "outcome": "held",
       "pr": 161,
       "sessions": null,
       "title": "fix(keel): free-private detection without a readable plan; commit the preset writes",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-08T12:42:31Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 164,
+      "sessions": null,
+      "title": "chore: issue sweep (59 issues closed, follow-up fixes, deps)",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-08T15:37:57Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 165,
+      "sessions": null,
+      "title": "fix(hull): template-rust ci job timeout 15 minutes",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-09T06:19:01Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 166,
+      "sessions": null,
+      "title": "chore: release 0.27.1",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-09T06:27:45Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 167,
+      "sessions": null,
+      "title": "feat: framework improvements (bosun views, approve, gates, templates, test hygiene)",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-09T14:55:29Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 170,
+      "sessions": null,
+      "title": "chore: release 0.27.2",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-14T13:12:22Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 171,
+      "sessions": null,
+      "title": "bosun: unattended approval policy (D-033)",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-14T15:56:04Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 172,
+      "sessions": null,
+      "title": "Sweep: open review findings, release preflight, yanked-pin gate, site control plane",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-14T16:15:35Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 173,
+      "sessions": null,
+      "title": "chore: release 0.28.0",
       "tokens": null,
       "usd": null
     }
@@ -49,11 +148,11 @@
   "totals": {
     "cost_per_held_usd": null,
     "cost_per_merged_usd": null,
-    "held": 3,
+    "held": 12,
     "held_with_spend": 0,
-    "merged": 3,
+    "merged": 12,
     "merged_with_spend": 0,
-    "prs": 4,
+    "prs": 13,
     "prs_with_spend": 0,
     "reverted": 0,
     "top_prs": [],
