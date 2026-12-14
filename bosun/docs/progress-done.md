@@ -540,3 +540,4 @@ One line per landed task, oldest first. Agents never read this file; `docs/PROGR
 - 2026-11-26 · keel migrate · docs point upgrades to `keel migrate --pr` · PR #86
 - B3/T1-T2: gate-app advance (cli/gate_app.rs) and the waiting hoist apply in owner setup.
 - BA/T1: trusted authors for intake (config, core/intake_trust.rs, claim, spawn, wave plan, comment records).
+- 2026-12-14 · UA, UB · unattended policy (D-033) · PR #171

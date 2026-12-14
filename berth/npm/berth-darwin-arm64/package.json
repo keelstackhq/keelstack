@@ -1,6 +1,6 @@
 {
   "name": "@keelstackhq/berth-darwin-arm64",
-  "version": "0.27.2",
+  "version": "0.28.0",
   "description": "The berth binary for macOS arm64",
   "license": "MIT",
   "repository": {

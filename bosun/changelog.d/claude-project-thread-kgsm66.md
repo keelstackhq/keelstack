@@ -1,1 +1,0 @@
-- `[approvals] policy = "unattended"` (D-033): no owner approval; risk-check passes and lists sensitive files, label `bosun:sensitive`.
