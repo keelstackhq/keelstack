@@ -419,8 +419,17 @@ pub(super) fn dry_run(
                 None,
             ));
         }
-        Step::Npm | Step::Platform(_) => format!("npm publish --access {}", access(pkg)),
-        _ => format!("cargo publish -p {} --locked", pkg.name),
+        Step::Npm | Step::Platform(_) => {
+            let mut what = format!("npm publish --access {} --ignore-scripts", access(pkg));
+            if c.flags.provenance {
+                what.push_str(" --provenance");
+            }
+            if let Some(t) = &c.flags.tag {
+                what.push_str(&format!(" --tag {t}"));
+            }
+            what
+        }
+        _ => format!("cargo publish -p {} --locked --no-verify", pkg.name),
     };
     Ok(match precheck(client(c, step), pkg) {
         Ok(Some(Outcome::Done(why))) => (Action::Ok, why, None),

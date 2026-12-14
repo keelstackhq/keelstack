@@ -2383,3 +2383,31 @@ fn only_provenance_restores_package_json_when_npm_publish_fails() {
         "package.json was left rewritten after a failed publish"
     );
 }
+
+#[test]
+fn only_dry_run_names_the_flags_the_publish_would_pass() {
+    let env = setup();
+    let api = FakeApi::start(&with_registries(&[
+        (LIB_V, 404, "", &[]),
+        (LIB_PKG, 200, "{}", &[]),
+        (TOOL_V, 404, "", &[]),
+        (TOOL_PKG, 200, "{}", &[]),
+    ]));
+    let output = publish(&env, &api)
+        .args(["--dry-run", "--only", "crates,npm"])
+        .args(["--provenance", "--npm-tag", "v1-latest"])
+        .output()
+        .unwrap();
+    let v = json(&output);
+    assert_eq!(output.status.code(), Some(0), "{v:#}\n{}", stderr(&output));
+    let npm = item(&v, "npm", "@acme/lib@1.0.0")["reason"].as_str().unwrap();
+    assert!(
+        npm.contains("npm publish --access public --ignore-scripts --provenance --tag v1-latest"),
+        "{npm}"
+    );
+    let cargo = item(&v, "crates", "tool@0.3.0")["reason"].as_str().unwrap();
+    assert!(
+        cargo.contains("cargo publish -p tool --locked --no-verify"),
+        "{cargo}"
+    );
+}
