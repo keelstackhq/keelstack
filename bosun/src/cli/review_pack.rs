@@ -52,6 +52,10 @@ const SKELETON_NOTE: &str = " Start from `verdict_skeleton` (pr and head_sha fil
 `chunks_reviewed` the number of each chunk you reviewed (`chunk_count` says how many there are). \
 Its fail-safe values (request-changes, confidence 0) never approve.";
 
+/// Added under the unattended policy (D-033): a sensitive PR passes with a notice, so an
+/// escalated verdict would never turn green.
+const UNATTENDED_NOTE: &str = " This repo runs the unattended policy (D-033): do not set `escalate_risk`; a harmful change is a blocker finding.";
+
 /// Pack fields whose text comes from people or agents (never from the base branch).
 const UNTRUSTED: [&str; 18] = [
     "title",
@@ -97,7 +101,14 @@ pub fn run(dir: Option<&Path>, args: &PrArg) -> CmdResult {
     pack["verdict_skeleton"] = json!({"pr": args.pr, "head_sha": head, "verdict": "request-changes",
         "confidence": 0.0, "findings": [], "lessons_hit": [], "escalate_risk": false,
         "chunks_reviewed": []});
-    pack["instructions"] = json!(format!("{INSTRUCTIONS}{SKELETON_NOTE}"));
+    // A hint from the checkout's config, not a gate (the policy itself is read at base).
+    let unattended =
+        if app.ctx.config.approvals.policy() == crate::core::approve::Policy::Unattended {
+            UNATTENDED_NOTE
+        } else {
+            ""
+        };
+    pack["instructions"] = json!(format!("{INSTRUCTIONS}{SKELETON_NOTE}{unattended}"));
     pack["gate_stamps"] = gate_stamps(&app.ctx.dir, &head).unwrap_or_else(|e| {
         eprintln!("bosun: review-pack: gate stamps: {}", e.message);
         Value::Null

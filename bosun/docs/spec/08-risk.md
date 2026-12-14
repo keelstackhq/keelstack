@@ -225,7 +225,7 @@ High-risk PRs:
   `[approvals]`, since its release may reject the key (`tests/channel_render.rs`). A consumer
   drops the key to opt out.
 - Approval policy (D-014 draft, spec B6). `[approvals] policy = "owner" | "owner-gated" |
-  "orchestrator"` (or `"autonomous"`, next bullet; default `owner`, fail safe: intake writes the policy explicitly for new and
+  "orchestrator"` (or `"autonomous"` or `"quorum"` or `"unattended"`, see their sections; default `owner`, fail safe: intake writes the policy explicitly for new and
   adopted repos, and `bosun adopt --policy` writes it, §11; another value is a parse error) says when an orchestrator approval (the
   bootstrap-form signature above, format unchanged) counts. Checks, in order, first failure wins
   (`orchestrator_counts` in `src/core/approve.rs`): the requirement is `owner`; no
@@ -742,6 +742,16 @@ Known limits (merge and gates):
 - The signed approval message (`bosun-<form> v1 <owner>/<repo>#<pr> <head>`) carries no session, so risk-check cannot exclude the signer's own session from the quorum: only `bosun approve` (at signing, the signer's session and the CI signer's `--requester`) enforces signer != reviewer. Carrying the session in the message would be a signed-format change (an owner decision).
 - The `session_start` "adopted" cache (`<git common dir>/bosun/adopted`) is a plain file the session itself can write: a forged fresh entry makes the hook skip the "bosun is not set up here" notice (and a stale-key one forces a refetch). It gates that notice, and the same cache makes the PostToolUse, Stop and PreCompact hooks and the PreToolUse `edit_reason` (and registered-child) lookups skip their GitHub calls, so a forged entry silences those too; every judge (risk-check, approve, merge) reads the remote, not the cache.
 - In a Claude Code cloud session every session, the top-level one too, has `CLAUDE_CODE_CHILD_SESSION=1`, so a child without a spawn record is told apart from the orchestrator only by the registry. `bosun merge` fails closed (no registry record that says orchestrator, no merge), but such a child can still `bosun join` itself as a root session and then merge; the signing key, the signed verdicts and the owner's approval, not the session label, are the control.
+
+### Unattended policy (D-033)
+
+- Switch: `[approvals] policy = "unattended"` in `.bosun/bosun.toml`, set explicitly (no mode implies it, §18). Read at the PR's base only, so an open PR gets it on its next push (GitHub moves `base.sha` then). Needs the release after 0.27.2.
+- Under it `risk-check` passes a sensitive PR: `success`, exit 0, `sensitive files touched, no approval needed (unattended, D-033): <rule ids>`; `data.policy`, `data.notice`, `data.stops`. Normal PRs stay `normal risk`.
+- The notice is in four places: the check summary (every evidence path, no 5-path cut; `This PR changes what its own CI runs` when a CI input changed; `content not scanned: <path>` for a file without a patch), `$GITHUB_STEP_SUMMARY`, the PR body between the `bosun:risk` markers under `## Sensitive files (no approval needed)`, and the label `bosun:sensitive` (fail-soft: a refused call leaves exit 0 and the summary says `label bosun:sensitive not set`; the owner runs `gh label create bosun:sensitive` once).
+- Five stops stay (exit 5, `failure`, only the owner's own `/bosun approve <sha>` comment or review passes): a strong secret in an added line, a file listing GitHub cut (`GitHub listed N of M`), R-prod-write, a base config that does not parse, and `bosun halt` (or an unreadable halt state).
+- Turn-on guard, under every base policy: when `.bosun/bosun.toml` is a PR file and the head config sets `unattended` or does not parse, the file is trust root (R-trust), signatures do not count, and only the owner's own approval does.
+- Out of the path: signatures, `--as signer` and bootstrap forms (refused: `nothing to sign under the unattended policy`), the leased linked task, signature carry, `owner_delegation`, and the reviewer `escalate_risk` hint (the review pack says not to set it).
+- Stays: green `ci-ok`, one clean independent verdict (D-028), `main-open`, hooks, merge-lock, the `release` tap. Back to quorum: `policy = "quorum"` with `owner_delegation = "all"`; tightening needs no owner.
 
 ### Review flow (D-028, flow v2)
 

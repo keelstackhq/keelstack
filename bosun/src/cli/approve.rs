@@ -844,10 +844,9 @@ fn ci_ok_state(gh: &dyn Github, sha: &str) -> Result<(bool, String)> {
 /// Append a signer refusal (PR, head, reason, fix) to the file `$GITHUB_STEP_SUMMARY` names, when
 /// set and non-empty. Append only; a write error is ignored; the refusal itself is unchanged.
 fn step_summary(args: &ApproveArgs, e: &BosunError) {
-    use std::io::Write;
-    let Some(file) = std::env::var_os("GITHUB_STEP_SUMMARY").filter(|f| !f.is_empty()) else {
+    if std::env::var_os("GITHUB_STEP_SUMMARY").is_none_or(|f| f.is_empty()) {
         return;
-    };
+    }
     let target = args.prs.first().and_then(|t| parse_target(t));
     let head = match target {
         Some((n, h)) => format!("### bosun signer refused PR #{n}\n\n- head: `{h}`\n"),
@@ -858,6 +857,16 @@ fn step_summary(args: &ApproveArgs, e: &BosunError) {
         crate::core::text::inert(&e.message, 2000),
         crate::core::text::inert(&e.fix, 2000),
     );
+    append_step_summary(&text);
+}
+
+/// Append `text` to the file `$GITHUB_STEP_SUMMARY` names, when set and non-empty. Append only;
+/// a write error is ignored.
+pub(crate) fn append_step_summary(text: &str) {
+    use std::io::Write;
+    let Some(file) = std::env::var_os("GITHUB_STEP_SUMMARY").filter(|f| !f.is_empty()) else {
+        return;
+    };
     let _ = std::fs::OpenOptions::new()
         .append(true)
         .create(true)
@@ -1158,6 +1167,14 @@ fn sign(dir: Option<&Path>, args: &ApproveArgs, key_path: &Path) -> CmdResult {
     Ok(Outcome::data(json!({"approved": approved})))
 }
 
+/// D-033: there is nothing to sign under the unattended policy.
+fn unattended_refusal() -> BosunError {
+    BosunError::error(
+        "nothing to sign under the unattended policy (D-033)".to_string(),
+        "no approval is needed; a hard stop needs the owner's own `/bosun approve <sha>` comment or review",
+    )
+}
+
 /// Refuses unless `[approvals]` and `[checks]` at `git_ref` let the CI signer sign.
 fn signer_allowed(gh: &dyn Github, git_ref: &str, what: &str) -> Result<()> {
     let config = match gh.file_at(CONFIG_FILE, git_ref)? {
@@ -1165,6 +1182,9 @@ fn signer_allowed(gh: &dyn Github, git_ref: &str, what: &str) -> Result<()> {
         None => Config::default(),
     };
     let policy = config.approvals.policy();
+    if policy == Policy::Unattended {
+        return Err(unattended_refusal());
+    }
     if !matches!(policy, Policy::Autonomous | Policy::Quorum) {
         return Err(BosunError::error(
             format!(
@@ -1214,6 +1234,7 @@ fn policy_dims(p: Policy) -> [u8; 3] {
         Policy::Orchestrator => [1, 0, 1],
         Policy::Autonomous => [0, 1, 1],
         Policy::Quorum => [0, 2, 0],
+        Policy::Unattended => [0, 0, 0],
     }
 }
 
@@ -1335,6 +1356,7 @@ fn bootstrap_mode(app: &App, today: &str, pull: &Pull, requester: Option<&str>) 
     let fix = "nothing was signed: the owner approves with their own `/bosun approve <sha>` comment or a GitHub review, or runs `bosun approve` on their own machine (D-012)";
     let refuse = |why: String| Err(BosunError::error(format!("{why}; {window}"), fix));
     let ok = match policy {
+        Policy::Unattended => return Err(unattended_refusal()),
         Policy::Orchestrator | Policy::Autonomous | Policy::Quorum => true,
         Policy::Owner => return refuse("approval policy owner: only the owner approves".into()),
         Policy::OwnerGated => {

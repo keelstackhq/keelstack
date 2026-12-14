@@ -451,6 +451,9 @@ pub enum Policy {
     /// D-022: an autonomous signature plus two counting verdicts passes on every path except the
     /// trust root (`risk::TRUST_ROOT`); needs a pin of 0.22.0 or later.
     Quorum,
+    /// D-033: no approval is needed; risk-check passes a sensitive PR with a notice and five
+    /// hard stops stay with the owner. Needs the release after 0.27.2.
+    Unattended,
 }
 
 impl Policy {
@@ -461,6 +464,7 @@ impl Policy {
             Policy::Orchestrator => "orchestrator",
             Policy::Autonomous => "autonomous",
             Policy::Quorum => "quorum",
+            Policy::Unattended => "unattended",
         }
     }
 }
@@ -514,6 +518,9 @@ pub struct OrchestratorCase<'a> {
 
 /// `Ok(label for the status)` when an orchestrator approval can count, else `Err(why)`.
 pub fn orchestrator_counts(c: &OrchestratorCase) -> Result<String, String> {
+    if c.policy == Policy::Unattended {
+        return Err("unattended policy (D-033): no signature is needed or counted".into());
+    }
     // D-022 decides before the R-weaken refusals: the quorum covers everything but the trust root.
     // risk-check adds the verdict, signature and halt conditions.
     if c.policy == Policy::Quorum {
@@ -586,7 +593,7 @@ pub fn orchestrator_counts(c: &OrchestratorCase) -> Result<String, String> {
     let label = |p: Policy| Ok(format!("policy {}, D-014", p.name()));
     match c.policy {
         Policy::Orchestrator => label(c.policy),
-        Policy::Autonomous | Policy::Quorum => unreachable!("decided above"),
+        Policy::Autonomous | Policy::Quorum | Policy::Unattended => unreachable!("decided above"),
         Policy::Owner => Err(format!(
             "approval policy owner: only the owner approves ({window})"
         )),
@@ -1135,6 +1142,14 @@ mod tests {
             "{why}"
         );
         assert_eq!(Policy::Quorum.name(), "quorum");
+        assert_eq!(Policy::Unattended.name(), "unattended");
+        let p: Policy = serde_json::from_str("\"unattended\"").unwrap();
+        assert_eq!(p, Policy::Unattended);
+        let c = case(Policy::Unattended, None, "2027-01-01");
+        assert_eq!(
+            orchestrator_counts(&c),
+            Err("unattended policy (D-033): no signature is needed or counted".into())
+        );
     }
 
     #[test]

@@ -52,6 +52,10 @@ folders and has one required check, `ci-ok` (D-007: run it locally first, push o
   release or force-push.
 - D-028: one requirement, one issue, one branch, one big PR; in-session implementer subagents by
   default; child sessions only for separate requirements, checked every 20-30 min.
+- D-033: `[approvals] policy = "unattended"` (read at the PR's base): sensitive PRs need no
+  approval or signature; `risk-check` lists rules and files (label `bosun:sensitive`). Still
+  stops: secret value, incomplete file listing, R-prod-write, unparsable base config, halt;
+  `ci-ok`, one clean verdict, `main-open` and the `release` tap stay. Never sign under it.
 - D-023: one monorepo, one version, one release; D-003 ended (one contract file); old repos are
   archived, their `gh:keelstackhq/<tool>` sources still render. New sources:
   `gh:keelstackhq/keelstack//hull/template`, `gh:keelstackhq/keelstack//decisions/channel`

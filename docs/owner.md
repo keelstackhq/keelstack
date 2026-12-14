@@ -21,6 +21,12 @@ Nothing to do; they show in `bosun inbox` only when something is stuck:
 - `R-gate`: the bosun gate code; a delegate approves (this repo's `.bosun/risk.toml`).
 - `R-ci-review`: shipped CI for other repos: two independent reviews instead of you.
 
+## Unattended policy (D-033)
+- Sensitive-file PRs (R-ci, R-gov, trust root, R-weaken, R-deps) merge with no approval from you; the check, PR body and label `bosun:sensitive` name the files. Filter: `label:bosun:sensitive`.
+- Still yours: a secret in a diff, a diff GitHub lists incompletely, `R-prod-write`, an unparsable base config, a halted bosun (comment `/bosun approve <sha>`), release tap, settings, environments, secrets.
+- Brake: `bosun halt`. Go back: PR with `policy = "quorum"` and `owner_delegation = "all"` (no approval needed).
+- Once: `gh label create bosun:sensitive` if the notice says the label was not set.
+
 ## Per release
 Tap `release` once per release (the environment reviewer). Steps: `docs/releasing.md`.
 

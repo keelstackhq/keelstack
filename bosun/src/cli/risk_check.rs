@@ -689,6 +689,32 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     apply_floor(&mut matches, &critical);
     let level = risk::level(&matches);
     let high = level == "high";
+    // D-033, read at base: a sensitive PR passes with a notice unless a hard stop (a secret value,
+    // an incomplete listing, R-prod-write, a base config that fails) or a halt sends it to the owner.
+    let unattended = high && unattended_at(gh, base)?;
+    let stops = if unattended {
+        risk::unattended_stops(&matches, &quorum_root)
+    } else {
+        Vec::new()
+    };
+    let mut halt_note: Option<&str> = None;
+    if unattended && stops.is_empty() {
+        match halt_reason(gh) {
+            Ok(None) => {}
+            Ok(Some((why, _))) => {
+                eprintln!("bosun: risk-check: bosun is halted ({why}): the owner approves");
+                halt_note = Some("bosun is halted");
+            }
+            Err(e) => {
+                eprintln!(
+                    "bosun: risk-check: cannot tell whether bosun is halted ({}): the owner approves",
+                    e.message
+                );
+                halt_note = Some("cannot tell whether bosun is halted");
+            }
+        }
+    }
+    let notice = unattended && stops.is_empty() && halt_note.is_none();
     let out_of_touch = out_of_touch(gh, ctx, &tasks, &pr_files, pull.changed_files);
 
     let warning = out_of_touch.as_deref().and_then(touch_warning);
@@ -697,16 +723,22 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     }
     // A warning only: the status description, the level and the state stay as they are. The
     // PR body carries it where it already carries a Risk note (high risk).
-    let note = high.then(|| {
-        let note = risk_note(&matches, head);
-        match &warning {
-            Some(w) => note.replacen(
-                "## Risk: high\n\n",
-                &format!("## Risk: high\n\n- **warning:** {w}\n"),
-                1,
-            ),
-            None => note,
-        }
+    let note = (high && notice).then(|| {
+        let extra: Vec<String> = warning.iter().map(|w| format!("warning: {w}")).collect();
+        risk::sensitive_note(&matches, &extra)
+    });
+    let note = note.or_else(|| {
+        high.then(|| {
+            let note = risk_note(&matches, head);
+            match &warning {
+                Some(w) => note.replacen(
+                    "## Risk: high\n\n",
+                    &format!("## Risk: high\n\n- **warning:** {w}\n"),
+                    1,
+                ),
+                None => note,
+            }
+        })
     });
     let body = replace_note(&pull.body, note.as_deref());
     if body != pull.body && !w.is_dry() {
@@ -754,7 +786,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
         );
     }
     let requirement = requirement(&matches);
-    let (mut bootstrap, policy_source) = if high && signed_ok {
+    let (mut bootstrap, policy_source) = if high && signed_ok && !notice {
         let excluded = bootstrap_excluded(&pr_files, &matches, &roots);
         let today = ctx.now.to_string();
         let pr = (&pr_files[..], &matches[..], requirement);
@@ -768,7 +800,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     let repo = ctx.repo.to_string();
     let linked = linked_issues_in(&pull.body, &repo);
     // D-017: the signature counts only with a clean verdict and a task the author leased.
-    let auto = if policy_source.is_some() && bootstrap.is_ok() {
+    let auto = if policy_source.is_some() && bootstrap.is_ok() && !notice {
         autonomous_inputs(gh, &pull, &repo)?
     } else {
         None
@@ -785,7 +817,6 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     }
     let autonomous = auto.is_some();
     // D-022: a halted bosun (or one that cannot tell) counts no signature.
-    let mut halt_note: Option<&str> = None;
     if quorum && bootstrap.is_ok() {
         match halt_reason(gh) {
             Ok(None) => {}
@@ -832,7 +863,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
         signer_on: signer_on(gh, base)?,
         plain_ok,
     };
-    let found = if high {
+    let found = if high && !notice {
         approval_on(gh, &need, head)?
     } else {
         Found::default()
@@ -840,7 +871,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     if let Some(why) = &found.delegate_blocked {
         eprintln!("bosun: risk-check: a delegate cannot approve: {why}");
     }
-    let passed_on_head = !high || found.passed();
+    let passed_on_head = !high || notice || found.passed();
     // An older head's approval carries over a clean merge of main (design §3 C7), judged by `need`.
     let carried = if passed_on_head {
         None
@@ -886,12 +917,26 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     let from: String = carried_from.iter().map(tag).collect();
     let description = match (&approved_by, high) {
         (_, false) => "normal risk".to_string(),
+        (_, _) if notice => format!(
+            "sensitive files touched, no approval needed (unattended, D-033): {}",
+            ids.join(", ")
+        ),
         (Some(who), _) => format!("high risk ({}), approved by {who}{from}", ids.join(", ")),
         (None, _) if by_verdicts => format!(
             "high risk ({}), approved by {}: {}",
             ids.join(", "),
             flow.verdicts_text(),
             verdicts.join(", ")
+        ),
+        (None, _) if unattended && halt_note.is_some() => format!(
+            "high risk, unattended (D-033): {}: {}",
+            halt_note.unwrap_or_default(),
+            ids.join(", ")
+        ),
+        (None, _) if !stops.is_empty() => format!(
+            "high risk, owner approval needed (unattended stop: {}): {}",
+            stops.join("; "),
+            ids.join(", ")
         ),
         (None, _) if halt_note.is_some() => format!(
             "high risk, quorum (D-022): {}, no signature counts: {}",
@@ -952,7 +997,79 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
             line
         })
         .collect();
-    let summary = format!("{description}\n\nMatched rules:\n{}", rules.join("\n"));
+    let mut label_data: Option<&str> = None;
+    let mut label_line = String::new();
+    let has_label = pull.labels.iter().any(|l| l == risk::SENSITIVE_LABEL);
+    if notice && !w.is_dry() {
+        if has_label {
+            label_data = Some("set");
+        } else {
+            // The workflow token may not create a missing label: ignore that error and try to add.
+            let _ = gh.ensure_label(
+                risk::SENSITIVE_LABEL,
+                "fbca04",
+                "sensitive files changed without approval (D-033)",
+            );
+            match gh.add_labels(n, &[risk::SENSITIVE_LABEL]) {
+                Ok(()) => label_data = Some("set"),
+                Err(e) => {
+                    label_data = Some("not-set");
+                    label_line = format!(
+                        "label bosun:sensitive not set ({}): the owner runs gh label create bosun:sensitive once",
+                        crate::core::text::inert(&e.message, 200)
+                    );
+                }
+            }
+        }
+    } else if !notice && has_label && !w.is_dry() {
+        let _ = gh.remove_label(n, risk::SENSITIVE_LABEL);
+    }
+    let summary = if notice {
+        let mut lines: Vec<String> = Vec::new();
+        for m in &matches {
+            let why = crate::core::text::inert(&m.why, 200);
+            lines.push(format!("- {}: {why}", m.rule));
+            for e in &m.evidence {
+                let e = crate::core::text::inert(e.strip_prefix("path ").unwrap_or(e), 200);
+                if !e.is_empty() {
+                    lines.push(format!("  - {e}"));
+                }
+            }
+        }
+        let paths: Vec<_> = (pr_files.iter())
+            .map(|f| {
+                (
+                    &*f.filename,
+                    f.previous_filename.as_deref(),
+                    f.patch.as_deref(),
+                )
+            })
+            .collect();
+        let mut tail = String::new();
+        if crate::gates::ci_ok::ci_input_changed_patched(paths, &[]).is_some() {
+            tail.push_str("\nThis PR changes what its own CI runs\n");
+        }
+        for f in pr_files.iter().filter(|f| f.patch.is_none()) {
+            tail.push_str(&format!(
+                "\ncontent not scanned: {}",
+                risk::plain(&f.filename)
+            ));
+        }
+        if !label_line.is_empty() {
+            tail.push_str(&format!("\n\n{label_line}"));
+        }
+        format!(
+            "{description}\n\nMatched rules:\n{}\n{tail}",
+            lines.join("\n")
+        )
+    } else {
+        format!("{description}\n\nMatched rules:\n{}", rules.join("\n"))
+    };
+    if notice && !w.is_dry() {
+        crate::cli::approve::append_step_summary(&format!(
+            "{HEADING_SENSITIVE}\n\nPR #{n}, head `{head}`\n\n{summary}\n\n"
+        ));
+    }
     w.post_full(head, CONTEXT, state, &description, &summary)?;
     // After the check is posted, and never an error: a doubt or a failed read is no carry.
     let carried = carry_status(gh, w, &pull, &linked);
@@ -967,7 +1084,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
         Some(who) if high && passed_on_head && kind.is_some_and(|k| k.stands_for_owner(quorum)) => {
             Ok(Some(who.clone()))
         }
-        _ if high => Ok(None),
+        _ if high && !notice => Ok(None),
         _ => {
             let view = owner_view(gh, base)?;
             let by = approver(
@@ -995,6 +1112,14 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     }
     if w.checks_skipped() {
         data["checks_skipped"] = json!(true);
+    }
+    if unattended {
+        data["policy"] = json!("unattended");
+        data["notice"] = json!(notice);
+        if let Some(l) = label_data {
+            data["label"] = json!(l);
+        }
+        data["stops"] = json!(stops);
     }
     if teams_unreadable {
         data["owner_teams_unreadable"] = json!(view.unreadable);
@@ -2059,6 +2184,9 @@ pub(crate) fn quorum_clean(
     )
 }
 
+/// Heading of the unattended notice in the step summary (as in the PR body, D-033).
+const HEADING_SENSITIVE: &str = "## Sensitive files (no approval needed)";
+
 /// The built-in rule id of a trust-root change (D-022): owner only, whatever the rules say.
 pub const TRUST_RULE: &str = "R-trust";
 
@@ -2067,7 +2195,10 @@ pub const TRUST_RULE: &str = "R-trust";
 /// mode: a workflow the PR adds runs as the verdict author, bosun#706), the pin rule
 /// ([`pin_trust_root`]), every CI file of [`risk::workflow_files`], and an added line with a
 /// strong secret ([`risk::strong_secret_files`]): a real credential never rides on a quorum.
-/// Empty under any other policy or with no base config. A base config that does not parse fails
+/// Under the unattended policy (D-033) only the strong secrets are returned: they are a hard stop.
+/// Under any other policy a head that turns the unattended policy on (or a head config that does
+/// not parse) makes `CONFIG_FILE` trust root when the PR changes it: the guard. Empty otherwise
+/// and with no base config. A base config that does not parse fails
 /// closed whatever its policy: every changed path is trust root. The list holds paths only; the
 /// second value is the cause in that case (for messages, never a path).
 pub(crate) fn quorum_trust_root(
@@ -2094,15 +2225,40 @@ pub(crate) fn quorum_trust_root(
         },
         None => return Ok((Vec::new(), None)),
     };
-    if config.approvals.policy() != Policy::Quorum {
-        return Ok((Vec::new(), None));
-    }
     let paths: Vec<_> = (files.iter())
         .map(|f| (&*f.filename, f.previous_filename.as_deref()))
         .collect();
+    let mut guard: Option<(String, String)> = None;
+    let policy = config.approvals.policy();
+    if policy != Policy::Unattended {
+        // D-033 turn-on guard: only the owner's own approval turns the policy on. Judged on the
+        // PR's files only (a stale `base.sha` must not trip it); a head config that does not
+        // parse counts as turning it on (fail closed).
+        let touches = paths
+            .iter()
+            .any(|(f, prev)| *f == CONFIG_FILE || *prev == Some(CONFIG_FILE));
+        if touches {
+            let on = match gh.file_at(CONFIG_FILE, head)? {
+                Some(t) => Config::parse(&t, CONFIG_FILE)
+                    .map_or(true, |c| c.approvals.policy() == Policy::Unattended),
+                None => false,
+            };
+            if on {
+                let cause = "the head turns on the unattended policy (D-033): only the owner's own approval counts";
+                if policy != Policy::Quorum {
+                    return Ok((vec![CONFIG_FILE.to_string()], Some(cause.into())));
+                }
+                guard = Some((CONFIG_FILE.to_string(), cause.to_string()));
+            }
+        }
+        if policy != Policy::Quorum {
+            return Ok((Vec::new(), None));
+        }
+    }
     let mut out = Vec::new();
     // D-027: owner delegation hands the trust root to the quorum; a strong secret stays out.
-    if !config.approvals.delegated() {
+    // Unattended (D-033) has no quorum trust root: only the secret stop below.
+    if policy == Policy::Quorum && !config.approvals.delegated() {
         out = risk::quorum_trust_paths(&paths, roots);
         out.extend(pin_trust_root(gh, &paths, (base, head)));
     }
@@ -2110,9 +2266,11 @@ pub(crate) fn quorum_trust_root(
         .map(|f| (&*f.filename, f.patch.as_deref()))
         .collect();
     out.extend(risk::strong_secret_files(&patches));
+    let cause = guard.as_ref().map(|(_, c)| c.clone());
+    out.extend(guard.map(|(p, _)| p));
     out.sort();
     out.dedup();
-    Ok((out, None))
+    Ok((out, cause))
 }
 
 /// Whether owner delegation (D-027) is on at base: `owner_delegation = "all"` under quorum. A
@@ -2132,6 +2290,17 @@ pub(crate) fn quorum_policy_at(gh: &dyn Github, base: &str) -> Result<bool> {
             Ok(c) => c.approvals.policy() == Policy::Quorum,
             Err(_) => true,
         },
+        None => false,
+    })
+}
+
+/// Whether `[approvals] policy` at base is unattended (D-033); a config that is missing or does
+/// not parse reads as not unattended.
+pub(crate) fn unattended_at(gh: &dyn Github, base: &str) -> Result<bool> {
+    Ok(match gh.file_at(CONFIG_FILE, base)? {
+        Some(t) => {
+            Config::parse(&t, CONFIG_FILE).is_ok_and(|c| c.approvals.policy() == Policy::Unattended)
+        }
         None => false,
     })
 }
