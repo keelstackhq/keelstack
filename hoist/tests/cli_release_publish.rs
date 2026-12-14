@@ -2411,3 +2411,30 @@ fn only_dry_run_names_the_flags_the_publish_would_pass() {
         "{cargo}"
     );
 }
+
+#[test]
+fn only_npm_dir_named_like_a_model_package_is_not_published_twice() {
+    let env = setup();
+    let staged = tempfile::tempdir().unwrap();
+    write(
+        staged.path(),
+        "lib/package.json",
+        br#"{"name":"@acme/lib","version":"1.0.0"}"#,
+    );
+    let api = FakeApi::start(&ON_REGISTRIES);
+    let lib = staged.path().join("lib");
+    let output = publish(&env, &api)
+        .args(["--dry-run", "--only", "crates,npm", "--npm-dir"])
+        .arg(&lib)
+        .output()
+        .unwrap();
+    let v = json(&output);
+    assert_eq!(output.status.code(), Some(0), "{v:#}\n{}", stderr(&output));
+    let n = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "npm" && i["key"] == "@acme/lib@1.0.0")
+        .count();
+    assert_eq!(n, 1, "{v:#}");
+}
