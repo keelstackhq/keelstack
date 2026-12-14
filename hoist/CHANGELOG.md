@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.28.0 (2026-12-14)
+
 ## 0.27.2 (2026-12-09)
 
 - The `hoist/release` action warns when the `sha256` input is empty; the Rust template docs say `hoist apply` creates the `splice-bot` and `release-pr` environments.

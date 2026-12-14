@@ -4,6 +4,11 @@ All notable changes to bosun. The format follows [Keep a Changelog](https://keep
 
 ## Unreleased
 
+## 0.28.0 (2026-12-14)
+
+- Follow-ups: ci-ok tracks brace depth in package.json steering blocks; `followups add` keeps its added count on retry.
+- `[approvals] policy = "unattended"` (D-033): no owner approval; risk-check passes and lists sensitive files, label `bosun:sensitive`.
+
 ## 0.27.2 (2026-12-09)
 
 - `bosun approve --list`: a waiting PR whose head has a workflow run that ended with `startup_failure` names that workflow in `why` and points the owner to Settings > Actions > Policies (pull_request_target).

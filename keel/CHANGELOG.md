@@ -4,6 +4,10 @@ All notable changes to keel. The format follows [Keep a Changelog](https://keepa
 
 ## Unreleased
 
+## 0.28.0 - 2026-12-14
+
+- `keel migrate` takes a per-target lock, reads registry integrity outside the repo (same registry as `npm pack`) and restores a deleted `.gitignore` for its commit guard.
+
 ## 0.27.2 - 2026-12-09
 
 ## 0.27.1 - 2026-12-08

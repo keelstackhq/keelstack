@@ -4,6 +4,8 @@ All notable changes to splice. The format follows [Keep a Changelog](https://kee
 
 ## Unreleased
 
+## 0.28.0 - 2026-12-14
+
 ## 0.27.2 - 2026-12-09
 
 - `splice diff --json` lists the migrations `update` would run in a `migrations` key.
