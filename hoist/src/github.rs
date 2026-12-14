@@ -132,6 +132,9 @@ pub struct LiveGithub {
     /// `tags_bypass = "deploy_key"` only: whether the release environment holds
     /// `RELEASE_TAG_KEY` (a missing environment holds none).
     pub tag_key_secret: Option<Fetch<bool>>,
+    /// `tags_bypass = "deploy_key"` with the key in another environment than the release one:
+    /// whether the release environment still holds a (leftover) `RELEASE_TAG_KEY`.
+    pub tag_key_leftover: Option<Fetch<bool>>,
 }
 
 /// Whether a 403 message says the plan lacks the feature: GitHub Free refuses rulesets and the
@@ -837,7 +840,7 @@ pub fn read_github(http: &Http, d: &Desired) -> Result<LiveGithub, HoistError> {
         Fetch::Got(items) => reviewers_of(items),
         Fetch::Unknown(_) => Default::default(),
     };
-    let (deploy_keys, tag_key_secret) = read_tag_key(http, d, &base)?;
+    let (deploy_keys, tag_key_secret, tag_key_leftover) = read_tag_key(http, d, &base)?;
     Ok(LiveGithub {
         settings,
         rulesets: read_rulesets(http, &base)?,
@@ -894,8 +897,16 @@ pub fn read_github(http: &Http, d: &Desired) -> Result<LiveGithub, HoistError> {
         apps: read_apps(http, d)?,
         deploy_keys,
         tag_key_secret,
+        tag_key_leftover,
     })
 }
+
+/// The deploy keys, the key environment's secret and the release environment's leftover.
+type TagKeyRead = (
+    Option<Fetch<Vec<DeployKey>>>,
+    Option<Fetch<bool>>,
+    Option<Fetch<bool>>,
+);
 
 /// `tags_bypass = "deploy_key"`: the repo's deploy keys and whether the release environment
 /// holds `RELEASE_TAG_KEY`. GET-only; nothing is read in `actions` mode.
@@ -904,9 +915,9 @@ fn read_tag_key(
     http: &Http,
     d: &Desired,
     base: &str,
-) -> Result<(Option<Fetch<Vec<DeployKey>>>, Option<Fetch<bool>>), HttpError> {
+) -> Result<TagKeyRead, HttpError> {
     let Some(t) = d.github.tag_ruleset.as_ref().filter(|t| t.deploy_key()) else {
-        return Ok((None, None));
+        return Ok((None, None, None));
     };
     let keys = match list(http, "deploy keys", &format!("{base}/keys"), None)? {
         Fetch::Got(items) => Fetch::Got(
@@ -926,28 +937,33 @@ fn read_tag_key(
         ),
         Fetch::Unknown(why) => Fetch::Unknown(why),
     };
-    let path = format!(
-        "{base}/environments/{}/secrets",
-        crate::http::seg(&t.key_env)
-    );
-    let secret = match http.get_all(&path, Some("secrets"))? {
+    let secret = tag_key_in(http, base, &t.key_env)?;
+    let leftover = if t.key_env == t.release_env {
+        None
+    } else {
+        Some(tag_key_in(http, base, &t.release_env)?)
+    };
+    Ok((Some(keys), Some(secret), leftover))
+}
+
+/// Whether environment `env` holds `RELEASE_TAG_KEY` (a missing environment holds none).
+fn tag_key_in(http: &Http, base: &str, env: &str) -> Result<Fetch<bool>, HttpError> {
+    let path = format!("{base}/environments/{}/secrets", crate::http::seg(env));
+    Ok(match http.get_all(&path, Some("secrets"))? {
         Fetched::Ok(Value::Array(items)) => Fetch::Got(
             names(items, "name")
                 .iter()
                 .any(|n| n.eq_ignore_ascii_case(crate::desired::TAG_KEY_SECRET)),
         ),
         Fetched::Ok(_) => Fetch::Unknown(format!(
-            "cannot read the secrets of environment {}: unexpected response",
-            t.key_env
+            "cannot read the secrets of environment {env}: unexpected response"
         )),
         // No such environment: it holds no secret.
         Fetched::NotFound => Fetch::Got(false),
         Fetched::Forbidden(hint) => Fetch::Unknown(format!(
-            "cannot read the secrets of environment {}: {hint}",
-            t.key_env
+            "cannot read the secrets of environment {env}: {hint}"
         )),
-    };
-    Ok((Some(keys), Some(secret)))
+    })
 }
 
 #[cfg(test)]

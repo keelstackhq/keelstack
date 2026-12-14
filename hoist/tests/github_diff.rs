@@ -667,6 +667,7 @@ fn live_github_is_constructible_for_unit_use() {
         apps: Fetch::Unknown("x".into()),
         deploy_keys: None,
         tag_key_secret: None,
+        tag_key_leftover: None,
     };
     let (_dir, d) = desired("");
     let (items, _) = diff_github(&d, &live, None);
