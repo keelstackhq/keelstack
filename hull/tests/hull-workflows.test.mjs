@@ -278,7 +278,7 @@ test("main-health's scheduled run checks the workspace advisories and the hull t
   const wf = YAML.parse(await readFile(ROOT_DIR + "main-health.yml", "utf8"));
   const runs = wf.jobs.nightly.steps.map((s) => s.run ?? "");
   assert.ok(runs.includes("cargo deny check"));
-  assert.ok(runs.includes("node hull/scripts/check-yanked-pins.mjs"));
+  assert.ok(runs.includes("node .github/scripts/check-yanked-pins.mjs"));
   // D-007: scheduled workflows run at most weekly.
   assert.deepEqual(wf.on.schedule, [{ cron: "17 3 * * 1" }]);
 });

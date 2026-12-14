@@ -731,7 +731,7 @@ jobs:
           n=$(gh api "repos/$GH_REPO/environments/release" \
             --jq '[.protection_rules[]? | select(.type == "required_reviewers") | .reviewers[]?] | length')
           if [ "$n" -lt 1 ]; then
-            echo "::error::environment release has no required reviewer: the owner's tap would not stop the publish. Run hoist apply (hoist.toml [release] reviewers), then re-run; nothing was published"
+            echo "::error::environment release has no required reviewer: the owner's tap would not stop the publish. Run hoist apply (the [release] reviewers of the hoist config), then re-run; nothing was published"
             exit 1
           fi
       - name: The tag deploy key exists in release-tags

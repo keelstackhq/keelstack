@@ -5,10 +5,19 @@
 // distinct pin, sequential (crates.io crawler policy: <= 1 request per second).
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
-import { isMain } from "./lib/is-main.mjs";
 
-const HULL = fileURLToPath(new URL("..", import.meta.url));
+// Lives in .github/scripts (trust root): main-health's privileged nightly job runs it.
+const HULL = fileURLToPath(new URL("../../hull/", import.meta.url));
+
+const isMain = (url) => {
+  try {
+    return realpathSync(fileURLToPath(url)) === realpathSync(process.argv[1] ?? "");
+  } catch {
+    return false;
+  }
+};
 
 /**
  * @param {string} text Cargo.toml(.jinja)

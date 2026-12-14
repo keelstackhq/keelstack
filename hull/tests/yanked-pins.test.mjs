@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exactPins, findYanked, templatePins } from "../scripts/check-yanked-pins.mjs";
+import { exactPins, findYanked, templatePins } from "../../.github/scripts/check-yanked-pins.mjs";
 
 test("exactPins reads only =x.y.z requirements (inline and table form)", () => {
   const toml = [

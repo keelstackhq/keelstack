@@ -58,7 +58,7 @@ jobs:
       # No commit needed to turn main red: a crate yanked after a template pinned it (`=x.y.z`).
       # cargo deny above covers the workspace's own yanked crates and new advisories.
       - name: No yanked exact pin in the hull templates
-        run: node hull/scripts/check-yanked-pins.mjs
+        run: node .github/scripts/check-yanked-pins.mjs
 
   report:
     needs: nightly
