@@ -20,7 +20,9 @@ fn waits_on<'a>(job: &Job, step: Step, pending: &'a [String]) -> Option<&'a Stri
     if !matches!(step, Step::Npm | Step::Crates) {
         return None;
     }
-    pending.iter().find(|n| job.pkg.deps.contains(n))
+    pending
+        .iter()
+        .find(|n| job.pkg.publish_deps().any(|d| d == *n))
 }
 
 /// What a launcher job waits for: nothing, its crate (held; a hold, not a failure), or a failed

@@ -46,6 +46,20 @@ pub struct Package {
     pub launcher: Option<Launcher>,
 }
 
+impl Package {
+    /// The model packages that must be on their registry before this one can be published:
+    /// [`deps`](Self::deps) plus Cargo `[build-dependencies]` (a crate needs its build
+    /// dependencies from crates.io too). Dev dependencies are stripped on publish and never count.
+    pub fn publish_deps(&self) -> impl Iterator<Item = &String> {
+        let build = self
+            .edges
+            .iter()
+            .filter(|e| e.kind == DepKind::Build)
+            .map(|e| &e.name);
+        self.deps.iter().chain(build)
+    }
+}
+
 /// npm `dependencies`/`optionalDependencies` and Cargo `[dependencies]` are `Normal`; Cargo
 /// `[build-dependencies]` `Build` (not in `deps`); `devDependencies`/`[dev-dependencies]` `Dev`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

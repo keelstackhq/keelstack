@@ -2117,11 +2117,16 @@ fn only_registry_5xx_exits_1_and_publishes_nothing() {
 /// Three crates `ca` (never published) <- `cb` <- `cc`: the two dependents hold, transitively,
 /// although their own packages exist; nothing publishes half way.
 fn chain_env() -> Env {
+    chain_env_with("dependencies")
+}
+
+/// The chain `cc` -> `cb` -> `ca`, each edge in the given Cargo table.
+fn chain_env_with(table: &str) -> Env {
     let env = setup();
     let d = env.repo.path();
     for (n, dep) in [("a", None), ("b", Some("a")), ("c", Some("b"))] {
         let deps = dep.map_or(String::new(), |x| {
-            format!("\n[dependencies]\nc{x} = {{ path = \"../{x}\", version = \"0.1.0\" }}\n")
+            format!("\n[{table}]\nc{x} = {{ path = \"../{x}\", version = \"0.1.0\" }}\n")
         });
         write(
             d,
@@ -2171,6 +2176,23 @@ fn only_holds_the_transitive_dependents_of_a_new_crate() {
         tool_log(&env, "cargo")
     );
     assert!(!api.requests().iter().any(|r| r.path == "/oidc"));
+}
+
+#[test]
+fn only_holds_a_crate_whose_build_dependency_is_new() {
+    let env = chain_env_with("build-dependencies");
+    cargo_stub(&env, "");
+    let api = api_done(&env.head, &CHAIN_ROUTES);
+    let output = only_run(&env, &api, &[]);
+    let v = json(&output);
+    assert_eq!(output.status.code(), Some(2), "{v:#}\n{}", stderr(&output));
+    let b = item(&v, "crates", "cb@0.1.0");
+    assert_eq!(b["action"], "pending", "{b:#}");
+    assert!(
+        b["reason"].as_str().unwrap().contains("waits for ca"),
+        "{b:#}"
+    );
+    assert!(tool_log(&env, "cargo").is_empty());
 }
 
 #[test]
