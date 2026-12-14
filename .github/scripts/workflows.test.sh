@@ -312,7 +312,7 @@ grep -qx '      contents: read' <<<"$pj" || bad "release.yml publish: contents i
 # preflight reads the release environment's rules and the tag key's presence: no repo code.
 fj="$(job_text "$rel" preflight)"
 grep -qx '    environment: release-tags' <<<"$fj" || bad "release.yml preflight: not in environment release-tags"
-! grep -qE 'actions/checkout|id-token|contents: write' <<<"$fj" || bad "release.yml preflight: checks out code or holds a write permission"
+! grep -vE '^[[:space:]]*#' <<<"$fj" | grep -qE 'actions/checkout|id-token|contents: write' || bad "release.yml preflight: checks out code or holds a write permission"
 [ "$(grep -c '^      id-token: write' "$rel")" = 1 ] || bad "release.yml: id-token: write is not on exactly one job"
 # Every toolchain step of publish runs on re-runs too (no `released` condition on them).
 for tool in 'actions/setup-node' 'npm install -g npm@' 'dtolnay/rust-toolchain'; do
