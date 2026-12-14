@@ -2380,6 +2380,28 @@ pub fn risk_note(matches: &[Match], head_sha: &str) -> String {
     s
 }
 
+/// The label risk-check puts on a PR that passed with the unattended notice (D-033).
+pub const SENSITIVE_LABEL: &str = "bosun:sensitive";
+
+/// The notice block of the unattended policy (D-033), between the same markers as the Risk
+/// note: each matched rule with its evidence paths, no owner request. `extra` are bullet lines.
+pub fn sensitive_note(matches: &[Match], extra: &[String]) -> String {
+    let mut s = format!("{NOTE_OPEN}\n## Sensitive files (no approval needed)\n\n");
+    s.push_str("Unattended policy (D-033): no approval is needed; the owner can filter on the `bosun:sensitive` label.\n\n");
+    for e in extra {
+        s.push_str(&format!("- {}\n", plain(e)));
+    }
+    for m in matches {
+        s.push_str(&format!("- **{}**: {}\n", m.rule, plain(&m.why)));
+        for e in &m.evidence {
+            let e = e.strip_prefix("path ").unwrap_or(e);
+            s.push_str(&format!("  - `{}`\n", plain(e)));
+        }
+    }
+    s.push_str(NOTE_CLOSE);
+    s
+}
+
 /// The files the Risk note of a PR body names as evidence, in order, without repeats.
 pub fn note_paths(body: &str) -> Vec<String> {
     let (Some(a), Some(b)) = (body.find(NOTE_OPEN), body.find(NOTE_CLOSE)) else {

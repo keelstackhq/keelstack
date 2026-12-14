@@ -844,10 +844,9 @@ fn ci_ok_state(gh: &dyn Github, sha: &str) -> Result<(bool, String)> {
 /// Append a signer refusal (PR, head, reason, fix) to the file `$GITHUB_STEP_SUMMARY` names, when
 /// set and non-empty. Append only; a write error is ignored; the refusal itself is unchanged.
 fn step_summary(args: &ApproveArgs, e: &BosunError) {
-    use std::io::Write;
-    let Some(file) = std::env::var_os("GITHUB_STEP_SUMMARY").filter(|f| !f.is_empty()) else {
+    if std::env::var_os("GITHUB_STEP_SUMMARY").is_none_or(|f| f.is_empty()) {
         return;
-    };
+    }
     let target = args.prs.first().and_then(|t| parse_target(t));
     let head = match target {
         Some((n, h)) => format!("### bosun signer refused PR #{n}\n\n- head: `{h}`\n"),
@@ -858,6 +857,16 @@ fn step_summary(args: &ApproveArgs, e: &BosunError) {
         crate::core::text::inert(&e.message, 2000),
         crate::core::text::inert(&e.fix, 2000),
     );
+    append_step_summary(&text);
+}
+
+/// Append `text` to the file `$GITHUB_STEP_SUMMARY` names, when set and non-empty. Append only;
+/// a write error is ignored.
+pub(crate) fn append_step_summary(text: &str) {
+    use std::io::Write;
+    let Some(file) = std::env::var_os("GITHUB_STEP_SUMMARY").filter(|f| !f.is_empty()) else {
+        return;
+    };
     let _ = std::fs::OpenOptions::new()
         .append(true)
         .create(true)

@@ -723,16 +723,22 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     }
     // A warning only: the status description, the level and the state stay as they are. The
     // PR body carries it where it already carries a Risk note (high risk).
-    let note = high.then(|| {
-        let note = risk_note(&matches, head);
-        match &warning {
-            Some(w) => note.replacen(
-                "## Risk: high\n\n",
-                &format!("## Risk: high\n\n- **warning:** {w}\n"),
-                1,
-            ),
-            None => note,
-        }
+    let note = (high && notice).then(|| {
+        let extra: Vec<String> = warning.iter().map(|w| format!("warning: {w}")).collect();
+        risk::sensitive_note(&matches, &extra)
+    });
+    let note = note.or_else(|| {
+        high.then(|| {
+            let note = risk_note(&matches, head);
+            match &warning {
+                Some(w) => note.replacen(
+                    "## Risk: high\n\n",
+                    &format!("## Risk: high\n\n- **warning:** {w}\n"),
+                    1,
+                ),
+                None => note,
+            }
+        })
     });
     let body = replace_note(&pull.body, note.as_deref());
     if body != pull.body && !w.is_dry() {
@@ -991,7 +997,79 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
             line
         })
         .collect();
-    let summary = format!("{description}\n\nMatched rules:\n{}", rules.join("\n"));
+    let mut label_data: Option<&str> = None;
+    let mut label_line = String::new();
+    let has_label = pull.labels.iter().any(|l| l == risk::SENSITIVE_LABEL);
+    if notice && !w.is_dry() {
+        if has_label {
+            label_data = Some("set");
+        } else {
+            // The workflow token may not create a missing label: ignore that error and try to add.
+            let _ = gh.ensure_label(
+                risk::SENSITIVE_LABEL,
+                "fbca04",
+                "sensitive files changed without approval (D-033)",
+            );
+            match gh.add_labels(n, &[risk::SENSITIVE_LABEL]) {
+                Ok(()) => label_data = Some("set"),
+                Err(e) => {
+                    label_data = Some("not-set");
+                    label_line = format!(
+                        "label bosun:sensitive not set ({}): the owner runs gh label create bosun:sensitive once",
+                        crate::core::text::inert(&e.message, 200)
+                    );
+                }
+            }
+        }
+    } else if !notice && has_label && !w.is_dry() {
+        let _ = gh.remove_label(n, risk::SENSITIVE_LABEL);
+    }
+    let summary = if notice {
+        let mut lines: Vec<String> = Vec::new();
+        for m in &matches {
+            let why = crate::core::text::inert(&m.why, 200);
+            lines.push(format!("- {}: {why}", m.rule));
+            for e in &m.evidence {
+                let e = crate::core::text::inert(e.strip_prefix("path ").unwrap_or(e), 200);
+                if !e.is_empty() {
+                    lines.push(format!("  - {e}"));
+                }
+            }
+        }
+        let paths: Vec<_> = (pr_files.iter())
+            .map(|f| {
+                (
+                    &*f.filename,
+                    f.previous_filename.as_deref(),
+                    f.patch.as_deref(),
+                )
+            })
+            .collect();
+        let mut tail = String::new();
+        if crate::gates::ci_ok::ci_input_changed_patched(paths, &[]).is_some() {
+            tail.push_str("\nThis PR changes what its own CI runs\n");
+        }
+        for f in pr_files.iter().filter(|f| f.patch.is_none()) {
+            tail.push_str(&format!(
+                "\ncontent not scanned: {}",
+                risk::plain(&f.filename)
+            ));
+        }
+        if !label_line.is_empty() {
+            tail.push_str(&format!("\n\n{label_line}"));
+        }
+        format!(
+            "{description}\n\nMatched rules:\n{}\n{tail}",
+            lines.join("\n")
+        )
+    } else {
+        format!("{description}\n\nMatched rules:\n{}", rules.join("\n"))
+    };
+    if notice && !w.is_dry() {
+        crate::cli::approve::append_step_summary(&format!(
+            "{HEADING_SENSITIVE}\n\nPR #{n}, head `{head}`\n\n{summary}\n\n"
+        ));
+    }
     w.post_full(head, CONTEXT, state, &description, &summary)?;
     // After the check is posted, and never an error: a doubt or a failed read is no carry.
     let carried = carry_status(gh, w, &pull, &linked);
@@ -1038,6 +1116,9 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     if unattended {
         data["policy"] = json!("unattended");
         data["notice"] = json!(notice);
+        if let Some(l) = label_data {
+            data["label"] = json!(l);
+        }
         data["stops"] = json!(stops);
     }
     if teams_unreadable {
@@ -2102,6 +2183,9 @@ pub(crate) fn quorum_clean(
         flow,
     )
 }
+
+/// Heading of the unattended notice in the step summary (as in the PR body, D-033).
+const HEADING_SENSITIVE: &str = "## Sensitive files (no approval needed)";
 
 /// The built-in rule id of a trust-root change (D-022): owner only, whatever the rules say.
 pub const TRUST_RULE: &str = "R-trust";
