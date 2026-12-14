@@ -5,9 +5,12 @@
 Before merging the next version-bump PR, the owner runs `hoist apply --area github` once on main.
 It creates environment `release-tags`, re-keys the tag deploy key into it (a new key; the old key
 and the old `RELEASE_TAG_KEY` secret of `release` are deleted by apply itself), and sets the
-required reviewer on `release`. If a version-bump PR merges first, `publish` runs in an
-environment without its reviewer (untapped) and the tag job fails closed (no key in its
-environment).
+required reviewer on `release`. If a version-bump PR merges first, job `preflight` fails the run
+before any registry is touched (no required reviewer on `release`, or no `RELEASE_TAG_KEY` in
+`release-tags`); nothing is published, so run `hoist apply --area github`, then re-run. If the key
+goes missing after `preflight` (deleted meanwhile), crates.io and npm are already published when
+the tag job fails: re-run the same version after `hoist apply`; crates, npm and the draft skip what
+exists, and only the tag and the release are made. Never bump the version again for that.
 
 ## How to release keelstack
 

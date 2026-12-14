@@ -212,7 +212,10 @@ test("root release.yml plans on merged PRs to main and releases behind the relea
   assert.match(runOf(preflight), /environments\/release"/);
   assert.match(runOf(preflight), /required_reviewers/);
   assert.match(runOf(preflight), /RELEASE_TAG_KEY/);
-  assert.doesNotMatch(runOf(preflight), /echo[^\n]*\$RELEASE_TAG_KEY|printf[^\n]*\$RELEASE_TAG_KEY/);
+  assert.doesNotMatch(
+    runOf(preflight),
+    /echo[^\n]*\$RELEASE_TAG_KEY|printf[^\n]*\$RELEASE_TAG_KEY/,
+  );
   // The npm dist-tag is `latest` or v<major>.<minor>-latest before it reaches `npm publish`.
   assert.match(runOf(publish), /\^\(latest\|v\[0-9\]\+\\\.\[0-9\]\+-latest\)\$/);
   // The draft carries the release notes; the tag job pushes the tag and publishes the draft.
@@ -269,4 +272,13 @@ test("every setup-node step disables the package-manager cache unless pnpm is se
     }
   assert.deepEqual(bad, []);
   assert.ok(steps > 0, "the root workflows have setup-node steps to check");
+});
+
+test("main-health's scheduled run checks the workspace advisories and the hull template pins", async () => {
+  const wf = YAML.parse(await readFile(ROOT_DIR + "main-health.yml", "utf8"));
+  const runs = wf.jobs.nightly.steps.map((s) => s.run ?? "");
+  assert.ok(runs.includes("cargo deny check"));
+  assert.ok(runs.includes("node hull/scripts/check-yanked-pins.mjs"));
+  // D-007: scheduled workflows run at most weekly.
+  assert.deepEqual(wf.on.schedule, [{ cron: "17 3 * * 1" }]);
 });

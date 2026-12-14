@@ -29,6 +29,7 @@ scripts/gen-ci.mjs              generates template/ ci.yml from the CI plan (scr
 scripts/dogfood.mjs             render combos, run their CI command
 scripts/affected-combos.mjs     which combos a diff touches
 scripts/release-tag.mjs         legacy per-hull release (lockstep now: root AGENTS.md)   (§10.5)
+scripts/check-yanked-pins.mjs   fails when an exact `=x.y.z` template crate pin is yanked (main-health, weekly)
 renovate/default.json           Renovate preset generated repos extend
 tests/                          node:test: renderer units + template invariants + module tests of
                                 guard.mjs, agents-index.mjs, release-plan.mjs, release-tag.mjs
