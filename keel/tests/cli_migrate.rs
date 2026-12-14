@@ -40,6 +40,7 @@ case "$name $*" in
   "splice --json --yes update --all")
     [ "$KEEL_SCENARIO" = conflict ] && { echo "<<<<<<< ours" > AGENTS.md; echo '{"ok":false,"exit_code":1}'; exit 1; }
     [ -n "$KEEL_REWRITE_GITIGNORE" ] && printf "dist/\\n" > .gitignore
+    [ -n "$KEEL_DELETE_GITIGNORE" ] && rm -f .gitignore
     [ -n "$KEEL_CREATE_ENV" ] && echo "TOKEN=from-the-step" > .env
     echo "template v2" > .splice/template.txt
     echo '{"ok":true,"changes":[{"path":".splice/template.txt"}]}';;
@@ -933,6 +934,47 @@ fn a_step_that_unignores_a_file_it_created_fails_without_committing_it() {
 }
 
 #[test]
+fn a_step_that_deletes_the_gitignore_fails_without_committing_what_it_ignored() {
+    let env = Env::new(&ALL);
+    write(&env.repo, ".gitignore", ".env\n");
+    git(&env.repo, &["add", "-A"]);
+    git(&env.repo, &["commit", "-m", "ignore .env"]);
+    git(&env.repo, &["push", "origin", "main"]);
+    let o = env
+        .keel("ok", &["--to", "0.23.0", "--pr"])
+        .env("KEEL_DELETE_GITIGNORE", "1")
+        .env("KEEL_CREATE_ENV", "1")
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(1), "{v}");
+    let detail = v["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "splice")
+        .unwrap()["detail"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(
+        detail.contains(".env") && detail.contains("un-ignore"),
+        "{detail}"
+    );
+    assert!(
+        git(&env.repo, &["log", "--all", "--format=%H", "--", ".env"])
+            .trim()
+            .is_empty()
+    );
+    assert!(no_keel_branch(&env));
+    assert!(
+        !env.calls()
+            .iter()
+            .any(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
+    );
+}
+
+#[test]
 fn being_on_the_migration_branch_is_refused_with_the_way_out() {
     let env = Env::new(&ALL);
     git(&env.repo, &["checkout", "-b", BR]);
@@ -1283,4 +1325,58 @@ fn an_old_hoist_without_system_gets_an_upgrade_step() {
     let e = entry(&v, "system-init");
     assert!(e["title"].to_string().contains("Upgrade hoist"), "{e}");
     assert_eq!(e["command"], "hoist system init");
+}
+
+#[test]
+fn a_second_run_for_the_same_target_is_refused_while_the_first_holds_the_lock() {
+    let env = Env::new(&ALL);
+    let keel_dir = env.repo.join(".git/keel");
+    std::fs::create_dir_all(&keel_dir).unwrap();
+    let held = std::fs::File::create(keel_dir.join("migrate-v0.23.0.lock")).unwrap();
+    held.try_lock().unwrap();
+    let (code, v) = env.run_untouched("ok", &["--to", "0.23.0"]);
+    assert_eq!(code, 3, "{v}");
+    let msg = v.to_string();
+    assert!(msg.contains("already running"), "{msg}");
+    // Another target is not blocked.
+    let (code, v) = env.run_untouched("ok", &["--to", "0.24.0", "--dry-run"]);
+    assert_ne!(code, 3, "{v}");
+    drop(held);
+    let (code, v) = env.run_untouched("ok", &["--to", "0.23.0", "--dry-run"]);
+    assert_ne!(code, 3, "{v}");
+}
+
+#[test]
+fn a_registry_integrity_that_does_not_match_the_tarball_refuses_the_install_and_leaves_no_state() {
+    let env = Env::new(&ALL);
+    let head = env.head();
+    let wrong = base64::engine::general_purpose::STANDARD.encode(Sha512::digest(b"OTHER BYTES"));
+    let o = env
+        .keel("ok", &["--to", "0.23.0"])
+        .env("KEEL_INTEGRITY", wrong)
+        .output()
+        .unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(o.status.code(), Some(1), "{v}");
+    let detail = v["steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "tools")
+        .unwrap()["detail"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert!(detail.contains("sha512 mismatch"), "{detail}");
+    assert!(
+        !env.calls().iter().any(|c| c.starts_with("npm install")),
+        "nothing is installed"
+    );
+    for t in ["splice", "bosun", "hoist"] {
+        assert!(!env.log.join(format!("ver_{t}")).exists(), "{t} untouched");
+    }
+    assert!(no_keel_branch(&env));
+    assert_eq!(env.head(), head);
+    assert_eq!(env.branch(), "main");
+    assert_eq!(git(&env.repo, &["worktree", "list"]).lines().count(), 1);
 }

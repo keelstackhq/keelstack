@@ -555,7 +555,8 @@ fn write_tag_key(
     let Err(err) = sealed else {
         // A re-key: only now that the new key and its secret are in place does the old one go:
         // first a leftover secret of another environment (a 404 is fine), then the old key(s).
-        // Any other failure stops with an error that names what is left behind.
+        // A failed delete does not stop the others; the error names everything left behind.
+        let mut left: Vec<String> = Vec::new();
         if let Some(old_env) = old_env.filter(|o| *o != env && !replace.is_empty()) {
             let path = format!(
                 "{repo}/environments/{}/secrets/{TAG_KEY_SECRET}",
@@ -563,28 +564,28 @@ fn write_tag_key(
             );
             match http.send_json(Method::Delete, &path, None) {
                 Ok(_) | Err(HttpError::Rejected { status: 404, .. }) => {}
-                Err(e) => {
-                    return Err(HoistError::Network(format!(
-                        "the new tag key is in place, but deleting the old secret \
-                         {TAG_KEY_SECRET} of environment `{old_env}` failed: {e}; delete it and \
-                         the old deploy key(s) {} by hand (Settings)",
-                        ids(replace, id)
-                    )));
-                }
+                Err(e) => left.push(format!(
+                    "deleting the old secret {TAG_KEY_SECRET} of environment `{old_env}` \
+                     failed: {e}; delete it by hand (Settings, Environments)"
+                )),
             }
         }
         for old in replace.iter().filter(|o| Some(**o) != id) {
             let path = format!("{repo}/keys/{}", seg(&old.to_string()));
             match http.send_json(Method::Delete, &path, None) {
                 Ok(_) | Err(HttpError::Rejected { status: 404, .. }) => {}
-                Err(e) => {
-                    return Err(HoistError::Network(format!(
-                        "the new tag key is in place, but deleting the old deploy key {old} \
-                         failed: {e}; delete it by hand (Settings, Deploy keys): while it \
-                         stays, two keys are titled `{TAG_KEY_TITLE}`"
-                    )));
-                }
+                Err(e) => left.push(format!(
+                    "deleting the old deploy key {old} failed: {e}; delete it by hand \
+                     (Settings, Deploy keys): while it stays, two keys are titled \
+                     `{TAG_KEY_TITLE}`"
+                )),
             }
+        }
+        if !left.is_empty() {
+            return Err(HoistError::Network(format!(
+                "the new tag key is in place, but {}",
+                left.join("; and ")
+            )));
         }
         return Ok(None);
     };
@@ -767,14 +768,4 @@ fn merged_ruleset_body(
         "rules": rules,
         "bypass_actors": actors
     })
-}
-
-/// The ids of the old keys (not the new one) as text.
-fn ids(replace: &[u64], new: Option<u64>) -> String {
-    replace
-        .iter()
-        .filter(|o| Some(**o) != new)
-        .map(u64::to_string)
-        .collect::<Vec<_>>()
-        .join(", ")
 }

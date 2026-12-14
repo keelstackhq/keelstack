@@ -186,6 +186,48 @@ fn copy_bin(job: &Job, i: usize, pkg_dir: &Path) -> Result<CopiedBin, HoistError
     }
 }
 
+/// A `package.json` put back as it was: [`restore`](Self::restore) reports a failure; dropping
+/// the guard unrestored (an early return, a panic) restores it best-effort.
+struct ManifestGuard {
+    path: PathBuf,
+    original: Vec<u8>,
+    restored: bool,
+}
+
+impl ManifestGuard {
+    fn read(path: PathBuf) -> Result<Self, HoistError> {
+        let original = std::fs::read(&path).map_err(|e| {
+            HoistError::Io(format!(
+                "cannot read {} before `npm pkg set`: {e}",
+                path.display()
+            ))
+        })?;
+        Ok(Self {
+            path,
+            original,
+            restored: false,
+        })
+    }
+
+    fn restore(mut self) -> Result<(), HoistError> {
+        self.restored = true;
+        std::fs::write(&self.path, &self.original).map_err(|e| {
+            HoistError::Io(format!(
+                "could not restore {}: {e}; restore it with git",
+                self.path.display()
+            ))
+        })
+    }
+}
+
+impl Drop for ManifestGuard {
+    fn drop(&mut self) {
+        if !self.restored {
+            let _ = std::fs::write(&self.path, &self.original);
+        }
+    }
+}
+
 /// `npm publish` of the job's package, or of a launcher's platform package (after copying its
 /// binary in). Skipped when the version is already on npm.
 fn npm(c: &Clients, dir: &Path, job: &Job, step: Step) -> Result<Outcome, HoistError> {
@@ -207,20 +249,21 @@ fn npm(c: &Clients, dir: &Path, job: &Job, step: Step) -> Result<Outcome, HoistE
     {
         crate::release::tools::run_build(&dir.join(&job.pkg.dir), cmd)?;
     }
+    // Provenance names the repository the workflow runs in; package.json must say the same.
+    // The file is put back after the publish, and the copied binary removed, whether npm
+    // succeeded or not, so the checkout is left as it was (a failed restore is an error). A
+    // package.json that cannot be read fails the step before anything is changed.
+    let manifest = pkg_dir.join("package.json");
+    let guard = if c.flags.provenance {
+        Some(ManifestGuard::read(manifest)?)
+    } else {
+        None
+    };
     let copied = match step {
         Step::Platform(i) => Some(copy_bin(job, i, &pkg_dir)?),
         _ => None,
     };
     let flags = &c.flags;
-    // Provenance names the repository the workflow runs in; package.json must say the same.
-    // The file is put back after the publish, and the copied binary removed, whether npm
-    // succeeded or not, so the checkout is left as it was (a failed restore is an error).
-    let manifest = pkg_dir.join("package.json");
-    let original = if flags.provenance {
-        std::fs::read(&manifest).ok()
-    } else {
-        None
-    };
     let published: Result<String, HoistError> = (|| {
         if flags.provenance {
             let url = format!(
@@ -249,15 +292,7 @@ fn npm(c: &Clients, dir: &Path, job: &Job, step: Step) -> Result<Outcome, HoistE
         }
         tool(Tool::Npm, &pkg_dir, &args, &[])
     })();
-    let restored = match &original {
-        Some(bytes) => std::fs::write(&manifest, bytes).map_err(|e| {
-            HoistError::Io(format!(
-                "could not restore {}: {e}; restore it with git",
-                manifest.display()
-            ))
-        }),
-        None => Ok(()),
-    };
+    let restored = guard.map_or(Ok(()), ManifestGuard::restore);
     let removed = copied.map_or(Ok(()), CopiedBin::remove);
     published?;
     restored?;
@@ -384,8 +419,17 @@ pub(super) fn dry_run(
                 None,
             ));
         }
-        Step::Npm | Step::Platform(_) => format!("npm publish --access {}", access(pkg)),
-        _ => format!("cargo publish -p {} --locked", pkg.name),
+        Step::Npm | Step::Platform(_) => {
+            let mut what = format!("npm publish --access {} --ignore-scripts", access(pkg));
+            if c.flags.provenance {
+                what.push_str(" --provenance");
+            }
+            if let Some(t) = &c.flags.tag {
+                what.push_str(&format!(" --tag {t}"));
+            }
+            what
+        }
+        _ => format!("cargo publish -p {} --locked --no-verify", pkg.name),
     };
     Ok(match precheck(client(c, step), pkg) {
         Ok(Some(Outcome::Done(why))) => (Action::Ok, why, None),

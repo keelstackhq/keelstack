@@ -53,8 +53,7 @@ pub(crate) fn order(m: &ReleaseModel) -> Vec<&Package> {
     while seen.len() < by_name.len() {
         let ready = by_name.iter().find(|(name, p)| {
             !seen.contains(*name)
-                && p.deps
-                    .iter()
+                && p.publish_deps()
                     .all(|d| seen.contains(d.as_str()) || !by_name.contains_key(d.as_str()))
         });
         let (name, p) = match ready {

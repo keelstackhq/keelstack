@@ -130,6 +130,7 @@ fn gh_in_sync() -> LiveGithub {
         apps: Fetch::Got(Vec::new()),
         deploy_keys: None,
         tag_key_secret: None,
+        tag_key_leftover: None,
     }
 }
 
@@ -185,6 +186,7 @@ fn gh_all_missing() -> LiveGithub {
         apps: Fetch::Got(Vec::new()),
         deploy_keys: None,
         tag_key_secret: None,
+        tag_key_leftover: None,
     }
 }
 
@@ -342,6 +344,7 @@ fn unknown_yields_no_changes() {
         apps: why(),
         deploy_keys: None,
         tag_key_secret: None,
+        tag_key_leftover: None,
     };
     let cf = LiveCloudflare {
         pages: vec![("proj".into(), why())],

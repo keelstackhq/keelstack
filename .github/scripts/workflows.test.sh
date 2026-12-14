@@ -308,7 +308,11 @@ grep -qx '      id-token: write' <<<"$pj" || bad "release.yml publish: no id-tok
 grep -qx '      contents: read' <<<"$pj" || bad "release.yml publish: contents is not read"
 ! grep -qE 'contents: write|RELEASE_TAG_KEY|ssh-agent' <<<"$pj" || bad "release.yml publish: holds a write permission or the tag key"
 ! grep -qE 'hoist .*release publish|cargo |npm (publish|install)|rust-toolchain' <<<"$(grep -vE '^[[:space:]]*#' <<<"$rj")" || bad "release.yml release: runs registry or dependency code next to the tag key"
-[ "$(grep -c '^    environment:' "$rel")" = 2 ] || bad "release.yml: not exactly two jobs use an environment"
+[ "$(grep -c '^    environment:' "$rel")" = 3 ] || bad "release.yml: not exactly three jobs use an environment (preflight, publish, release)"
+# preflight reads the release environment's rules and the tag key's presence: no repo code.
+fj="$(job_text "$rel" preflight)"
+grep -qx '    environment: release-tags' <<<"$fj" || bad "release.yml preflight: not in environment release-tags"
+! grep -vE '^[[:space:]]*#' <<<"$fj" | grep -qE 'actions/checkout|id-token|contents: write' || bad "release.yml preflight: checks out code or holds a write permission"
 [ "$(grep -c '^      id-token: write' "$rel")" = 1 ] || bad "release.yml: id-token: write is not on exactly one job"
 # Every toolchain step of publish runs on re-runs too (no `released` condition on them).
 for tool in 'actions/setup-node' 'npm install -g npm@' 'dtolnay/rust-toolchain'; do
@@ -344,7 +348,7 @@ for j in publish release; do
   grep -qF 'sha256sum -c --strict SHA256SUMS' <<<"$t" || bad "release.yml $j: files are not all checked against SHA256SUMS"
   grep -qF 'needs.draft.outputs.sums_sha' <<<"$t" || bad "release.yml $j: SHA256SUMS is not tied to the draft job's digest"
 done
-grep -qF 'needs: [plan, draft]' <<<"$pj" || bad "release.yml publish: does not need draft"
+grep -qF 'needs: [plan, draft, preflight]' <<<"$pj" || bad "release.yml publish: does not need draft"
 # The tag job turns the draft into the release; it never creates or replaces one.
 ! grep -qE 'gh release create|DELETE' <<<"$(grep -vE '^[[:space:]]*#' <<<"$rj")" || bad "release.yml release: creates or deletes a release"
 # Job release still runs on a re-run (to move the major tag): its release steps are gated.

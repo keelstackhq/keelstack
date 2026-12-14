@@ -121,7 +121,8 @@ fn an_unreadable_registry_is_unknown_and_reads_send_no_authorization() {
         ("GET /api/v1/crates/tool", 200, r#"{"crate":{}}"#, &[]),
         ("GET /api/v1/crates/tool/0.3.0", 200, "{}", &[]),
     ]);
-    assert_eq!(o.status.code(), Some(0), "{v:#}");
+    // Every read failed: nothing was checked, exit 3.
+    assert_eq!(o.status.code(), Some(3), "{v:#}");
     api.assert_only_get();
     assert_eq!(item(&v, "registry", "@acme/lib@1.0.0")["action"], "unknown");
     assert_eq!(item(&v, "registry", "tool@0.3.0")["action"], "unknown");

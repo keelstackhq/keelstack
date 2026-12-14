@@ -1,0 +1,1 @@
+- `keel migrate` takes a per-target lock, reads registry integrity outside the repo (same registry as `npm pack`) and restores a deleted `.gitignore` for its commit guard.

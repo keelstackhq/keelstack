@@ -558,7 +558,18 @@ pub fn release_publish(dir: &Path, opts: PublishOpts, verbose: bool) -> Result<R
         });
         jobs.extend(launcher_jobs(dir, &model, pkg, assets)?);
     }
-    for pkg in &staged {
+    // A staged package named like a model package (or a launcher's platform package) is that
+    // package: the model's job publishes it, a second one would repeat its item.
+    let modelled = |name: &str| {
+        model.packages.iter().any(|m| {
+            m.kind == PkgKind::Npm
+                && (m.name == name
+                    || m.launcher
+                        .as_ref()
+                        .is_some_and(|l| l.platforms.iter().any(|x| x.pkg.name == name)))
+        })
+    };
+    for pkg in staged.iter().filter(|p| !modelled(&p.name)) {
         jobs.push(Job {
             pkg,
             tag: format!("{}@{}", pkg.name, pkg.version.value),

@@ -15,6 +15,15 @@ use serde_json::{Value, json};
 use std::io::IsTerminal;
 
 const WORKER_JS: &str = include_str!("bridge_worker.js");
+/// The Worker tag that names the embedded script: `hb-` and the first 12 hex digits of its
+/// SHA-256. A deployed Worker without it runs other code and is redeployed.
+pub(crate) fn script_tag() -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(WORKER_JS.as_bytes());
+    let hex: String = digest.iter().take(6).map(|b| format!("{b:02x}")).collect();
+    format!("hb-{hex}")
+}
+
 const COMPAT_DATE: &str = "2026-11-01";
 const BOUNDARY: &str = "----hoist-bridge-7d3f1c9a";
 /// The two Worker secrets: (name, env var, env var holding a file path).
@@ -109,8 +118,19 @@ pub(crate) fn read(
         return Ok(p);
     };
     let base = format!("/accounts/{}/workers/scripts/{}", seg(account), seg(name));
+    // Whether the deployed Worker carries the tag of the embedded script (`None`: not deployed).
+    let mut current = None;
     let exists = match http.get_json(&format!("{base}/settings")) {
-        Ok(Fetched::Ok(_)) => Fetch::Got(true),
+        Ok(Fetched::Ok(v)) => {
+            let tag = script_tag();
+            current = Some(
+                v.get("result")
+                    .and_then(|r| r.get("tags"))
+                    .and_then(Value::as_array)
+                    .is_some_and(|t| t.iter().any(|x| x.as_str() == Some(tag.as_str()))),
+            );
+            Fetch::Got(true)
+        }
         Ok(Fetched::NotFound) => Fetch::Got(false),
         Ok(Fetched::Forbidden(h)) => Fetch::Unknown(format!("cannot read Worker `{name}`: {h}")),
         Err(e) => return Err(e.into()),
@@ -135,6 +155,19 @@ pub(crate) fn read(
         Fetch::Unknown(why) => Fetch::Unknown(why.clone()),
     };
     match &exists {
+        Fetch::Got(true) if current == Some(false) => {
+            p.items.push(item(
+                "search_console",
+                "worker",
+                name,
+                Action::Update,
+                "deployed, but not with this hoist's bridge code; would redeploy it (secrets are kept)",
+            ));
+            p.writes.push(Write::Deploy {
+                account: account.into(),
+                name: name.into(),
+            });
+        }
         Fetch::Got(true) => p.items.push(item(
             "search_console",
             "worker",
@@ -224,7 +257,13 @@ pub(crate) fn read(
 }
 
 fn multipart() -> Vec<u8> {
-    let meta = json!({"main_module": "worker.js", "compatibility_date": COMPAT_DATE});
+    // `keep_bindings`: a redeploy keeps the Worker secrets. `tags` records which code runs.
+    let meta = json!({
+        "main_module": "worker.js",
+        "compatibility_date": COMPAT_DATE,
+        "keep_bindings": ["secret_text"],
+        "tags": [script_tag()],
+    });
     format!(
         "--{BOUNDARY}\r\nContent-Disposition: form-data; name=\"metadata\"\r\n\
          Content-Type: application/json\r\n\r\n{meta}\r\n\

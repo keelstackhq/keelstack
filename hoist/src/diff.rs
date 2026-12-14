@@ -538,6 +538,14 @@ fn tag_deploy_key(cx: &mut Ctx, d: &Desired, l: &LiveGithub) {
             Action::Drift,
             format!("deploy key `{TAG_KEY_TITLE}` is read-only, so it cannot push tags; {fix}"),
         ),
+        ([_], true) if matches!(l.tag_key_leftover, Some(Fetch::Got(true))) => (
+            Action::Drift,
+            format!(
+                "a leftover secret {TAG_KEY_SECRET} is still in environment `{}` (the key's \
+                 secret is in `{env}`): delete it (Settings, Environments)",
+                want.release_env
+            ),
+        ),
         ([_], true) => (
             Action::Ok,
             format!(

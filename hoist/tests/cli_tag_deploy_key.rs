@@ -708,6 +708,8 @@ fn a_key_whose_secret_is_in_another_environment_is_re_keyed_by_apply() {
             &tags(DEPLOY_KEY_ACTOR),
         )
         .set(ENV_SECRETS, 200, SECRET_THERE)
+        .then(ENV_SECRETS, 200, SECRET_THERE)
+        .then(ENV_SECRETS, 200, SECRET_NONE)
         .set(&format!("GET {tags_env}/secrets"), 200, SECRET_NONE)
         .then(&format!("GET {tags_env}/secrets"), 200, SECRET_NONE)
         .then(&format!("GET {tags_env}/secrets"), 200, SECRET_THERE)
@@ -749,6 +751,75 @@ fn a_key_whose_secret_is_in_another_environment_is_re_keyed_by_apply() {
         "the new secret is in before the old one goes: {w:?}"
     );
     assert!(old_secret < old_key, "the old key goes last: {w:?}");
+}
+
+/// The re-key of the migration test, with the old environment's secret DELETE answering `status`.
+fn re_key_with_old_secret_delete(status: u16, code: i32) -> (FakeApi, String) {
+    let (_sk, key) = keypair();
+    let old = OURS.replace("\"id\":77", "\"id\":55");
+    let tags_env = "/repos/acme/x/environments/release-tags";
+    let api = Routes::fresh(&key)
+        .set(
+            "GET /repos/acme/x/environments",
+            200,
+            r#"{"total_count":2,"environments":[{"name":"release"},{"name":"release-tags"}]}"#,
+        )
+        .set(KEYS, 200, &format!("[{old}]"))
+        .then(KEYS, 200, &format!("[{old}]"))
+        .then(KEYS, 200, &format!("[{OURS}]"))
+        .set(
+            "GET /repos/acme/x/rulesets/12",
+            200,
+            &tags(DEPLOY_KEY_ACTOR),
+        )
+        .set(ENV_SECRETS, 200, SECRET_THERE)
+        .then(ENV_SECRETS, 200, SECRET_THERE)
+        .then(ENV_SECRETS, 200, SECRET_NONE)
+        .set(&format!("GET {tags_env}/secrets"), 200, SECRET_NONE)
+        .then(&format!("GET {tags_env}/secrets"), 200, SECRET_NONE)
+        .then(&format!("GET {tags_env}/secrets"), 200, SECRET_THERE)
+        .set(&format!("GET {tags_env}/secrets/public-key"), 200, &key)
+        .set(
+            &format!("PUT {tags_env}/secrets/RELEASE_TAG_KEY"),
+            201,
+            "{}",
+        )
+        .set("DELETE /repos/acme/x/keys/55", 204, "")
+        .set(
+            "DELETE /repos/acme/x/environments/release/secrets/RELEASE_TAG_KEY",
+            status,
+            r#"{"message":"x"}"#,
+        )
+        .start();
+    let dir = repo(
+        "[github]\ntags_bypass = \"deploy_key\"\ntags_key_environment = \"release-tags\"\n\n[github.environments.release-tags]\n\n[github.tag_ruleset]\npatterns = [\"v*\"]\n",
+    );
+    // Reads in order: plan, apply's own, and apply's read-back.
+    run(&api, dir.path(), &["plan", "--area", "github"], 0);
+    let out = run(
+        &api,
+        dir.path(),
+        &["apply", "--yes", "--area", "github"],
+        code,
+    );
+    (api, format!("{}{}", out.stdout, out.stderr))
+}
+
+#[test]
+fn re_key_ignores_a_404_on_the_old_secret_delete() {
+    let (api, _) = re_key_with_old_secret_delete(404, 0);
+    assert!(writes(&api).contains(&"DELETE /repos/acme/x/keys/55".to_string()));
+}
+
+#[test]
+fn re_key_with_a_failing_old_secret_delete_still_deletes_the_old_key_and_says_so() {
+    let (api, text) = re_key_with_old_secret_delete(403, 1);
+    assert!(
+        writes(&api).contains(&"DELETE /repos/acme/x/keys/55".to_string()),
+        "the old key goes although the old secret could not: {:?}",
+        writes(&api)
+    );
+    assert!(text.contains("old secret RELEASE_TAG_KEY"), "{text}");
 }
 
 /// A lost secret in the same environment: re-key there, and no secret of another environment is
@@ -856,10 +927,36 @@ fn tags_key_environment_moves_the_secret_out_of_the_release_environment() {
         "{:?}",
         api.requests()
     );
+    // Read (GET only), to see a leftover `RELEASE_TAG_KEY` there.
     assert!(
-        !api.requests()
+        api.requests()
             .iter()
             .any(|r| r.path == "/repos/acme/x/environments/release/secrets"),
-        "the release environment's secrets are not read"
+        "the release environment's secrets are read for a leftover"
     );
+}
+
+/// The key's secret is in `release-tags` but the old one still sits in `release`: drift, with
+/// the fix named.
+#[test]
+fn a_leftover_secret_in_the_release_environment_is_drift() {
+    let (_sk, key) = keypair();
+    let tags_env = "/repos/acme/x/environments/release-tags";
+    let api = Routes::fresh(&key)
+        .set(KEYS, 200, &format!("[{OURS}]"))
+        .set(
+            "GET /repos/acme/x/rulesets/12",
+            200,
+            &tags(DEPLOY_KEY_ACTOR),
+        )
+        .set(ENV_SECRETS, 200, SECRET_THERE)
+        .set(&format!("GET {tags_env}/secrets"), 200, SECRET_THERE)
+        .start();
+    let dir = repo(
+        "[github]\ntags_bypass = \"deploy_key\"\ntags_key_environment = \"release-tags\"\n\n[github.environments.release-tags]\n\n[github.tag_ruleset]\npatterns = [\"v*\"]\n",
+    );
+    let plan = run(&api, dir.path(), &["check", "--area", "github"], 1).report;
+    let k = item(&plan, "tag_deploy_key", "hoist: release tags");
+    assert_eq!(k["action"], "drift", "{k}");
+    assert!(k["reason"].as_str().unwrap().contains("leftover"), "{k}");
 }

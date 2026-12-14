@@ -2117,11 +2117,16 @@ fn only_registry_5xx_exits_1_and_publishes_nothing() {
 /// Three crates `ca` (never published) <- `cb` <- `cc`: the two dependents hold, transitively,
 /// although their own packages exist; nothing publishes half way.
 fn chain_env() -> Env {
+    chain_env_with("dependencies")
+}
+
+/// The chain `cc` -> `cb` -> `ca`, each edge in the given Cargo table.
+fn chain_env_with(table: &str) -> Env {
     let env = setup();
     let d = env.repo.path();
     for (n, dep) in [("a", None), ("b", Some("a")), ("c", Some("b"))] {
         let deps = dep.map_or(String::new(), |x| {
-            format!("\n[dependencies]\nc{x} = {{ path = \"../{x}\", version = \"0.1.0\" }}\n")
+            format!("\n[{table}]\nc{x} = {{ path = \"../{x}\", version = \"0.1.0\" }}\n")
         });
         write(
             d,
@@ -2171,6 +2176,23 @@ fn only_holds_the_transitive_dependents_of_a_new_crate() {
         tool_log(&env, "cargo")
     );
     assert!(!api.requests().iter().any(|r| r.path == "/oidc"));
+}
+
+#[test]
+fn only_holds_a_crate_whose_build_dependency_is_new() {
+    let env = chain_env_with("build-dependencies");
+    cargo_stub(&env, "");
+    let api = api_done(&env.head, &CHAIN_ROUTES);
+    let output = only_run(&env, &api, &[]);
+    let v = json(&output);
+    assert_eq!(output.status.code(), Some(2), "{v:#}\n{}", stderr(&output));
+    let b = item(&v, "crates", "cb@0.1.0");
+    assert_eq!(b["action"], "pending", "{b:#}");
+    assert!(
+        b["reason"].as_str().unwrap().contains("waits for ca"),
+        "{b:#}"
+    );
+    assert!(tool_log(&env, "cargo").is_empty());
 }
 
 #[test]
@@ -2330,4 +2352,91 @@ fn only_provenance_restores_package_json_after_publishing() {
         before,
         "package.json was left rewritten"
     );
+}
+
+#[test]
+fn only_provenance_restores_package_json_when_npm_publish_fails() {
+    let env = setup();
+    let pj = env.repo.path().join("packages/lib/package.json");
+    let before = std::fs::read(&pj).unwrap();
+    stub(
+        env.tools.path(),
+        "npm",
+        &format!(
+            "if [ \"$1\" = --version ]; then echo 12.2.0; elif [ \"$1\" = pkg ]; then echo '{{\"changed\":true}}' > '{}'; elif [ \"$1\" = publish ]; then echo boom >&2; exit 1; fi",
+            pj.display()
+        ),
+    );
+    let api = api_done(
+        &env.head,
+        &[
+            (LIB_V, 404, "", &[]),
+            (LIB_V, 200, "{}", &[]),
+            (LIB_PKG, 200, "{}", &[]),
+        ],
+    );
+    let output = only_run(&env, &api, &["--provenance"]);
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert_eq!(
+        std::fs::read(&pj).unwrap(),
+        before,
+        "package.json was left rewritten after a failed publish"
+    );
+}
+
+#[test]
+fn only_dry_run_names_the_flags_the_publish_would_pass() {
+    let env = setup();
+    let api = FakeApi::start(&with_registries(&[
+        (LIB_V, 404, "", &[]),
+        (LIB_PKG, 200, "{}", &[]),
+        (TOOL_V, 404, "", &[]),
+        (TOOL_PKG, 200, "{}", &[]),
+    ]));
+    let output = publish(&env, &api)
+        .args(["--dry-run", "--only", "crates,npm"])
+        .args(["--provenance", "--npm-tag", "v1-latest"])
+        .output()
+        .unwrap();
+    let v = json(&output);
+    assert_eq!(output.status.code(), Some(0), "{v:#}\n{}", stderr(&output));
+    let npm = item(&v, "npm", "@acme/lib@1.0.0")["reason"]
+        .as_str()
+        .unwrap();
+    assert!(
+        npm.contains("npm publish --access public --ignore-scripts --provenance --tag v1-latest"),
+        "{npm}"
+    );
+    let cargo = item(&v, "crates", "tool@0.3.0")["reason"].as_str().unwrap();
+    assert!(
+        cargo.contains("cargo publish -p tool --locked --no-verify"),
+        "{cargo}"
+    );
+}
+
+#[test]
+fn only_npm_dir_named_like_a_model_package_is_not_published_twice() {
+    let env = setup();
+    let staged = tempfile::tempdir().unwrap();
+    write(
+        staged.path(),
+        "lib/package.json",
+        br#"{"name":"@acme/lib","version":"1.0.0"}"#,
+    );
+    let api = FakeApi::start(&ON_REGISTRIES);
+    let lib = staged.path().join("lib");
+    let output = publish(&env, &api)
+        .args(["--dry-run", "--only", "crates,npm", "--npm-dir"])
+        .arg(&lib)
+        .output()
+        .unwrap();
+    let v = json(&output);
+    assert_eq!(output.status.code(), Some(0), "{v:#}\n{}", stderr(&output));
+    let n = v["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|i| i["kind"] == "npm" && i["key"] == "@acme/lib@1.0.0")
+        .count();
+    assert_eq!(n, 1, "{v:#}");
 }

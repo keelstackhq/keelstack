@@ -112,7 +112,10 @@ created_via = "hoist apply"
 expires_at = "never"
 rotation = { strategy = "assisted", command = "hoist apply", steps = ["Delete deploy key `hoist: release tags` and secret RELEASE_TAG_KEY of environment release-tags", "Run `hoist apply` (or `keel up`): it mints a new ed25519 key, adds it and seals the private half"] }
 storage = [{ kind = "gh-env-secret", repo = "keelstackhq/keelstack", env = "release-tags", key = "RELEASE_TAG_KEY" }]
-consumers = [{ workflow = "release.yml", job = "release", environment = "release-tags" }]
+consumers = [
+  { workflow = "release.yml", job = "preflight", environment = "release-tags" },
+  { workflow = "release.yml", job = "release", environment = "release-tags" },
+]
 
 [[credential]]
 id = "site-deploy"

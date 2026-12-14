@@ -113,6 +113,28 @@ pub fn first_publish_step(name: &str, kind: PkgKind) -> HumanStep {
     )
 }
 
+/// The `[release] reviewers` logins the existing release environment does not list as required
+/// reviewers (empty: none wanted, none judged, or all there). An environment whose entry shows no
+/// reviewer rule at all is the `env_unreviewed` case, not this one.
+pub fn missing_reviewers(d: &Desired, l: &LiveGithub) -> Vec<String> {
+    let (Some(r), Ok(have)) = (d.release.as_ref(), l.environments.as_got()) else {
+        return Vec::new();
+    };
+    let env = &r.environment.value;
+    let (true, Some(wanted), Some(live)) = (
+        have.contains(env),
+        r.reviewers.as_ref(),
+        l.env_reviewers.get(env),
+    ) else {
+        return Vec::new();
+    };
+    wanted
+        .iter()
+        .filter(|w| !live.iter().any(|x| x.eq_ignore_ascii_case(w)))
+        .cloned()
+        .collect()
+}
+
 /// Whether the existing release environment must be PUT again: its required reviewers differ
 /// from what `[release] reviewers` wants. A tag policy gap alone only adds policies.
 pub fn release_reviewer_gap(d: &Desired, l: &LiveGithub) -> bool {
@@ -123,7 +145,8 @@ pub fn release_reviewer_gap(d: &Desired, l: &LiveGithub) -> bool {
     have.contains(env)
         && ((l.env_unreviewed.contains(env) && r.reviewers.as_ref().is_none_or(|v| !v.is_empty()))
             || (r.reviewers.as_ref().is_some_and(Vec::is_empty)
-                && l.env_reviewers.contains_key(env)))
+                && l.env_reviewers.contains_key(env))
+            || !missing_reviewers(d, l).is_empty())
 }
 
 /// The `[github.environments.<release>] tags` the existing release environment lacks (`None`:
@@ -183,6 +206,19 @@ pub fn release_env_item(d: &Desired, l: &LiveGithub) -> Option<Item> {
                 format!(
                     "present, but `[release] reviewers = []` wants no required reviewer; would drop {}",
                     l.env_reviewers[&env.value].join(", ")
+                ),
+            )
+        }
+        Ok(have) if have.contains(&env.value) && !missing_reviewers(d, l).is_empty() => {
+            let action = match d.github.managed {
+                Managed::External => Action::Drift,
+                _ => Action::Update,
+            };
+            (
+                action,
+                format!(
+                    "present, but required reviewer {} missing; would set the configured reviewers",
+                    missing_reviewers(d, l).join(", ")
                 ),
             )
         }

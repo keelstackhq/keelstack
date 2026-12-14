@@ -309,6 +309,23 @@ domain = "example.dev"
 zone = "example.dev"
 "#;
 
+/// The tag hoist puts on the Worker it deploys: `hb-` and 12 hex digits of the embedded script's
+/// SHA-256.
+fn script_tag() -> String {
+    use sha2::{Digest, Sha256};
+    let js = include_str!("../src/org/bridge_worker.js");
+    let hex: String = Sha256::digest(js.as_bytes())
+        .iter()
+        .take(6)
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    format!("hb-{hex}")
+}
+
+fn settings_with(tag: &str) -> String {
+    format!(r#"{{"result":{{"tags":["{tag}"]}}}}"#)
+}
+
 const SCRIPT: &str = "/accounts/acct/workers/scripts/sc-bridge";
 
 fn cf_env(api: &FakeApi) -> Vec<(&'static str, String)> {
@@ -458,11 +475,12 @@ fn bridge_sa_key_from_a_file_and_a_bad_key_is_exit_3_before_any_write() {
 
 #[test]
 fn bridge_without_value_sources_is_pending_with_one_step_per_secret() {
+    let settings = settings_with(&script_tag());
     let cf = api(&[
         (
             "GET /accounts/acct/workers/scripts/sc-bridge/settings",
             200,
-            r#"{"result":{}}"#,
+            &settings,
         ),
         (
             "GET /accounts/acct/workers/scripts/sc-bridge/secrets",
@@ -493,11 +511,12 @@ fn bridge_without_value_sources_is_pending_with_one_step_per_secret() {
 
 #[test]
 fn a_ready_worker_lets_the_sites_read_through_the_bridge() {
+    let settings = settings_with(&script_tag());
     let cf = api(&[
         (
             "GET /accounts/acct/workers/scripts/sc-bridge/settings",
             200,
-            r#"{"result":{}}"#,
+            &settings,
         ),
         (
             "GET /accounts/acct/workers/scripts/sc-bridge/secrets",
@@ -594,5 +613,62 @@ fn a_certificate_without_a_status_is_not_ok() {
     assert_eq!(
         item(&r, "certificate", "acme-api/api.example.dev")["action"],
         "pending"
+    );
+}
+
+#[test]
+fn bridge_upload_names_the_script_and_keeps_secrets() {
+    let cf = fresh_cf();
+    let d = dir(BRIDGE_TOML);
+    run(&["apply", "--yes"], &d, &value_env(bridge_env(&cf)), 1);
+    let reqs = cf.requests();
+    let put = reqs
+        .iter()
+        .find(|q| q.method == "PUT" && q.path == SCRIPT)
+        .expect("script upload");
+    let body = String::from_utf8_lossy(&put.raw);
+    assert!(
+        body.contains(&format!(r#""tags":["{}"]"#, script_tag())),
+        "{body}"
+    );
+    assert!(
+        body.contains(r#""keep_bindings":["secret_text"]"#),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_worker_with_other_code_is_redeployed() {
+    let secrets = r#"{"result":[{"name":"SA_KEY","type":"secret_text"},{"name":"BRIDGE_TOKEN","type":"secret_text"}]}"#;
+    let stale = settings_with("hb-000000000000");
+    let cf = api(&[
+        (
+            "GET /accounts/acct/workers/scripts/sc-bridge/settings",
+            200,
+            &stale,
+        ),
+        (
+            "GET /accounts/acct/workers/scripts/sc-bridge/secrets",
+            200,
+            secrets,
+        ),
+    ]);
+    let d = dir(BRIDGE_TOML);
+    let r = run(&["plan"], &d, &bridge_env(&cf), 0);
+    cf.assert_only_get();
+    assert_eq!(item(&r, "worker", "sc-bridge")["action"], "update", "{r}");
+    // `check` is drift (exit 1) while the deployed code differs.
+    run(&["check"], &d, &bridge_env(&cf), 1);
+    // Applying uploads the script again and sets no secret (both are there).
+    let _ = run(&["apply", "--yes"], &d, &bridge_env(&cf), 1);
+    let reqs = cf.requests();
+    assert!(
+        reqs.iter().any(|q| q.method == "PUT" && q.path == SCRIPT),
+        "redeployed"
+    );
+    assert!(
+        !reqs
+            .iter()
+            .any(|q| q.method == "PUT" && q.path == format!("{SCRIPT}/secrets"))
     );
 }

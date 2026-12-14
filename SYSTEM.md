@@ -25,6 +25,7 @@ flowchart LR
   p_bosun --> c_bosun_signer_key(["bosun-signer-key"])
   c_bosun_signer_key --> u_signer_yml_sign[/"signer.yml:sign"/]
   p_github --> c_release_tag_key(["release-tag-key"])
+  c_release_tag_key --> u_release_yml_preflight[/"release.yml:preflight"/]
   c_release_tag_key --> u_release_yml_release[/"release.yml:release"/]
   p_cloudflare --> c_site_deploy(["site-deploy"])
   c_site_deploy --> u_deploy_site_yml_deploy[/"deploy-site.yml:deploy"/]
@@ -59,7 +60,7 @@ flowchart LR
 | credential | kind | role | purpose | storage | consumers | created | expires | rotate | status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | bosun-app-key | app_key | checks | Private key of the GitHub App keelstackhq-bosun-gate: mints installation tokens that post risk-check, review-verdict, main-open and bosun-ci-ok | `gh-env:bosun-app/BOSUN_APP_KEY` | main-health.yml:report, main-open.yml:judge, risk.yml:risk, signer.yml:mirror, signer.yml:judge, verdict.yml:verdict | — | never | — | active |
-| release-tag-key | ssh_key | push-tags | Write deploy key, the only bypass actor of ruleset `hoist: tags`: release.yml pushes vX.Y.Z and v0 over SSH with it | `gh-env:release-tags/RELEASE_TAG_KEY` | release.yml:release | — | never | — | active |
+| release-tag-key | ssh_key | push-tags | Write deploy key, the only bypass actor of ruleset `hoist: tags`: release.yml pushes vX.Y.Z and v0 over SSH with it | `gh-env:release-tags/RELEASE_TAG_KEY` | release.yml:preflight, release.yml:release | — | never | — | active |
 
 ## cloudflare
 

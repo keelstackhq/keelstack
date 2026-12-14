@@ -162,7 +162,7 @@ fn write_items(
             ));
         }
         if !new.is_empty() {
-            fresh = new;
+            fresh = merge_added(fresh, new);
             gh.update_issue(
                 number,
                 IssuePatch {
@@ -187,6 +187,16 @@ fn write_items(
         format!("follow-up issue #{number} changed during the write and the items may be missing"),
         "run `bosun followups add` again with the same verdict (items already there are skipped)",
     ))
+}
+
+/// The items added so far plus the ones a retry pass wrote: the first pass's items still count.
+fn merge_added(mut so_far: Vec<String>, retried: Vec<String>) -> Vec<String> {
+    for t in retried {
+        if !so_far.contains(&t) {
+            so_far.push(t);
+        }
+    }
+    so_far
 }
 
 fn list(dir: Option<&Path>, a: &FollowupsListArgs) -> CmdResult {
@@ -262,4 +272,16 @@ fn done(dir: Option<&Path>, a: &FollowupsDoneArgs) -> CmdResult {
     Ok(Outcome::data(
         json!({"issue": issue.number, "id": a.id, "pr": a.pr, "changed": changed}),
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::merge_added;
+
+    #[test]
+    fn a_retry_pass_keeps_the_items_of_the_first_pass() {
+        let a = vec!["#1 a".to_string(), "#1 b".to_string()];
+        let b = vec!["#1 b".to_string(), "#1 c".to_string()];
+        assert_eq!(merge_added(a, b), ["#1 a", "#1 b", "#1 c"]);
+    }
 }
