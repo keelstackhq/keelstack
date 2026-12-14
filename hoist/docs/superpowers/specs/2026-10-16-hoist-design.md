@@ -1837,7 +1837,7 @@ Cloudflare token with Workers Scripts: Edit, and uses the Cloudflare client.
 - Writes, in order: `PUT /accounts/{a}/workers/scripts/{name}` (multipart: `metadata` with
   `main_module` and `compatibility_date`, and the module), `POST …/subdomain
   {"enabled":true}` (workers.dev), then `PUT …/secrets {name, text, type:"secret_text"}` per
-  missing secret. An existing Worker is never redeployed (update it with `wrangler deploy`).
+  missing secret. The upload carries the tag `hb-<12 hex digits of the script's SHA-256>` and `keep_bindings: ["secret_text"]`; an existing Worker whose settings lack the current tag is `update` (drift in `check`) and redeployed with its secrets kept. The tag is read from `GET .../settings` `result.tags`.
 - Secret values: env `HOIST_BRIDGE_TOKEN` (32+ characters), `HOIST_BRIDGE_SA_KEY` or
   `HOIST_BRIDGE_SA_KEY_FILE` (the service-account JSON, validated for `client_email` and
   `private_key`), else a hidden prompt (`rpassword`) on a terminal. Values are read and validated
