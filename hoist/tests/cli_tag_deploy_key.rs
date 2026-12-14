@@ -751,6 +751,68 @@ fn a_key_whose_secret_is_in_another_environment_is_re_keyed_by_apply() {
     assert!(old_secret < old_key, "the old key goes last: {w:?}");
 }
 
+/// The re-key of the migration test, with the old environment's secret DELETE answering `status`.
+fn re_key_with_old_secret_delete(status: u16, code: i32) -> (FakeApi, String) {
+    let (_sk, key) = keypair();
+    let old = OURS.replace("\"id\":77", "\"id\":55");
+    let tags_env = "/repos/acme/x/environments/release-tags";
+    let api = Routes::fresh(&key)
+        .set(
+            "GET /repos/acme/x/environments",
+            200,
+            r#"{"total_count":2,"environments":[{"name":"release"},{"name":"release-tags"}]}"#,
+        )
+        .set(KEYS, 200, &format!("[{old}]"))
+        .then(KEYS, 200, &format!("[{old}]"))
+        .then(KEYS, 200, &format!("[{OURS}]"))
+        .set(
+            "GET /repos/acme/x/rulesets/12",
+            200,
+            &tags(DEPLOY_KEY_ACTOR),
+        )
+        .set(ENV_SECRETS, 200, SECRET_THERE)
+        .set(&format!("GET {tags_env}/secrets"), 200, SECRET_NONE)
+        .then(&format!("GET {tags_env}/secrets"), 200, SECRET_NONE)
+        .then(&format!("GET {tags_env}/secrets"), 200, SECRET_THERE)
+        .set(&format!("GET {tags_env}/secrets/public-key"), 200, &key)
+        .set(
+            &format!("PUT {tags_env}/secrets/RELEASE_TAG_KEY"),
+            201,
+            "{}",
+        )
+        .set("DELETE /repos/acme/x/keys/55", 204, "")
+        .set(
+            "DELETE /repos/acme/x/environments/release/secrets/RELEASE_TAG_KEY",
+            status,
+            r#"{"message":"x"}"#,
+        )
+        .start();
+    let dir = repo(
+        "[github]\ntags_bypass = \"deploy_key\"\ntags_key_environment = \"release-tags\"\n\n[github.environments.release-tags]\n\n[github.tag_ruleset]\npatterns = [\"v*\"]\n",
+    );
+    // Reads in order: plan, apply's own, and apply's read-back.
+    run(&api, dir.path(), &["plan", "--area", "github"], 0);
+    let out = run(&api, dir.path(), &["apply", "--yes", "--area", "github"], code);
+    (api, format!("{}{}", out.stdout, out.stderr))
+}
+
+#[test]
+fn re_key_ignores_a_404_on_the_old_secret_delete() {
+    let (api, _) = re_key_with_old_secret_delete(404, 0);
+    assert!(writes(&api).contains(&"DELETE /repos/acme/x/keys/55".to_string()));
+}
+
+#[test]
+fn re_key_with_a_failing_old_secret_delete_still_deletes_the_old_key_and_says_so() {
+    let (api, text) = re_key_with_old_secret_delete(403, 1);
+    assert!(
+        writes(&api).contains(&"DELETE /repos/acme/x/keys/55".to_string()),
+        "the old key goes although the old secret could not: {:?}",
+        writes(&api)
+    );
+    assert!(text.contains("old secret RELEASE_TAG_KEY"), "{text}");
+}
+
 /// A lost secret in the same environment: re-key there, and no secret of another environment is
 /// deleted.
 #[test]
