@@ -1,10 +1,23 @@
 import { facts } from "./facts";
-import { bare, sources, versions } from "./versions";
+import { bare, released, sources, versions } from "./versions";
 import { expect, test } from "vite-plus/test";
 import * as content from "./content";
 import { tools } from "./tools";
 
-const { agentRows, current, footerLinks, hero, nav, sections, split, stats, terminal } = content;
+const {
+  agentRows,
+  controlPlane,
+  current,
+  footerLinks,
+  hero,
+  nav,
+  sections,
+  secretsSystem,
+  buildSecretsSystem,
+  split,
+  stats,
+  terminal,
+} = content;
 
 function strings(v: unknown): string[] {
   if (typeof v === "string") return [v];
@@ -13,8 +26,8 @@ function strings(v: unknown): string[] {
   return [];
 }
 
-test("section labels run 01..05 in order", () => {
-  const keys = ["split", "tools", "agents", "current", "start"] as const;
+test("section labels run 01..07 in order", () => {
+  const keys = ["split", "tools", "agents", "current", "controlPlane", "system", "start"] as const;
   keys.forEach((k, i) => {
     expect(sections[k].label).toMatch(new RegExp(`^0${i + 1} · `));
   });
@@ -166,4 +179,47 @@ test("nav links the 5-minute start first", () => {
 
 test("start in 5 minutes runs on released bosun: no unreleased note", () => {
   expect("unreleased" in content.quickstart).toBe(false);
+});
+
+test("control plane section lists the six services and the one-command migrate", () => {
+  expect(controlPlane.items.map((i) => i.title)).toEqual([
+    "GitHub",
+    "Cloudflare",
+    "npm",
+    "crates.io",
+    "Google Search Console",
+    "Fly.io",
+  ]);
+  const cmds = controlPlane.commands.map((c) => c.cmd);
+  expect(cmds[0]).toBe("hoist org check");
+  // The migrate command shows only once a release resolves it (D-024).
+  expect(cmds.length).toBe(released ? 2 : 1);
+  if (released) {
+    expect(cmds[1]).toMatch(/^npx -y @keelstackhq\/keel@\d+\.\d+\.\d+\S* migrate --pr$/);
+  }
+  expect(controlPlane.href).toBe("/docs/control-plane/");
+});
+
+test("system section: commands only once a release ships them (D-024)", () => {
+  expect(secretsSystem.commands.map((c) => c.cmd)).toEqual(
+    facts.hoistSystem
+      ? [
+          "hoist system init",
+          "hoist system check --live",
+          "hoist system explain --write",
+          "hoist secrets rotate <credential-id>",
+        ]
+      : [],
+  );
+});
+
+test("system section: both states of the gate", () => {
+  expect(buildSecretsSystem(false).commands).toEqual([]);
+  expect(buildSecretsSystem(true).commands.map((c) => c.cmd)).toHaveLength(4);
+});
+
+test("system section: system.toml, keyless, never values", () => {
+  expect(JSON.stringify(secretsSystem)).toMatch(/never values/);
+  expect(secretsSystem.href).toBe("/docs/system/");
+  expect(secretsSystem.items.length).toBe(4);
 });

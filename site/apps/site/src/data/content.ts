@@ -210,8 +210,81 @@ const NUMBER_WORDS = [
   "Ten",
 ];
 
+// Control plane (D-029): hoist spec §16, hoist README "Org", keel docs/migrate.md.
+export interface FeatureBlock {
+  intro: string;
+  items: { label: string; title: string; text: string }[];
+  commands: { label: string; cmd: string }[];
+  link: string;
+  href: string;
+}
+export const controlPlane: FeatureBlock = {
+  intro:
+    "hoist reads one org.toml and checks or provisions the six services your org runs on. Nothing else is in scope.",
+  items: [
+    { label: "code", title: "GitHub", text: "Org, apps, repos and environments." },
+    { label: "dns and pages", title: "Cloudflare", text: "DNS records and Pages domains." },
+    { label: "registry", title: "npm", text: "Scope, packages and trusted publishers." },
+    { label: "registry", title: "crates.io", text: "Crate owners and trusted publishers." },
+    {
+      label: "search",
+      title: "Google Search Console",
+      text: "Property, sitemaps and a small bridge Worker.",
+    },
+    { label: "apps", title: "Fly.io", text: "Apps, regions and certificates." },
+  ],
+  commands: [
+    { label: "check", cmd: "hoist org check" },
+    ...(released
+      ? [{ label: "move a repo", cmd: `npx -y ${keel.npm}@${bare(versions.hoist)} migrate --pr` }]
+      : []),
+  ],
+  link: "Control plane and migrate",
+  href: "/docs/control-plane/",
+};
+
+// System description and secrets (D-031, D-010): hoist spec §17, hoist README, docs-src/system.md.
+export const buildSecretsSystem = (shipped: boolean): FeatureBlock => ({
+  intro:
+    "system.toml lists every external system and every credential: purpose, scopes, who uses it, when it expires and how to rotate it. Names and metadata, never values.",
+  items: [
+    {
+      label: "one file",
+      title: "system.toml",
+      text: "Systems, credentials, rotation steps, CLIs and alternatives.",
+    },
+    {
+      label: "checked",
+      title: "Drift fails CI",
+      text: "A secret nothing declares, or an expired one, fails the check. A weekly workflow keeps one issue.",
+    },
+    {
+      label: "keyless first",
+      title: "Fewer keys",
+      text: "npm and crates.io trusted publishing and GitHub App tokens replace long-lived keys.",
+    },
+    {
+      label: "stored safe",
+      title: "sops + age",
+      text: "Secret values live encrypted in private secrets repos. Agents never hold a key.",
+    },
+  ],
+  // The commands show only once a release ships them (D-024).
+  commands: shipped
+    ? [
+        { label: "draft", cmd: "hoist system init" },
+        { label: "check", cmd: "hoist system check --live" },
+        { label: "document", cmd: "hoist system explain --write" },
+        { label: "rotate", cmd: "hoist secrets rotate <credential-id>" },
+      ]
+    : [],
+  link: "System description",
+  href: "/docs/system/",
+});
+export const secretsSystem: FeatureBlock = buildSecretsSystem(facts.hoistSystem);
+
 export const sections: Record<
-  "split" | "tools" | "agents" | "current" | "start",
+  "split" | "tools" | "agents" | "current" | "controlPlane" | "system" | "start",
   {
     label: string;
     heading: string;
@@ -239,8 +312,16 @@ export const sections: Record<
     label: "04 · Stays current",
     heading: "The template moves. Your edits are merged, never lost.",
   },
+  controlPlane: {
+    label: "05 · Control plane",
+    heading: "One file describes your org. One command moves a repo.",
+  },
+  system: {
+    label: "06 · Secrets",
+    heading: "Every credential is written down. No value ever is.",
+  },
   start: {
-    label: "05 · Get started",
+    label: "07 · Get started",
     heading: "Pick your pieces.",
     body: `splice renders hull’s base plus the pieces you pick, writes the lock, then runs pnpm install. Needs Node ${facts.stack.node} and pnpm ${facts.stack.pnpm.split(".")[0]}.`,
     links: [

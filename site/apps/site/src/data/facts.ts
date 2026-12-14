@@ -75,6 +75,8 @@ export interface Facts {
   hoardAction: string;
   /** `hoist org <sub>` subcommands, from the `OrgCommand` enum of hoist/src/cli.rs. */
   hoistOrg: string[];
+  /** `hoist system` and `hoist secrets rotate` are in the shown version (hoist/CHANGELOG.md). */
+  hoistSystem: boolean;
   /** The date of `version` in bosun/CHANGELOG.md (`## X.Y.Z (YYYY-MM-DD)`), when it has one. */
   versionDate: string | undefined;
 }
@@ -83,6 +85,20 @@ export interface Facts {
 export function releaseDate(changelog: string, version: string): string | undefined {
   const v = version.replace(/\./g, "\\.");
   return new RegExp(`^## v?${v} [(—-]+ ?(\\d{4}-\\d{2}-\\d{2})\\)?\\s*$`, "m").exec(changelog)?.[1];
+}
+
+/**
+ * True when a released changelog section (`## X.Y.Z (date)`, never `Unreleased`) at or below
+ * `shown` mentions `needle`: the feature is in the version the page shows.
+ */
+export function shippedIn(changelog: string, needle: string, shown: string): boolean {
+  return changelog
+    .split(/^## /m)
+    .slice(1)
+    .some((sec) => {
+      const v = /^v?(\d+\.\d+\.\d+)\b/.exec(sec)?.[1];
+      return v !== undefined && !semverGt(v, shown) && sec.includes(needle);
+    });
 }
 
 // No @types/node in this workspace: only the environment is used.
@@ -333,6 +349,7 @@ export function loadFacts(
     templateFiles,
     hoardAction: `${org}/${repo}/hoard@v${shown}`,
     hoistOrg: parseSubcommands(read("hoist", "src", "cli.rs"), "OrgCommand").map((c) => c.name),
+    hoistSystem: shippedIn(read("hoist", "CHANGELOG.md"), "hoist system", shown),
     versionDate: releaseDate(read("bosun", "CHANGELOG.md"), shown),
   };
 }
