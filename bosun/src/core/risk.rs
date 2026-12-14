@@ -2324,6 +2324,28 @@ pub fn render_owners(entries: &[String], old: &[Owner]) -> String {
     s
 }
 
+/// The hard stops of the unattended policy (D-033), one line each, for a high-risk PR: a secret
+/// value or trust-root path (`trust_root` is `quorum_trust_root`'s list), a file listing GitHub
+/// cut short (R-unseen), and R-prod-write. A file without a patch is no stop.
+pub fn unattended_stops(matches: &[Match], trust_root: &[String]) -> Vec<String> {
+    let mut out = Vec::new();
+    if !trust_root.is_empty() {
+        out.push(format!(
+            "secret value or trust-root stop: {}",
+            trust_root.join(", ")
+        ));
+    }
+    for m in matches.iter().filter(|m| m.rule == "R-unseen") {
+        if let Some(e) = m.evidence.iter().find(|e| e.starts_with("GitHub listed")) {
+            out.push(e.clone());
+        }
+    }
+    if matches.iter().any(|m| m.rule == "R-prod-write") {
+        out.push("R-prod-write".into());
+    }
+    out
+}
+
 const NOTE_OPEN: &str = "<!-- bosun:risk -->";
 const NOTE_CLOSE: &str = "<!-- /bosun:risk -->";
 
@@ -3984,5 +4006,33 @@ mod monorepo_tests {
     #[test]
     fn quorum_needs_two_verdicts() {
         assert_eq!(QUORUM_VERDICTS, 2);
+    }
+
+    fn stop_match(rule: &str, evidence: &[&str]) -> Match {
+        Match {
+            rule: rule.into(),
+            why: "x".into(),
+            approval: Approval::Owner,
+            evidence: evidence.iter().map(|e| e.to_string()).collect(),
+        }
+    }
+
+    #[test]
+    fn unattended_stops_name_the_stops_and_nothing_else() {
+        assert!(unattended_stops(&[], &[]).is_empty());
+        let ci = stop_match("R-ci", &[".github/workflows/ci.yml"]);
+        let none = stop_match("R-unseen", &["no patch for a.bin"]);
+        assert!(unattended_stops(&[ci.clone(), none], &[]).is_empty());
+        let cut = stop_match("R-unseen", &["GitHub listed 3 of 9 changed files"]);
+        let prod = stop_match("R-prod-write", &["x"]);
+        let root = ["a.txt".to_string(), "b.txt".to_string()];
+        assert_eq!(
+            unattended_stops(&[ci, cut, prod], &root),
+            [
+                "secret value or trust-root stop: a.txt, b.txt",
+                "GitHub listed 3 of 9 changed files",
+                "R-prod-write"
+            ]
+        );
     }
 }

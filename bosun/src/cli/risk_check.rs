@@ -2067,7 +2067,10 @@ pub const TRUST_RULE: &str = "R-trust";
 /// mode: a workflow the PR adds runs as the verdict author, bosun#706), the pin rule
 /// ([`pin_trust_root`]), every CI file of [`risk::workflow_files`], and an added line with a
 /// strong secret ([`risk::strong_secret_files`]): a real credential never rides on a quorum.
-/// Empty under any other policy or with no base config. A base config that does not parse fails
+/// Under the unattended policy (D-033) only the strong secrets are returned: they are a hard stop.
+/// Under any other policy a head that turns the unattended policy on (or a head config that does
+/// not parse) makes `CONFIG_FILE` trust root when the PR changes it: the guard. Empty otherwise
+/// and with no base config. A base config that does not parse fails
 /// closed whatever its policy: every changed path is trust root. The list holds paths only; the
 /// second value is the cause in that case (for messages, never a path).
 pub(crate) fn quorum_trust_root(
@@ -2094,15 +2097,40 @@ pub(crate) fn quorum_trust_root(
         },
         None => return Ok((Vec::new(), None)),
     };
-    if config.approvals.policy() != Policy::Quorum {
-        return Ok((Vec::new(), None));
-    }
     let paths: Vec<_> = (files.iter())
         .map(|f| (&*f.filename, f.previous_filename.as_deref()))
         .collect();
+    let mut guard: Option<(String, String)> = None;
+    let policy = config.approvals.policy();
+    if policy != Policy::Unattended {
+        // D-033 turn-on guard: only the owner's own approval turns the policy on. Judged on the
+        // PR's files only (a stale `base.sha` must not trip it); a head config that does not
+        // parse counts as turning it on (fail closed).
+        let touches = paths
+            .iter()
+            .any(|(f, prev)| *f == CONFIG_FILE || *prev == Some(CONFIG_FILE));
+        if touches {
+            let on = match gh.file_at(CONFIG_FILE, head)? {
+                Some(t) => Config::parse(&t, CONFIG_FILE)
+                    .map_or(true, |c| c.approvals.policy() == Policy::Unattended),
+                None => false,
+            };
+            if on {
+                let cause = "the head turns on the unattended policy (D-033): only the owner's own approval counts";
+                if policy != Policy::Quorum {
+                    return Ok((vec![CONFIG_FILE.to_string()], Some(cause.into())));
+                }
+                guard = Some((CONFIG_FILE.to_string(), cause.to_string()));
+            }
+        }
+        if policy != Policy::Quorum {
+            return Ok((Vec::new(), None));
+        }
+    }
     let mut out = Vec::new();
     // D-027: owner delegation hands the trust root to the quorum; a strong secret stays out.
-    if !config.approvals.delegated() {
+    // Unattended (D-033) has no quorum trust root: only the secret stop below.
+    if policy == Policy::Quorum && !config.approvals.delegated() {
         out = risk::quorum_trust_paths(&paths, roots);
         out.extend(pin_trust_root(gh, &paths, (base, head)));
     }
@@ -2110,9 +2138,11 @@ pub(crate) fn quorum_trust_root(
         .map(|f| (&*f.filename, f.patch.as_deref()))
         .collect();
     out.extend(risk::strong_secret_files(&patches));
+    let cause = guard.as_ref().map(|(_, c)| c.clone());
+    out.extend(guard.map(|(p, _)| p));
     out.sort();
     out.dedup();
-    Ok((out, None))
+    Ok((out, cause))
 }
 
 /// Whether owner delegation (D-027) is on at base: `owner_delegation = "all"` under quorum. A
@@ -2132,6 +2162,18 @@ pub(crate) fn quorum_policy_at(gh: &dyn Github, base: &str) -> Result<bool> {
             Ok(c) => c.approvals.policy() == Policy::Quorum,
             Err(_) => true,
         },
+        None => false,
+    })
+}
+
+/// Whether `[approvals] policy` at base is unattended (D-033); a config that is missing or does
+/// not parse reads as not unattended.
+#[expect(dead_code, reason = "judge reads it in UA/T3")]
+pub(crate) fn unattended_at(gh: &dyn Github, base: &str) -> Result<bool> {
+    Ok(match gh.file_at(CONFIG_FILE, base)? {
+        Some(t) => {
+            Config::parse(&t, CONFIG_FILE).is_ok_and(|c| c.approvals.policy() == Policy::Unattended)
+        }
         None => false,
     })
 }
