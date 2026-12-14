@@ -28,19 +28,19 @@ bootstrap_until = "2026-11-30"
 # path list is compiled into bosun (bosun/src/core/risk.rs `TRUST_ROOT`, and `QUORUM_CODE_FILES` of
 # bosun/src/core/approve.rs under each code root, here `bosun/`; spec §8) and read with this file from the PR's base. This file is
 # trust root as a whole: every edit of it needs the owner.
-policy = "quorum"
-# D-027 (owner decision 2026-11-24, in chat: "full approval from my side"): owner delegation.
-# The quorum signature (an enrolled key's, or the CI signer's) also approves the trust root and
-# R-weaken, still only with green required checks and `[review] verdicts_needed` clean verdicts from
-# different reviewer sessions on the exact head. Read from the PR's base; remove it to give the trust root back to
-# the owner.
-owner_delegation = "all"
+# D-033 (owner request 2026-12-14): unattended. No PR waits for an owner approval or a
+# signature: risk-check passes and lists every sensitive file and rule id (check run, step
+# summary, PR body, label `bosun:sensitive`). Hard stops stay: secret value in the diff,
+# incomplete file listing, R-prod-write, unparsable base config, halt. Read from the PR's base.
+# Go back with `policy = "quorum"` plus `owner_delegation = "all"`.
+policy = "unattended"
 # The CI signer (spec §8, keyless fast lane): `bosun approve <pr>@<head> --via-signer` asks
 # signer.yml to sign the quorum form with the enrolled `signer-ci-2026-11` key (.bosun/approvers.toml,
 # role signer, secret BOSUN_SIGNER_KEY of environment bosun-signer). Same floor as the
 # orchestrator key: green gate-App ci-ok, `[review] verdicts_needed` clean verdicts from different
 # sessions on the exact head (never the requester's or the signer's own), not halted. Needs `[checks] mode = "checks"`.
 # Remove it to turn the signer off (every signer signature then stops counting).
+# Inert under the unattended policy (nothing to sign); kept for a move back to quorum.
 signer = true
 
 [review]
@@ -71,6 +71,8 @@ app_slug = "keelstackhq-bosun-gate"
 
 [mode]
 name = "autonomous"
+# D-033: a budget stop would be an owner wait; warn only.
+budget_feature = "warn"
 
 # Monorepo folders (D-023, spec §3): CI check `ci-<path>`; a red folder blocks only PRs that touch
 # it or a folder that depends on it.
