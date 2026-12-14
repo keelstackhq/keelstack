@@ -152,16 +152,32 @@ fn looks_like_version(v: &str) -> bool {
         || v == "latest"
 }
 
+/// `{` minus `}` on one JSON line, ignoring braces inside strings.
+fn brace_delta(text: &str) -> i32 {
+    let (mut delta, mut in_str, mut esc) = (0, false, false);
+    for c in text.chars() {
+        match (in_str, esc, c) {
+            (true, true, _) => esc = false,
+            (true, false, '\\') => esc = true,
+            (_, _, '"') => in_str = !in_str,
+            (false, _, '{') => delta += 1,
+            (false, _, '}') => delta -= 1,
+            _ => {}
+        }
+    }
+    delta
+}
+
 /// Whether the changed lines of `patch` touch what `kind` steers. Cargo: `[[test]]`, `[profile`
 /// and any [`CARGO_STEER_KEYS`] key (spaces and quotes ignored). pyproject: `[tool.pytest`.
 /// package.json: a line inside the `"scripts"` block, or a `"key": "value with spaces"` line
 /// (a script-looking entry whose block opener the patch does not show). A key changed under a
 /// section whose header is outside the hunk is not seen (residual, spec 08).
 fn manifest_steered(kind: Manifest, patch: &str) -> bool {
-    let mut in_scripts = false;
+    let mut depth = 0i32;
     for line in patch.lines() {
         if line.starts_with("@@") {
-            in_scripts = false;
+            depth = 0;
         }
         let (changed, text) = match line.chars().next() {
             Some('+') | Some('-') => (true, line[1..].trim()),
@@ -194,7 +210,14 @@ fn manifest_steered(kind: Manifest, patch: &str) -> bool {
                 }
             }
             Manifest::Package => {
-                if [
+                if depth > 0 {
+                    // Inside a steering block (brace depth, so nested blocks count): any
+                    // changed line steers, except the closing line of the block itself.
+                    if changed && !(depth == 1 && text.starts_with('}')) {
+                        return true;
+                    }
+                    depth = (depth + brace_delta(text)).max(0);
+                } else if [
                     "\"scripts\"",
                     "\"jest\"",
                     "\"eslintConfig\"",
@@ -211,13 +234,8 @@ fn manifest_steered(kind: Manifest, patch: &str) -> bool {
                     if changed {
                         return true;
                     }
-                    in_scripts = true;
-                } else if in_scripts && text.starts_with('}') {
-                    in_scripts = false;
+                    depth = brace_delta(text).max(1);
                 } else if changed {
-                    if in_scripts {
-                        return true;
-                    }
                     // `"test": "vitest"` with the block opener outside the hunk: any string value
                     // that does not look like a dependency version counts (fail closed).
                     if let Some((k, v)) = text.split_once("\":") {
