@@ -17,4 +17,4 @@ risk-check = {pr: int, head_sha: str, level: str, matches: [{rule: str, why: str
     requirement?: str,
     policy?: str, policy_source?: str, verdicts?: [str], autonomous_verdicts?: [str], quorum_verdicts?: [str],
     delegate_verdicts?: [str], delegate_blocked?: str | null, checks_skipped?: bool, dry_run?: bool, author_is_owner?: bool,
-    verdict_cleared_by?: str, owner_teams_unreadable?: [str]};
+    verdict_cleared_by?: str, owner_teams_unreadable?: [str], notice?: bool, stops?: [str], label?: str};

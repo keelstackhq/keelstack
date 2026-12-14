@@ -689,6 +689,32 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     apply_floor(&mut matches, &critical);
     let level = risk::level(&matches);
     let high = level == "high";
+    // D-033, read at base: a sensitive PR passes with a notice unless a hard stop (a secret value,
+    // an incomplete listing, R-prod-write, a base config that fails) or a halt sends it to the owner.
+    let unattended = high && unattended_at(gh, base)?;
+    let stops = if unattended {
+        risk::unattended_stops(&matches, &quorum_root)
+    } else {
+        Vec::new()
+    };
+    let mut halt_note: Option<&str> = None;
+    if unattended && stops.is_empty() {
+        match halt_reason(gh) {
+            Ok(None) => {}
+            Ok(Some((why, _))) => {
+                eprintln!("bosun: risk-check: bosun is halted ({why}): the owner approves");
+                halt_note = Some("bosun is halted");
+            }
+            Err(e) => {
+                eprintln!(
+                    "bosun: risk-check: cannot tell whether bosun is halted ({}): the owner approves",
+                    e.message
+                );
+                halt_note = Some("cannot tell whether bosun is halted");
+            }
+        }
+    }
+    let notice = unattended && stops.is_empty() && halt_note.is_none();
     let out_of_touch = out_of_touch(gh, ctx, &tasks, &pr_files, pull.changed_files);
 
     let warning = out_of_touch.as_deref().and_then(touch_warning);
@@ -754,7 +780,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
         );
     }
     let requirement = requirement(&matches);
-    let (mut bootstrap, policy_source) = if high && signed_ok {
+    let (mut bootstrap, policy_source) = if high && signed_ok && !notice {
         let excluded = bootstrap_excluded(&pr_files, &matches, &roots);
         let today = ctx.now.to_string();
         let pr = (&pr_files[..], &matches[..], requirement);
@@ -768,7 +794,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     let repo = ctx.repo.to_string();
     let linked = linked_issues_in(&pull.body, &repo);
     // D-017: the signature counts only with a clean verdict and a task the author leased.
-    let auto = if policy_source.is_some() && bootstrap.is_ok() {
+    let auto = if policy_source.is_some() && bootstrap.is_ok() && !notice {
         autonomous_inputs(gh, &pull, &repo)?
     } else {
         None
@@ -785,7 +811,6 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     }
     let autonomous = auto.is_some();
     // D-022: a halted bosun (or one that cannot tell) counts no signature.
-    let mut halt_note: Option<&str> = None;
     if quorum && bootstrap.is_ok() {
         match halt_reason(gh) {
             Ok(None) => {}
@@ -832,7 +857,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
         signer_on: signer_on(gh, base)?,
         plain_ok,
     };
-    let found = if high {
+    let found = if high && !notice {
         approval_on(gh, &need, head)?
     } else {
         Found::default()
@@ -840,7 +865,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     if let Some(why) = &found.delegate_blocked {
         eprintln!("bosun: risk-check: a delegate cannot approve: {why}");
     }
-    let passed_on_head = !high || found.passed();
+    let passed_on_head = !high || notice || found.passed();
     // An older head's approval carries over a clean merge of main (design §3 C7), judged by `need`.
     let carried = if passed_on_head {
         None
@@ -886,12 +911,26 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     let from: String = carried_from.iter().map(tag).collect();
     let description = match (&approved_by, high) {
         (_, false) => "normal risk".to_string(),
+        (_, _) if notice => format!(
+            "sensitive files touched, no approval needed (unattended, D-033): {}",
+            ids.join(", ")
+        ),
         (Some(who), _) => format!("high risk ({}), approved by {who}{from}", ids.join(", ")),
         (None, _) if by_verdicts => format!(
             "high risk ({}), approved by {}: {}",
             ids.join(", "),
             flow.verdicts_text(),
             verdicts.join(", ")
+        ),
+        (None, _) if unattended && halt_note.is_some() => format!(
+            "high risk, unattended (D-033): {}: {}",
+            halt_note.unwrap_or_default(),
+            ids.join(", ")
+        ),
+        (None, _) if !stops.is_empty() => format!(
+            "high risk, owner approval needed (unattended stop: {}): {}",
+            stops.join("; "),
+            ids.join(", ")
         ),
         (None, _) if halt_note.is_some() => format!(
             "high risk, quorum (D-022): {}, no signature counts: {}",
@@ -967,7 +1006,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
         Some(who) if high && passed_on_head && kind.is_some_and(|k| k.stands_for_owner(quorum)) => {
             Ok(Some(who.clone()))
         }
-        _ if high => Ok(None),
+        _ if high && !notice => Ok(None),
         _ => {
             let view = owner_view(gh, base)?;
             let by = approver(
@@ -995,6 +1034,11 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     }
     if w.checks_skipped() {
         data["checks_skipped"] = json!(true);
+    }
+    if unattended {
+        data["policy"] = json!("unattended");
+        data["notice"] = json!(notice);
+        data["stops"] = json!(stops);
     }
     if teams_unreadable {
         data["owner_teams_unreadable"] = json!(view.unreadable);
@@ -2168,7 +2212,6 @@ pub(crate) fn quorum_policy_at(gh: &dyn Github, base: &str) -> Result<bool> {
 
 /// Whether `[approvals] policy` at base is unattended (D-033); a config that is missing or does
 /// not parse reads as not unattended.
-#[expect(dead_code, reason = "judge reads it in UA/T3")]
 pub(crate) fn unattended_at(gh: &dyn Github, base: &str) -> Result<bool> {
     Ok(match gh.file_at(CONFIG_FILE, base)? {
         Some(t) => {
