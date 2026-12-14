@@ -2332,7 +2332,11 @@ mod tests {
         assert!(calls[1].line().contains("@keelstackhq/splice-"));
         // `npm view` runs outside the repo, like `npm pack`: both read the same registry config.
         let views: Vec<_> = calls.iter().map(|c| c.dir.clone()).collect();
-        assert!(views.iter().all(|d| d.as_deref().is_some_and(|d| d != Path::new("."))));
+        assert!(
+            views
+                .iter()
+                .all(|d| d.as_deref().is_some_and(|d| d != Path::new(".")))
+        );
         let none = crate::exec::FakeRunner::new().on(&["npm", "view"], Out::with(1, "", "E404"));
         assert!(npm::registry_pin(&none, "splice", "9.9.9").is_err());
     }
