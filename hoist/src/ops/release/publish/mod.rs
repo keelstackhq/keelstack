@@ -1,6 +1,6 @@
 //! `hoist release publish`: tag each pending package, publish its GitHub Release, then publish
-//! it to npm / crates.io and run its `on = "release"` deploys (spec §9.3–9.5). Exit 3 before the
-//! first write and for a failed API call; a failed write or verification is exit 1; human steps alone exit 2.
+//! it to npm / crates.io and run its `on = "release"` deploys (spec §9.3–9.5). Exit 3 for a failed API
+//! call before the first write that wrote something (steps found already done are no write); a failed write or verification is exit 1; human steps alone exit 2.
 
 use crate::auth::Secret;
 use crate::auth::github_token;

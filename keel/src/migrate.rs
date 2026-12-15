@@ -1941,9 +1941,10 @@ pub fn run(dir: &Path, args: &MigrateArgs, r: &dyn Runner) -> Result<MigrateRepo
             ));
         }
     };
+    // A crashed earlier run may have left it behind, or left it registered with its directory
+    // gone: remove either way (the error of an unregistered path is ignored).
+    let _ = gitc(&["worktree", "remove", "--force", &wt.display().to_string()]);
     if wt.exists() {
-        // A crashed earlier run left it behind.
-        let _ = gitc(&["worktree", "remove", "--force", &wt.display().to_string()]);
         let _ = std::fs::remove_dir_all(&wt);
     }
     let exists = gitc(&[

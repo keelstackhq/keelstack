@@ -164,7 +164,7 @@ fn run_step(
 }
 
 /// Every step in order; the first failure stops the run (exit 1), a package waiting on a
-/// person (first publish) does not. A failed API call exits 3. Then verify each step that ran; human steps alone exit 2.
+/// person (first publish) does not. A failed API call before the first write exits 3. Then verify each step that ran; human steps alone exit 2.
 pub(super) fn execute(
     c: &Clients,
     dir: &Path,
@@ -176,8 +176,10 @@ pub(super) fn execute(
     let mut humans = Vec::new();
     let mut done = Vec::new(); // (item index, job, step) to verify
     let mut failed = false;
-    // A failed API call (a read of the registry or GitHub) is exit 3, not a failed write (1).
+    // A failed API call (a read of the registry or GitHub) is exit 3, not a failed write (1):
+    // but only while nothing was written in this run (a step found already done is no write).
     let mut api_error = false;
+    let mut wrote = false;
     let mut pending_pkgs: Vec<String> = Vec::new();
     for job in jobs {
         let mut platform_pending = false;
@@ -201,7 +203,7 @@ pub(super) fn execute(
                 }
                 CrateWait::Failed(why) if !step.github() => {
                     failed = true;
-                    api_error = true;
+                    api_error = !wrote;
                     items.push(item(job, step, Action::Update, format!("failed: {why}")));
                     continue;
                 }
@@ -231,6 +233,7 @@ pub(super) fn execute(
             let mut warnings = Vec::new();
             match run_step(c, dir, repo, job, step, head, &mut warnings) {
                 Ok(Outcome::Done(why)) => {
+                    wrote |= !why.contains("already");
                     done.push((items.len(), job, step));
                     items.push(item(job, step, Action::Ok, why));
                 }
@@ -244,7 +247,7 @@ pub(super) fn execute(
                 }
                 Err(e) => {
                     failed = true;
-                    api_error = matches!(e, HoistError::Network(_));
+                    api_error = !wrote && matches!(e, HoistError::Network(_));
                     items.push(item(job, step, Action::Update, format!("failed: {e}")));
                 }
             }

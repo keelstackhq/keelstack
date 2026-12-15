@@ -1158,7 +1158,11 @@ fn fly_revoke(ctx: &Ctx, id: &str) -> Result<(), String> {
     // A token revoked by hand is already gone: not a failure (as a Cloudflare 404).
     let said = String::from_utf8_lossy(&out.stderr).to_lowercase()
         + &String::from_utf8_lossy(&out.stdout).to_lowercase();
-    if said.contains("not found") || said.contains("no such token") {
+    // Only a token-not-found line: other "not found" (an app, the fly binary's config) is a failure.
+    let gone = said
+        .lines()
+        .any(|l| (l.contains("token") && l.contains("not found")) || l.contains("no such token"));
+    if gone {
         return Ok(());
     }
     Err(format!("`fly tokens revoke` failed ({})", out.status))
