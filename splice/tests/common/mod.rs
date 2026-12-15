@@ -210,11 +210,37 @@ pub fn amend_tip(repo: &Path, tag: &str) {
     git(repo, date, &["tag", "-f", tag]);
 }
 
+/// Remove per-pid cache dirs left by earlier test runs. Only where `/proc` lists live pids, and
+/// never a dir whose pid is still alive (a parallel test binary).
+fn remove_stale_caches(base: &Path) {
+    if !Path::new("/proc/self").exists() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(base) else {
+        return;
+    };
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let Some(pid) = name
+            .to_str()
+            .and_then(|n| n.strip_prefix("splice-test-cache-"))
+            .and_then(|p| p.parse::<u32>().ok())
+        else {
+            continue;
+        };
+        if !Path::new("/proc").join(pid.to_string()).exists() {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+}
+
 /// The `splice` binary under test, with an isolated cache and git identity.
 pub fn splice_cmd() -> Command {
     let mut cmd = assert_cmd::cargo::cargo_bin_cmd!("splice");
-    let cache = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("splice-test-cache-{}", std::process::id()));
+    let base = PathBuf::from(env!("CARGO_TARGET_TMPDIR"));
+    static SWEEP: std::sync::Once = std::sync::Once::new();
+    SWEEP.call_once(|| remove_stale_caches(&base));
+    let cache = base.join(format!("splice-test-cache-{}", std::process::id()));
     cmd.env("SPLICE_CACHE_DIR", cache)
         .env("GIT_CONFIG_GLOBAL", empty_git_config())
         .env("GIT_CONFIG_NOSYSTEM", "1")

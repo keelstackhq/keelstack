@@ -127,7 +127,7 @@ const UNFINISHED: &str = "risk-check could not finish; fix the error and re-run 
 /// R-weaken evidence (spec §8): gate files compared at base and head, diffs, deleted or thinned
 /// tests. Deduplicated, in file order.
 /// Whether the plan file at `base` rates the task bound to issue `n` (a trusted `bind` record)
-/// `risk: high`. No bind: no. A bind whose plan is missing or unparsable at base: an error.
+/// `risk: high`. No bind (or only the pseudo-task `P`): no. A bind whose plan is missing or unparsable at base: an error.
 fn bound_task_is_high(gh: &dyn Github, n: u64, base: &str) -> Result<bool> {
     // A read error fails the check: never a silent "not high".
     for (_, r) in crate::cli::budget::binds_of(gh, n)? {
@@ -138,6 +138,10 @@ fn bound_task_is_high(gh: &dyn Github, n: u64, base: &str) -> Result<bool> {
             ..
         } = r
         {
+            // The pseudo-task P is a plan's own issue: it has no task entry, so normal risk.
+            if t == "P" {
+                continue;
+            }
             // The bind names this plan: if it cannot be read at the base, the task's risk is
             // unknown, and a plan an author deleted or broke must not read as "not high".
             let unknown = |why: &str| {

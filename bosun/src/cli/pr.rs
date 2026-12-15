@@ -716,7 +716,7 @@ pub fn run(dir: Option<&Path>, args: &PrArgs) -> CmdResult {
                 state = Some(State::Queued);
             }
             let note = format!(
-                "no auto-merge: PR #{pr} changes {} and the default branch's [merge] keep_commits_when_changed has {}, so the orchestrator merges it with a merge commit",
+                "no auto-merge: PR #{pr} changes {} and the default branch's [merge] keep_commits_when_changed has {}, so the orchestrator merges it with a merge commit (a child session runs `bosun handoff-pr {pr}` instead of `bosun merge`, which it cannot run)",
                 crate::core::text::inert(&path, 200),
                 crate::core::text::inert(&glob, 200)
             );

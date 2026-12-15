@@ -39,16 +39,22 @@ pub fn merge_budget(explicit: Option<&str>, ci: bool) -> u64 {
 
 /// The first path the PR changes (old or new name) that a `[merge] keep_commits_when_changed`
 /// glob of the default branch's config matches, as `(glob, path)`. Only the default branch's
-/// config counts, never the PR head's (a PR must not switch its own merge method); an absent or
-/// unreadable config has no rule.
+/// config counts, never the PR head's (a PR must not switch its own merge method); an absent
+/// config has no rule, an unparsable one is an error (fail closed).
 pub(crate) fn keep_commits_match(
     gh: &dyn Github,
     pr: u64,
 ) -> Result<Option<(String, String)>, BosunError> {
     let text = gh.file_at(CONFIG_FILE, &crate::app::default_ref(gh)?)?;
-    let Some(config) = text.and_then(|t| Config::parse(&t, CONFIG_FILE).ok()) else {
+    let Some(text) = text else {
         return Ok(None);
     };
+    let config = Config::parse(&text, CONFIG_FILE).map_err(|e| {
+        BosunError::error(
+            format!("the default branch's {CONFIG_FILE} does not parse, so the merge method is unknown: {e}"),
+            format!("fix {CONFIG_FILE} on the default branch, then run the command again"),
+        )
+    })?;
     let globs = parse_all(&config.merge.keep_commits_when_changed).unwrap_or_default();
     if globs.is_empty() {
         return Ok(None);

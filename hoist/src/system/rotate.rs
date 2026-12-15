@@ -7,7 +7,8 @@
 //! exit 1 and the old token is never revoked unless the new value is stored everywhere.
 //! A token value lives only in a `Secret`: never argv, stdout, stderr, JSON or a log.
 
-use super::stamp::{set_keys, write_atomic};
+use super::stamp::set_keys;
+use super::write_atomic;
 use super::{
     CredKind, Credential, FILE, Provider, Status, Storage, StorageKind, Strategy, SystemFile,
     add_duration, source_of,
@@ -581,7 +582,25 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
             }
         }
     }
-    if stamp_ok && !pending.is_empty() {
+    let old = old_id;
+    match prov.revoke(ctx, &old) {
+        Ok(()) => out.push(
+            tokens,
+            "api_token",
+            &c.id,
+            Action::Ok,
+            format!("revoked {old}"),
+        ),
+        Err(why) => {
+            // The stamp moved provider_ref to the new token: record the old live one, so the
+            // next rotation revokes it.
+            if stamp_ok && Some(old.as_str()) != new.id.as_deref() {
+                still.push(&old);
+            }
+            out.manual_revoke(tokens, "token", &old, &why, &url);
+        }
+    }
+    if stamp_ok && (!pending.is_empty() || !still.is_empty()) {
         let left = (!still.is_empty()).then(|| still.join(" "));
         let recorded = std::fs::read_to_string(ctx.path)
             .map_err(|e| HoistError::Io(format!("cannot read: {e}")))
@@ -603,17 +622,6 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
             );
             out.r.exit_code = 1;
         }
-    }
-    let old = old_id;
-    match prov.revoke(ctx, &old) {
-        Ok(()) => out.push(
-            tokens,
-            "api_token",
-            &c.id,
-            Action::Ok,
-            format!("revoked {old}"),
-        ),
-        Err(why) => out.manual_revoke(tokens, "token", &old, &why, &url),
     }
     if new.id.is_none() {
         out.push(
@@ -1140,17 +1148,20 @@ fn cf_revoke(http: &Http, base: &str, id: &str) -> Result<(), HttpError> {
 }
 
 fn fly_revoke(ctx: &Ctx, id: &str) -> Result<(), String> {
-    let status = fly_command(&["tokens", "revoke", id], ctx.dir)
+    let out = fly_command(&["tokens", "revoke", id], ctx.dir)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
+        .output()
         .map_err(|e| format!("could not run `fly tokens revoke`: {e}"))?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(format!("`fly tokens revoke` failed ({status})"))
+    if out.status.success() {
+        return Ok(());
     }
+    // A token revoked by hand is already gone: not a failure (as a Cloudflare 404).
+    let said = String::from_utf8_lossy(&out.stderr).to_lowercase()
+        + &String::from_utf8_lossy(&out.stdout).to_lowercase();
+    if said.contains("not found") || said.contains("no such token") {
+        return Ok(());
+    }
+    Err(format!("`fly tokens revoke` failed ({})", out.status))
 }
 
 #[cfg(test)]

@@ -19,6 +19,8 @@ const SCRIPT: &str = "docs/setup-script.sh";
 /// The monorepo keeps the setup script under `bosun/`; used when `docs/setup-script.sh` is absent.
 const MONO_SCRIPT: &str = "bosun/docs/setup-script.sh";
 const TEMPLATE: &str = "channel/pieces/core/files/docs/setup-script.sh.jinja";
+/// The monorepo keeps the channel under `bosun/`; used when the root `TEMPLATE` is absent.
+const MONO_TEMPLATE: &str = "bosun/channel/pieces/core/files/docs/setup-script.sh.jinja";
 const VERSION_FILE: &str = ".bosun/version";
 const CHANNEL: &str = ".splice/channels/bosun.toml";
 const BRANCH: &str = "bosun/pin";
@@ -29,6 +31,15 @@ fn script_rel(root: &Path) -> &'static str {
         MONO_SCRIPT
     } else {
         SCRIPT
+    }
+}
+
+/// The setup-script template of `root`: the root channel path, else the monorepo's `bosun/channel/...`.
+fn template_rel(root: &Path) -> &'static str {
+    if !root.join(TEMPLATE).exists() && root.join(MONO_TEMPLATE).exists() {
+        MONO_TEMPLATE
+    } else {
+        TEMPLATE
     }
 }
 
@@ -349,7 +360,7 @@ pub fn run(dir: Option<&Path>, a: &PinArgs) -> CmdResult {
     };
 
     // Verify and rewrite in memory; write only when everything passed.
-    let tpl_path = root.join(TEMPLATE);
+    let tpl_path = root.join(template_rel(&root));
     let mut tpl = match std::fs::read_to_string(&tpl_path) {
         Ok(t) => Some(t),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
@@ -392,13 +403,13 @@ pub fn run(dir: Option<&Path>, a: &PinArgs) -> CmdResult {
         if *t == "bosun" {
             version_new = Some(format!("{}\n", m.version));
         } else if let Some(text) = &tpl {
-            tpl = Some(edit(text, TEMPLATE)?);
+            tpl = Some(edit(text, template_rel(&root))?);
         }
     }
     let mut files = Vec::new();
     let mut outs = vec![
         (script_rel(&root), Some(script_new)),
-        (TEMPLATE, tpl.filter(|_| !latest.is_empty())),
+        (template_rel(&root), tpl.filter(|_| !latest.is_empty())),
     ];
     if root.join(VERSION_FILE).exists() {
         outs.push((VERSION_FILE, version_new));

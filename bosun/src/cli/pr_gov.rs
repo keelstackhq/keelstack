@@ -182,7 +182,7 @@ pub(crate) fn queue(app: &App, mut pull: Pull, base: &str, rerun: &str, ready: b
     // `bosun merge`, which picks a merge commit.
     if let Some((glob, path)) = super::merge::keep_commits_match(gh, n)? {
         let note = format!(
-            "no auto-merge: PR #{n} changes {} and the default branch's [merge] keep_commits_when_changed has {}, so the orchestrator merges it with a merge commit",
+            "no auto-merge: PR #{n} changes {} and the default branch's [merge] keep_commits_when_changed has {}, so the orchestrator merges it with a merge commit (a child session runs `bosun handoff-pr {n}` instead of `bosun merge`, which it cannot run)",
             crate::core::text::inert(&path, 200),
             crate::core::text::inert(&glob, 200)
         );

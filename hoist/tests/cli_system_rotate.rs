@@ -1341,6 +1341,37 @@ fn fly_rerun_revokes_the_pending_token_while_it_is_still_recorded() {
 }
 
 #[test]
+fn an_old_token_that_cannot_be_revoked_is_recorded_in_pending_ref() {
+    let run = fly_case_with(
+        &fly_cred_pending(""),
+        r#""tokens revoke") if [ "$3" = old-id ]; then exit 1; fi;;"#,
+        200,
+        1,
+    );
+    assert!(
+        run.after.contains(r#"pending_ref = "old-id""#),
+        "{}",
+        run.after
+    );
+    assert!(
+        run.after.contains("provider_ref = \"token id new-fly-id\""),
+        "{}",
+        run.after
+    );
+}
+
+#[test]
+fn a_pending_token_already_revoked_by_hand_is_dropped() {
+    let run = fly_case_with(
+        &fly_cred_pending("tok-p"),
+        r#""tokens revoke") if [ "$3" = tok-p ]; then echo 'Error: token not found' >&2; exit 1; fi;;"#,
+        200,
+        0,
+    );
+    assert!(!run.after.contains("pending_ref"), "{}", run.after);
+}
+
+#[test]
 fn a_pending_token_that_cannot_be_revoked_stays_in_pending_ref() {
     let run = fly_case_with(
         &fly_cred_pending("tok-p tok-q"),

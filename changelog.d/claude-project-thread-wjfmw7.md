@@ -1,0 +1,1 @@
+- hoist: `release check` reports a workspace ahead of the registry as pending, `publish` exits 3 on registry read errors and on an all-unknown dry run, `system rotate` records a failed old-token revoke in pending_ref and treats a Fly not-found as revoked; yanked-pins check retries 429/5xx; site service count is generated.

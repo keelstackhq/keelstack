@@ -1171,8 +1171,9 @@ credentials: `npm` and `cargo` use their own login state, and their output goes 
 Read-only, GET requests only. For every registry package (the §9.6 set: model packages, launcher
 platform packages, `[registry.*]` entries) it reads the registry anonymously and reports
 `release/registry` `<name>@<version>`: `ok` when that version is on the registry ("on npm at X
-(newest Y)"), `update` when the package exists but not at the workspace version (the release
-workflow publishes it; exit 1), `pending` when the package is not on the registry at all (the
+(newest Y)"), `pending` when the package exists but the workspace is ahead of the registry (a release is
+pending; the release workflow publishes it; exit 2), `drift` when the registry is newer than the
+workspace version (exit 1), `pending` also when the package is not on the registry at all (the
 `first-publish:<name>` human step, "run `hoist release bootstrap`"; exit 2), `unknown` when the
 registry cannot be read (when every package is `unknown`, nothing was checked: exit 3). Existing packages also get a `release/trusted_publisher` item,
 `unknown`: npm lists them only with a login (`npm trust list <pkg>`) and crates.io has no API

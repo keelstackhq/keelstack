@@ -218,21 +218,21 @@ export interface FeatureBlock {
   link: string;
   href: string;
 }
+const controlPlaneItems: FeatureBlock["items"] = [
+  { label: "code", title: "GitHub", text: "Org, apps, repos and environments." },
+  { label: "dns and pages", title: "Cloudflare", text: "DNS records and Pages domains." },
+  { label: "registry", title: "npm", text: "Scope, packages and trusted publishers." },
+  { label: "registry", title: "crates.io", text: "Crate owners and trusted publishers." },
+  {
+    label: "search",
+    title: "Google Search Console",
+    text: "Property, sitemaps and a small bridge Worker.",
+  },
+  { label: "apps", title: "Fly.io", text: "Apps, regions and certificates." },
+];
 export const controlPlane: FeatureBlock = {
-  intro:
-    "hoist reads one org.toml and checks or provisions the six services your org runs on. Nothing else is in scope.",
-  items: [
-    { label: "code", title: "GitHub", text: "Org, apps, repos and environments." },
-    { label: "dns and pages", title: "Cloudflare", text: "DNS records and Pages domains." },
-    { label: "registry", title: "npm", text: "Scope, packages and trusted publishers." },
-    { label: "registry", title: "crates.io", text: "Crate owners and trusted publishers." },
-    {
-      label: "search",
-      title: "Google Search Console",
-      text: "Property, sitemaps and a small bridge Worker.",
-    },
-    { label: "apps", title: "Fly.io", text: "Apps, regions and certificates." },
-  ],
+  intro: `hoist reads one org.toml and checks or provisions the ${(NUMBER_WORDS[controlPlaneItems.length] ?? String(controlPlaneItems.length)).toLowerCase()} services your org runs on. Nothing else is in scope.`,
+  items: controlPlaneItems,
   commands: [
     { label: "check", cmd: "hoist org check" },
     ...(released

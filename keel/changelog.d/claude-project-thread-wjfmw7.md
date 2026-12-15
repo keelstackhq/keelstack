@@ -1,0 +1,1 @@
+- keel up/migrate: a failed PR lookup reuses the open settings branch, `migrate --finish` failures show bosun's message and fix, only keel's own worktree is removed (no repo-wide `git worktree prune`), and the migrate lock file is no longer truncated.

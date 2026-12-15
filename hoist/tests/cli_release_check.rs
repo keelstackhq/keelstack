@@ -81,7 +81,7 @@ fn published_at_the_workspace_version_is_ok_and_trust_is_unknown() {
 }
 
 #[test]
-fn behind_is_update_and_missing_is_pending() {
+fn workspace_ahead_is_pending_and_missing_is_pending() {
     let (o, _api, v) = run(&[
         (
             "GET /@acme%2Flib",
@@ -93,9 +93,9 @@ fn behind_is_update_and_missing_is_pending() {
         ("GET /api/v1/crates/tool", 404, "", &[]),
         ("GET /api/v1/crates/tool/0.3.0", 404, "", &[]),
     ]);
-    assert_eq!(o.status.code(), Some(1), "{v:#}");
+    assert_eq!(o.status.code(), Some(2), "{v:#}");
     let behind = item(&v, "registry", "@acme/lib@1.0.0");
-    assert_eq!(behind["action"], "update");
+    assert_eq!(behind["action"], "pending");
     assert!(
         behind["reason"]
             .as_str()
