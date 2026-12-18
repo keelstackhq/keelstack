@@ -4,6 +4,8 @@ All notable changes to bosun. The format follows [Keep a Changelog](https://keep
 
 ## Unreleased
 
+## 0.29.0 (2026-12-18)
+
 ## 0.28.0 (2026-12-14)
 
 - Follow-ups: ci-ok tracks brace depth in package.json steering blocks; `followups add` keeps its added count on retry.

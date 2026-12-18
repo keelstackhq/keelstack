@@ -1,1 +1,0 @@
-- hull: `rust-service`, `postgres` and `fly` pieces for the pnpm template (axum service next to `preact-app`, sqlx migrations with a database per test and a CI Postgres service container, Fly production/staging config deployed without a token in GitHub), plus the `service` combo.
