@@ -220,12 +220,13 @@ async fn upload_inner(config: &S3Config, file: &Path) -> Result<(), String> {
 
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    let tls =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
-            .with_safe_default_protocol_versions()
-            .map_err(|e| format!("tls setup failed: {e}"))?
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let tls = ClientConfig::builder_with_provider(Arc::new(
+        rustls::crypto::aws_lc_rs::default_provider(),
+    ))
+    .with_safe_default_protocol_versions()
+    .map_err(|e| format!("tls setup failed: {e}"))?
+    .with_root_certificates(roots)
+    .with_no_client_auth();
     let tcp = TcpStream::connect((host, 443))
         .await
         .map_err(|e| format!("cannot connect to {host}: {e}"))?;
