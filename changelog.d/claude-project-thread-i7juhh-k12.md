@@ -1,0 +1,1 @@
+- hull: `specs` piece for spec-driven feature parity across web, mobile and desktop (one spec per feature with Gherkin acceptance criteria, tests tagged with AC ids, JUnit-based `scripts/spec-parity.mjs check|matrix|drift`, OpenAPI/AsyncAPI drift check that accepts generated contracts, CI step), plus decision D-034.

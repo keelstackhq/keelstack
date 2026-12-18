@@ -1,0 +1,19 @@
+# Spec-driven parity (docs/specs.md). Platforms are the [platforms.<name>] tables below; every
+# feature spec needs a status for each. `reports` are JUnit XML files your test runs write.
+spec = 1
+{% if "preact-app" in pieces %}
+[platforms.web]
+reports = ["specs/reports/web.xml"]
+{% endif %}{% if "expo-app" in pieces %}
+[platforms.mobile]
+reports = ["specs/reports/mobile.xml"]
+{% endif %}{% if "tauri-app" in pieces %}
+[platforms.desktop]
+reports = ["specs/reports/desktop.xml"]
+{% endif %}
+# API contract (OpenAPI 3.1 / AsyncAPI 3). `generate` rebuilds the listed files from code (or from
+# the contract, for generated types); `node scripts/spec-parity.mjs drift` fails when they differ.
+# Delete the section when there is no API contract.
+# [contract]
+# generate = "cargo run -p api --bin gen-contract"
+# files = ["contracts/openapi.yaml", "contracts/asyncapi.yaml"]
