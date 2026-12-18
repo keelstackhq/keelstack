@@ -317,6 +317,19 @@ written through). Exit codes: 0 ok, 1 drift (or stale `SYSTEM.md`, failed rotati
 rotation due or human steps, 3 usage or config error. Format: spec section 17; schema:
 `schema/system.schema.json`.
 
+## Fleet rollout (`hoist fleet`)
+
+`hoist fleet plan|rollout --digest sha256:<64 hex> [--file PATH]` rolls one image digest over the
+cells of `cells.toml` (JSON Schema `schema/cells.schema.json`, example `examples/cells.toml`),
+wave by wave (default `staging, trial, shared, dedicated`). Each cell is health-gated (GET its
+`health_url` until 2xx, optionally with the digest in the body); the first failure stops the
+rollout and rolls that cell back to its previous image (`--rollback-wave` also the healthy cells
+of its wave); later cells are untouched, exit 1. `plan` runs nothing. Drivers: `fly`
+(`fly deploy --image <image>@<digest> --app APP -c CONFIG`; previous image from `fly releases`) and
+`command` (your own `deploy`, `rollback` and `current` argument lists with `{image}` `{digest}`
+`{cell}` `{previous}`), so ECS, Cloud Run, k8s or anything else work. Secrets are never in the
+file; commands run with your environment (`sops exec-env`). Spec §18.
+
 ## Apply
 
 `hoist apply [--yes] [--prune] [--area ...]` plans, writes, then verifies like `check`.

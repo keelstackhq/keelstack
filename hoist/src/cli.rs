@@ -49,6 +49,32 @@ pub enum OrgCommand {
     },
 }
 
+/// `hoist fleet` (spec §18): roll one image digest over the cells of `cells.toml`.
+#[derive(Debug, Subcommand)]
+pub enum FleetCommand {
+    /// Dry run: validate cells.toml and list the waves and commands; runs nothing
+    Plan {
+        /// The image digest, `sha256:<64 hex>`
+        #[arg(long, value_name = "sha256:...")]
+        digest: String,
+        /// The cells file (default: cells.toml in -C DIR)
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+    },
+    /// Deploy the digest wave by wave; health-gate each cell; stop and roll back on the first failure
+    Rollout {
+        /// The image digest, `sha256:<64 hex>`
+        #[arg(long, value_name = "sha256:...")]
+        digest: String,
+        /// The cells file (default: cells.toml in -C DIR)
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// On failure also roll back the healthy cells of the failed cell's wave
+        #[arg(long)]
+        rollback_wave: bool,
+    },
+}
+
 /// `hoist system` (spec §17): system.toml, the repo's external systems and credentials.
 #[derive(Debug, Subcommand)]
 pub enum SystemCommand {
@@ -226,6 +252,11 @@ pub enum Command {
     Org {
         #[command(subcommand)]
         command: OrgCommand,
+    },
+    /// Roll one image digest over the fleet's cells wave by wave (cells.toml)
+    Fleet {
+        #[command(subcommand)]
+        command: FleetCommand,
     },
     /// Describe the repo's external systems and credentials (system.toml; never values)
     System {
@@ -464,6 +495,12 @@ impl Command {
             Command::Org {
                 command: OrgCommand::Apply { .. },
             } => "org apply",
+            Command::Fleet {
+                command: FleetCommand::Plan { .. },
+            } => "fleet plan",
+            Command::Fleet {
+                command: FleetCommand::Rollout { .. },
+            } => "fleet rollout",
             Command::System {
                 command: SystemCommand::Init { .. },
             } => "system init",

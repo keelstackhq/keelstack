@@ -2188,3 +2188,59 @@ the next `hoist secrets rotate ID` revokes them; revoke them by hand and remove 
 re-validates the file and writes `system.toml` (or `--file PATH`, relative to `-C`) (no HTTP, never commits). Item
 `system/stamp/ID` (`update`, or `ok` when nothing changed); exit 0; unknown id or bad date exit 3
 with nothing written.
+
+## 18. Fleet rollout (`cells.toml`, `hoist fleet`)
+
+keelstack K9 (CompanyOS plan §2.6): one image, many cells. `hoist fleet` rolls ONE image digest
+over the cells listed in `cells.toml` (repo root, or `--file PATH`), wave by wave, health-gated.
+Provider-neutral: the cell's `driver` says how to deploy; the engine is the same.
+
+### 18.1 CLI
+
+```
+hoist fleet plan    --digest sha256:<64 hex> [--file PATH]
+hoist fleet rollout --digest sha256:<64 hex> [--file PATH] [--rollback-wave]
+```
+
+- `plan` is a dry run: parses and validates the file, runs no subprocess and sends no HTTP;
+  one item per cell, in rollout order, `update`, reason = the deploy command and the health gate.
+  Exit 0 (3 on a bad file or digest).
+- `rollout` runs the cells. Per cell: learn the previous image, deploy, health-gate. Items
+  `fleet/cell/NAME`: `ok` (deployed, `verify` = the gate), `drift` (failed; the reason says
+  what failed and what the rollback did), `pending` (not started: an earlier cell failed).
+  With `--rollback-wave` the healthy cells of the failed cell's wave are rolled back too and
+  reported `drift`. Exit 0 all healthy; 1 on the first failure (the rest is untouched; cells of
+  earlier waves keep the new digest, they were healthy). Running the same command again after
+  the fix is safe: deploying a digest a cell already runs is a no-op for the drivers.
+- Stdout stays one report object; the deploy commands' own output goes to stderr.
+
+### 18.2 `cells.toml`
+
+JSON Schema `hoist/schema/cells.schema.json`; unknown keys, a missing driver table, an unknown
+wave, a duplicate name, or an unknown placeholder exit 3 naming the file and key. Example:
+`hoist/examples/cells.toml`.
+
+- `version = 1`; `image` (registry path, no tag; `{image}` = `<image>@<digest>`, required by `fly`);
+  `waves` (order; default `staging, trial, shared, dedicated`).
+- `[[cell]]`: `name`, `wave`, `driver` (`fly|command`), `health_url` (http/https),
+  optional `health_contains` (body must contain it; `{digest}`, `{cell}` replaced; absent: any
+  2xx), `health_timeout_secs` (300), `health_interval_secs` (5).
+- `driver = "fly"`, `[cell.fly]` `app`, `config`: deploys with `fly deploy --image <image> --app APP
+  [-c CONFIG]` (`HOIST_FLY` overrides the program; the config's `release_command` runs the
+  migrations). Previous image: `ImageRef` of the newest entry of `fly releases --app APP --image --json`.
+- `driver = "command"`, `[cell.command]` `deploy`, `rollback`, optional `current`: argument lists
+  (never a shell string; use `["sh","-c",...]` on purpose). Placeholders `{image}`, `{digest}`,
+  `{cell}`; in `rollback` `{image}` and `{previous}` are the previous image. `current` prints the
+  running image (last non-empty stdout line); `{previous}` needs it. Without `current` the
+  rollback runs with an empty previous (e.g. `kubectl rollout undo`). This covers AWS ECS, Cloud
+  Run, k8s or anything with a CLI.
+
+### 18.3 Rules
+
+- Order: waves as listed, file order inside a wave; cells in a wave run one after another.
+- Health gate: GET `health_url` every interval until 2xx (and `health_contains`), else fail after
+  the timeout. Anonymous GET, body read up to 64 KiB, never printed.
+- First failure (deploy exit != 0, gate timeout, or previous image unknown, which deploys
+  nothing): stop, roll the failed cell back to its previous image and gate it for 2xx, skip the rest.
+- Secrets: never in `cells.toml`, never printed. Subprocesses inherit the caller's environment
+  (locally through `sops exec-env`, D-032); no GitHub environment secrets are used.

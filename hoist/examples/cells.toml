@@ -1,0 +1,38 @@
+# Fleet rollout: `hoist fleet plan --digest sha256:...` then `hoist fleet rollout --digest ...`.
+# Cells roll out wave by wave (order below), file order inside a wave. No secrets in this file:
+# deploy commands read credentials from the caller's environment (sops exec-env, D-032).
+version = 1
+image = "registry.fly.io/companyos"                 # {image} = <image>@<digest>
+waves = ["staging", "trial", "shared", "dedicated"] # the default order
+
+[[cell]]
+name = "staging"
+wave = "staging"
+driver = "fly"
+health_url = "https://companyos-staging.fly.dev/healthz"
+health_contains = "{digest}"      # /healthz reports the running image digest
+[cell.fly]
+app = "companyos-staging"
+config = "deploy/fly/staging.toml"  # its release_command runs the migrations
+
+[[cell]]
+name = "trial"
+wave = "trial"
+driver = "fly"
+health_url = "https://trial.example.com/healthz"
+health_contains = "{digest}"
+[cell.fly]
+app = "companyos-trial"
+config = "deploy/fly/trial.toml"
+
+# Any other platform: argument lists (no shell), placeholders {image} {digest} {cell}.
+[[cell]]
+name = "acme-aws"
+wave = "dedicated"
+driver = "command"
+health_url = "https://acme.example.com/healthz"
+health_timeout_secs = 600
+[cell.command]
+deploy = ["deploy/aws/roll.sh", "{cell}", "{image}"]
+rollback = ["deploy/aws/roll.sh", "{cell}", "{previous}"]   # {image} is the previous image here too
+current = ["deploy/aws/current.sh", "{cell}"]               # prints the running image

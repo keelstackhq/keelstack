@@ -14,6 +14,7 @@ pub mod diff;
 pub mod diff_release;
 pub mod dns;
 pub mod error;
+pub mod fleet;
 pub mod fly;
 pub mod github;
 pub mod github_write;
@@ -126,6 +127,38 @@ pub fn run(cli: Cli) -> Result<Report, HoistError> {
             cli.verbose,
         ),
         Command::Org { ref command } => org::run(&dir, command, cli.verbose),
+        Command::Fleet {
+            command:
+                cli::FleetCommand::Plan {
+                    ref digest,
+                    ref file,
+                },
+        } => fleet::run::plan(
+            &dir,
+            &fleet::run::Args {
+                digest,
+                file: file.as_deref(),
+                rollback_wave: false,
+            },
+            &fly::fly_program(),
+        ),
+        Command::Fleet {
+            command:
+                cli::FleetCommand::Rollout {
+                    ref digest,
+                    ref file,
+                    rollback_wave,
+                },
+        } => fleet::run::run_rollout(
+            &dir,
+            &fleet::run::Args {
+                digest,
+                file: file.as_deref(),
+                rollback_wave,
+            },
+            &fleet::run::SystemHost,
+            &fly::fly_program(),
+        ),
         Command::System {
             command: cli::SystemCommand::Init { print },
         } => system::init::system_init(&dir, print),

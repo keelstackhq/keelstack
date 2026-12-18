@@ -154,7 +154,10 @@ fn command_name(args: &[String]) -> String {
                 break;
             }
             words.push(a);
-            let group = matches!(words[0], "auth" | "release" | "secrets" | "org" | "system");
+            let group = matches!(
+                words[0],
+                "auth" | "release" | "secrets" | "org" | "system" | "fleet"
+            );
             if words.len() == 2 || !group {
                 break;
             }
@@ -163,7 +166,7 @@ fn command_name(args: &[String]) -> String {
     words.join(" ")
 }
 
-const KNOWN: [&str; 11] = [
+const KNOWN: [&str; 12] = [
     "explain", "plan", "apply", "check", "import", "init", "auth", "release", "secrets", "org",
-    "system",
+    "system", "fleet",
 ];
