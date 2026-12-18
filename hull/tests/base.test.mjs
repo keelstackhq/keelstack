@@ -41,6 +41,8 @@ test("catalog pins exact versions from the spec", async () => {
   assert.equal(ws.minimumReleaseAge, 4320);
   // Young pins go here as exact name@version entries (never ranges), dropped once 3 days old.
   for (const e of ws.minimumReleaseAgeExclude ?? []) assert.match(e, /^.+@\d+\.\d+\.\d+$/, e);
+  const young = ws.minimumReleaseAgeExclude ?? [];
+  assert.equal(new Set(young).size, young.length, "each young pin listed once");
   assert.deepEqual(ws.allowBuilds, {
     "@parcel/watcher": false, // expo's file watcher ships prebuilt binaries; no install script
     esbuild: true,
