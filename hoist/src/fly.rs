@@ -98,6 +98,7 @@ mod tests {
     use super::*;
     use std::ffi::OsString;
 
+    #[cfg(unix)]
     fn child_env(parent: &[(&str, &str)]) -> Vec<String> {
         let parent: Vec<(OsString, OsString)> =
             parent.iter().map(|(k, v)| (k.into(), v.into())).collect();
@@ -113,6 +114,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn fly_sees_only_the_allowlist_and_its_own_token() {
         let env = child_env(&[
             ("PATH", "/usr/bin:/bin"),
@@ -141,6 +143,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn fly_keeps_its_config_dir() {
         let env = child_env(&[("FLY_CONFIG_DIR", "/cfg/fly"), ("XDG_CONFIG_HOME", "/cfg")]);
         assert_eq!(env, ["FLY_CONFIG_DIR=/cfg/fly", "XDG_CONFIG_HOME=/cfg"]);
@@ -166,6 +169,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(unix)]
     fn a_callers_token_replaces_the_operators() {
         let parent: Vec<(OsString, OsString)> = vec![("FLY_API_TOKEN".into(), "fly-op".into())];
         let out = command("/usr/bin/env", &[], Path::new("."), parent)

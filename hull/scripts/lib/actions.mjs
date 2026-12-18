@@ -80,6 +80,9 @@ export async function sourceFiles() {
   return files.sort();
 }
 
+/** Temp roots made by renderedFiles(); one exit listener removes them all. */
+const ownRoots = [];
+
 /**
  * Render every combo; returns [{ label, dir, files }] with the rendered workflow/action files.
  * With `root` the combos render under it and the caller removes it; without, a temp root is made
@@ -92,7 +95,11 @@ export async function renderedFiles(combos = loadCombos().combos, root) {
   const out = [];
   if (root === undefined) {
     const own = mkdtempSync(join(tmpdir(), "hull-pins-"));
-    process.on("exit", () => rmSync(own, { recursive: true, force: true }));
+    ownRoots.push(own);
+    if (ownRoots.length === 1)
+      process.on("exit", () => {
+        for (const d of ownRoots) rmSync(d, { recursive: true, force: true });
+      });
     root = own;
   }
   for (const c of combos) {

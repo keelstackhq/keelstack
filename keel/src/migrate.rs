@@ -1912,7 +1912,14 @@ pub fn run(dir: &Path, args: &MigrateArgs, r: &dyn Runner) -> Result<MigrateRepo
     // One run per target at a time: a second would remove the first's worktree. The advisory
     // lock goes with the process, so a crashed run never blocks the next one.
     let lock_path = keel_dir.join(format!("migrate-v{target}.lock"));
-    let _lock = match std::fs::File::create(&lock_path) {
+    // Not truncated (`File::create` would): on Windows truncating a file another run has locked
+    // fails. An open error means the lock is held or unusable: refuse rather than run unguarded.
+    let opened = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .write(true)
+        .open(&lock_path);
+    let _lock = match opened {
         Ok(f) => match f.try_lock() {
             Ok(()) => Some(f),
             Err(std::fs::TryLockError::WouldBlock) => {
@@ -1924,14 +1931,22 @@ pub fn run(dir: &Path, args: &MigrateArgs, r: &dyn Runner) -> Result<MigrateRepo
             // A filesystem without locks: carry on unguarded rather than refuse.
             Err(_) => None,
         },
-        Err(_) => None,
+        Err(e) => {
+            return Err(env_err(
+                format!(
+                    "cannot open the migrate lock {}: {e}; another `keel migrate --to {target}` may be running",
+                    lock_path.display()
+                ),
+                "wait for it to finish, then rerun",
+            ));
+        }
     };
+    // A crashed earlier run may have left it behind, or left it registered with its directory
+    // gone: remove either way (the error of an unregistered path is ignored).
+    let _ = gitc(&["worktree", "remove", "--force", &wt.display().to_string()]);
     if wt.exists() {
-        // A crashed earlier run left it behind.
-        let _ = gitc(&["worktree", "remove", "--force", &wt.display().to_string()]);
         let _ = std::fs::remove_dir_all(&wt);
     }
-    let _ = gitc(&["worktree", "prune"]);
     let exists = gitc(&[
         "rev-parse",
         "--verify",
@@ -1987,7 +2002,6 @@ pub fn run(dir: &Path, args: &MigrateArgs, r: &dyn Runner) -> Result<MigrateRepo
     // Always: the worktree goes; a branch keel created for nothing goes with it.
     let _ = gitc(&["worktree", "remove", "--force", &wts]);
     let _ = std::fs::remove_dir_all(&wt);
-    let _ = gitc(&["worktree", "prune"]);
     if created && report.as_ref().map_or(true, |r| r.branch.is_none()) {
         let _ = gitc(&["branch", "-D", &branch]);
     }

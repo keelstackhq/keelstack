@@ -44,7 +44,8 @@ new=9.8.7
 # Seed an Unreleased entry in hoard's copy: right after a release the real one is empty.
 awk '{ print } $0 == "## Unreleased" && !d { print ""; print "- Test: seeded unreleased entry."; d = 1 }' \
   "$copy/hoard/CHANGELOG.md" >"$tmp/hoard-cl" && cat "$tmp/hoard-cl" >"$copy/hoard/CHANGELOG.md"
-snapshot() { (cd "$1" && find . -type f -not -path './target/*' -not -path '*/node_modules/*' -print0 | LC_ALL=C sort -z | xargs -0 sha256sum); }
+if command -v sha256sum >/dev/null 2>&1; then SHA=(sha256sum); else SHA=(shasum -a 256); fi
+snapshot() { (cd "$1" && find . -type f -not -path './target/*' -not -path '*/node_modules/*' -print0 | LC_ALL=C sort -z | xargs -0 "${SHA[@]}"); }
 snapshot "$copy" >"$tmp/before.sum"
 
 # --- bad versions fail and change nothing ------------------------------------------------------
@@ -157,7 +158,7 @@ else
   fail "hull/docs/adopt.md does not pin v$new"
 fi
 if [ -f hull/template/pieces/base/files/scripts/ready.mjs ]; then
-  want=$(sha256sum hull/template/pieces/base/files/scripts/ready.mjs | cut -d' ' -f1)
+  want=$("${SHA[@]}" hull/template/pieces/base/files/scripts/ready.mjs | cut -d' ' -f1)
   if grep -q "^echo \"$want  /tmp/assess.mjs\"" hull/docs/adopt.md; then
     ok "hull adopt.md sha256 is ready.mjs's"
   else

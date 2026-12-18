@@ -624,7 +624,11 @@ fn highest_severity(out: &str) -> &'static str {
         .to_lowercase();
     ["critical", "high", "moderate", "medium", "low"]
         .into_iter()
-        .find(|s| scope.contains(s))
+        .find(|s| {
+            scope
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .any(|w| w == *s)
+        })
         .unwrap_or("unknown")
 }
 
@@ -639,6 +643,8 @@ mod tests {
         assert_eq!(highest_severity(o), "high");
         assert_eq!(advisory_count("boom"), 1);
         assert_eq!(highest_severity("boom"), "unknown");
+        assert_eq!(highest_severity("allow below"), "unknown");
+        assert_eq!(highest_severity("1 Low."), "low");
     }
 
     #[test]
