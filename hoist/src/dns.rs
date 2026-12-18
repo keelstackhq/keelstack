@@ -17,6 +17,9 @@ pub const SOURCE: &str = "hoist.toml:cloudflare.dns";
 const DASHBOARD: &str = "https://dash.cloudflare.com/";
 const SPF: &str = "v=spf1 -all";
 const DMARC: &str = "v=DMARC1; p=reject";
+/// The Transform Rule hoist owns in the zone's `http_request_late_transform` entrypoint.
+pub const LOCK_DESC: &str = "hoist: origin lock";
+const LOCK_PHASE: &str = "http_request_late_transform";
 
 /// `targets`: a list of IP addresses, or the string `"fly"`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -39,16 +42,70 @@ pub struct DnsCfg {
     pub proxied: Option<bool>,
     #[serde(default)]
     pub no_mail: bool,
+    /// With `proxied = true`: the request header Cloudflare sets on every request to `host`
+    /// (a Transform Rule), so the app can refuse traffic that did not come through Cloudflare.
+    #[serde(default)]
+    pub origin_lock_header: Option<String>,
+    /// With `origin_lock_header`: the NAME of the env var that holds the header value (from
+    /// sops, e.g. `sops exec-env`). The value is never in hoist.toml, a report or a log.
+    #[serde(default)]
+    pub origin_lock_env: Option<String>,
+}
+
+impl DnsCfg {
+    fn is_proxied(&self) -> bool {
+        self.proxied == Some(true)
+    }
+
+    fn lock(&self) -> Option<(&str, &str)> {
+        Some((
+            self.origin_lock_header.as_deref()?,
+            self.origin_lock_env.as_deref()?,
+        ))
+    }
 }
 
 /// Check the section; the message says how to fix it (callers make it a config error).
 pub fn validate(cfg: &DnsCfg) -> Result<(), String> {
     let at = "`[cloudflare.dns]`";
-    if cfg.proxied == Some(true) {
+    if cfg.is_proxied() && !matches!(&cfg.targets, Targets::Name(n) if n == "fly") {
         return Err(format!(
-            "{at} `proxied = true` is not supported: a proxied record breaks Let's Encrypt HTTP \
-             challenges and replaces the client IP; remove it (DNS only is the default)"
+            "{at} `proxied = true` is only supported with `targets = \"fly\"`: a proxied record \
+             breaks Let's Encrypt HTTP challenges and replaces the client IP, and hoist only \
+             knows the `_acme-challenge` setup of a Fly origin; remove it (DNS only is the default)"
         ));
+    }
+    match (&cfg.origin_lock_header, &cfg.origin_lock_env) {
+        (None, None) => {}
+        _ if !cfg.is_proxied() => {
+            return Err(format!(
+                "{at} `origin_lock_header` and `origin_lock_env` need `proxied = true`"
+            ));
+        }
+        (Some(h), Some(e)) => {
+            let header_ok =
+                !h.is_empty() && h.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            let env_ok = e
+                .chars()
+                .next()
+                .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                && e.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+            if !header_ok {
+                return Err(format!(
+                    "{at} `origin_lock_header = \"{h}\"` must be a header name (letters, digits, `-`)"
+                ));
+            }
+            if !env_ok {
+                return Err(format!(
+                    "{at} `origin_lock_env = \"{e}\"` must be an env var name, not the value"
+                ));
+            }
+        }
+        _ => {
+            return Err(format!(
+                "{at} set `origin_lock_header` and `origin_lock_env` together"
+            ));
+        }
     }
     let (zone, host) = (cfg.zone.to_lowercase(), cfg.host.to_lowercase());
     if zone.is_empty() || host.is_empty() {
@@ -218,6 +275,10 @@ enum Live {
         /// Records at the host and at `_dmarc.<host>` (only read with `no_mail`).
         host: Vec<Rec>,
         dmarc: Vec<Rec>,
+        /// Records at `_acme-challenge.<host>` (only read when proxied).
+        acme: Vec<Rec>,
+        /// The rules of the late-transform entrypoint (only read with an origin lock), or why not.
+        rules: Option<Result<Vec<Value>, String>>,
     },
 }
 
@@ -268,10 +329,39 @@ fn read_live(http: &Http, cfg: &DnsCfg) -> Result<Live, HttpError> {
             Err(why) => return Ok(Live::Unreadable(why)),
         },
     };
+    let acme = match cfg.is_proxied() {
+        false => Vec::new(),
+        true => match records(http, &zone_id, &format!("_acme-challenge.{}", cfg.host))? {
+            Ok(r) => r,
+            Err(why) => return Ok(Live::Unreadable(why)),
+        },
+    };
+    let rules = match cfg.lock() {
+        None => None,
+        Some(_) => {
+            let path = format!(
+                "/zones/{}/rulesets/phases/{LOCK_PHASE}/entrypoint",
+                seg(&zone_id)
+            );
+            Some(match http.get_json(&path)? {
+                Fetched::Ok(v) => Ok(v
+                    .pointer("/result/rules")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()),
+                Fetched::NotFound => Ok(Vec::new()),
+                Fetched::Forbidden(hint) => {
+                    Err(format!("cannot read the zone's transform rules: {hint}"))
+                }
+            })
+        }
+    };
     Ok(Live::Read {
         zone_id,
         host,
         dmarc,
+        acme,
+        rules,
     })
 }
 
@@ -282,11 +372,26 @@ pub enum DnsOp {
         ty: String,
         name: String,
         content: String,
+        proxied: bool,
     },
-    Unproxy {
+    SetProxied {
         id: String,
+        proxied: bool,
+    },
+    /// Put the origin-lock Transform Rule; `env` names the variable holding the header value
+    /// (read at execute time, never stored in the plan). `keep` are the other rules, as read.
+    OriginLock {
+        host: String,
+        header: String,
+        env: String,
+        keep: Vec<Value>,
     },
     SetContent {
+        id: String,
+        content: String,
+    },
+    /// Point an existing CNAME at `content`, DNS only.
+    SetCname {
         id: String,
         content: String,
     },
@@ -312,6 +417,7 @@ pub struct DnsPlan {
 struct Out {
     managed: Managed,
     adopt: bool,
+    proxied: bool,
     plan: DnsPlan,
 }
 
@@ -348,8 +454,14 @@ impl Out {
         self.plan.steps.push(HumanStep {
             id: format!("dns:{}", w.key()),
             title: format!(
-                "in zone {zone} add {} {} {}, DNS only (grey cloud), TTL auto",
-                w.ty, w.name, w.content
+                "in zone {zone} add {} {} {}, {}, TTL auto",
+                w.ty,
+                w.name,
+                w.content,
+                match (self.proxied && w.ty != "TXT", w.ty) {
+                    (_, "CNAME") | (false, _) => "DNS only (grey cloud)",
+                    (true, _) => "proxied (orange cloud)",
+                }
             ),
             url: DASHBOARD.into(),
             status: "pending".into(),
@@ -383,6 +495,7 @@ fn text_record(out: &mut Out, zone_id: &str, live: &[Rec], want: &Want, prefix: 
                     ty: "TXT".into(),
                     name: want.name.clone(),
                     content: want.content.clone(),
+                    proxied: false,
                 },
             );
         }
@@ -422,6 +535,7 @@ fn text_record(out: &mut Out, zone_id: &str, live: &[Rec], want: &Want, prefix: 
 }
 
 fn address_records(out: &mut Out, zone_id: &str, live: &[Rec], host: &str, ips: &[IpAddr]) {
+    let proxied = out.proxied;
     let cname = live.iter().find(|r| r.ty == "CNAME" && r.name == host);
     for ip in ips {
         let want = address_want(host, *ip);
@@ -430,15 +544,29 @@ fn address_records(out: &mut Out, zone_id: &str, live: &[Rec], host: &str, ips: 
             r.ty == want.ty && r.name == host && r.content.parse::<IpAddr>().ok() == Some(*ip)
         });
         match have {
-            Some(r) if r.proxied => {
-                out.item(
+            Some(r) if r.proxied != proxied => {
+                let (live, want) = match proxied {
+                    true => ("DNS only (grey cloud)", "proxied (orange cloud)"),
+                    false => ("proxied (orange cloud)", "DNS only"),
+                };
+                out.item(&key, Action::Drift, format!("{live}; want {want}"));
+                out.write(
+                    zone_id,
                     &key,
-                    Action::Drift,
-                    "proxied (orange cloud); want DNS only".into(),
+                    DnsOp::SetProxied {
+                        id: r.id.clone(),
+                        proxied,
+                    },
                 );
-                out.write(zone_id, &key, DnsOp::Unproxy { id: r.id.clone() });
             }
-            Some(_) => out.item(&key, Action::Ok, "present, DNS only".into()),
+            Some(_) => out.item(
+                &key,
+                Action::Ok,
+                match proxied {
+                    true => "present, proxied".into(),
+                    false => "present, DNS only".into(),
+                },
+            ),
             None => match cname {
                 // A CNAME cannot coexist with an address record: the human step comes first.
                 Some(_) => out.item(
@@ -455,6 +583,7 @@ fn address_records(out: &mut Out, zone_id: &str, live: &[Rec], host: &str, ips: 
                             ty: want.ty.into(),
                             name: host.to_string(),
                             content: want.content.clone(),
+                            proxied,
                         },
                     );
                 }
@@ -503,6 +632,215 @@ fn address_records(out: &mut Out, zone_id: &str, live: &[Rec], host: &str, ips: 
     }
 }
 
+/// `fly certs show <host> [-a app] --json`: the DNS-01 record Fly wants, as (name, target).
+/// The certificate must exist (`fly certs add <host>`, an owner step).
+fn acme_record(cfg: &DnsCfg, host: &str, dir: &Path) -> Result<(String, String), String> {
+    let mut args = vec!["certs", "show", host];
+    if let Some(app) = cfg.fly_app.as_deref() {
+        args.extend(["-a", app]);
+    }
+    args.push("--json");
+    let shown = format!("fly {}", args.join(" "));
+    let output = crate::fly::fly_command(&args, dir)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("cannot run `{shown}`: {e}; install fly or set HOIST_FLY"))?;
+    if !output.status.success() {
+        return Err(format!(
+            "`{shown}` failed ({}); add the certificate first: fly certs add {host}",
+            output.status
+        ));
+    }
+    let v: Value = serde_json::from_slice(&output.stdout)
+        .map_err(|e| format!("`{shown}` did not print JSON: {e}"))?;
+    let get = |want: &str| {
+        v.as_object()?.iter().find_map(|(k, v)| {
+            let norm: String = k
+                .chars()
+                .filter(|c| !matches!(c, '_' | ' '))
+                .flat_map(char::to_lowercase)
+                .collect();
+            (norm == want)
+                .then(|| v.as_str().map(str::to_string))
+                .flatten()
+        })
+    };
+    let target = get("dnsvalidationtarget")
+        .filter(|t| !t.is_empty())
+        .ok_or_else(|| format!("`{shown}` shows no DNS validation target (flyctl too old?)"))?;
+    let name = get("dnsvalidationhostname")
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| format!("_acme-challenge.{host}"));
+    Ok((
+        name.trim_end_matches('.').to_lowercase(),
+        target.trim_end_matches('.').to_string(),
+    ))
+}
+
+/// The `_acme-challenge` CNAME Fly needs to issue the certificate by DNS-01 (HTTP-01 breaks
+/// behind the proxy). DNS only: a proxied CNAME would hide the validation target.
+fn acme_cname(out: &mut Out, zone_id: &str, live: &[Rec], want: &Want) {
+    let key = want.key();
+    let same = |r: &&Rec| {
+        r.content
+            .trim_end_matches('.')
+            .eq_ignore_ascii_case(&want.content)
+    };
+    let cname = live.iter().find(|r| r.ty == "CNAME" && r.name == want.name);
+    match cname {
+        Some(r) if same(&r) && !r.proxied => out.item(&key, Action::Ok, "present, DNS only".into()),
+        Some(r) => {
+            out.item(
+                &key,
+                Action::Update,
+                format!(
+                    "live `{}`, proxied {}; want `{}`, DNS only",
+                    r.content, r.proxied, want.content
+                ),
+            );
+            out.write(
+                zone_id,
+                &key,
+                DnsOp::SetCname {
+                    id: r.id.clone(),
+                    content: want.content.clone(),
+                },
+            );
+        }
+        None => {
+            out.item(&key, Action::Create, "missing; would add the record".into());
+            out.write(
+                zone_id,
+                &key,
+                DnsOp::Create {
+                    ty: "CNAME".into(),
+                    name: want.name.clone(),
+                    content: want.content.clone(),
+                    proxied: false,
+                },
+            );
+        }
+    }
+}
+
+fn lock_rule(host: &str, header: &str, value: &str) -> Value {
+    json!({
+        "description": LOCK_DESC,
+        "enabled": true,
+        "action": "rewrite",
+        "expression": format!("(http.host eq \"{host}\")"),
+        "action_parameters": {"headers": {header: {"operation": "set", "value": value}}},
+    })
+}
+
+/// How the live rule differs from the wanted one (never prints a value); empty when equal.
+/// `secret` is the wanted header value, when known.
+fn lock_differences(r: &Value, host: &str, header: &str, secret: Option<&str>) -> Vec<String> {
+    let mut out = Vec::new();
+    if r.get("enabled").and_then(Value::as_bool) != Some(true) {
+        out.push("disabled".to_string());
+    }
+    if r.get("action").and_then(Value::as_str) != Some("rewrite") {
+        out.push("action is not rewrite".into());
+    }
+    if r.get("expression").and_then(Value::as_str) != Some(&format!("(http.host eq \"{host}\")")) {
+        out.push("expression differs".into());
+    }
+    let live = r.pointer("/action_parameters/headers");
+    match live.and_then(|h| h.get(header)) {
+        None => out.push(format!("header {header} is not set")),
+        Some(h) => {
+            if h.get("operation").and_then(Value::as_str) != Some("set") {
+                out.push(format!("header {header} operation is not set"));
+            }
+            if let Some(want) = secret
+                && h.get("value").and_then(Value::as_str) != Some(want)
+            {
+                out.push(format!("header {header} value differs"));
+            }
+        }
+    }
+    if live.and_then(Value::as_object).is_some_and(|o| o.len() > 1) {
+        out.push("other headers set by the rule".into());
+    }
+    out
+}
+
+/// `[cloudflare.dns] origin_lock_*`: one Transform Rule that sets the lock header on requests to
+/// the host. The value comes from the env var `origin_lock_env`; it is compared and written but
+/// never put in an item, step or error.
+fn origin_lock(
+    out: &mut Out,
+    cfg: &DnsCfg,
+    zone_id: &str,
+    rules: &Result<Vec<Value>, String>,
+    host: &str,
+) {
+    let Some((header, env)) = cfg.lock() else {
+        return;
+    };
+    let key = format!("origin-lock {host}");
+    let rules = match rules {
+        Ok(r) => r,
+        Err(why) => return out.item(&key, Action::Unknown, why.clone()),
+    };
+    let secret = std::env::var(env).ok().filter(|v| !v.is_empty());
+    let ours = |r: &&Value| r.get("description").and_then(Value::as_str) == Some(LOCK_DESC);
+    let found = rules.iter().find(ours);
+    let diffs = found.map(|r| lock_differences(r, host, header, secret.as_deref()));
+    if matches!(&diffs, Some(d) if d.is_empty()) {
+        let note = match secret {
+            Some(_) => String::new(),
+            None => format!("; value not compared ({env} unset)"),
+        };
+        return out.item(
+            &key,
+            Action::Ok,
+            format!("rule sets header {header} on {host}{note}"),
+        );
+    }
+    if secret.is_none() {
+        out.item(
+            &key,
+            Action::Pending,
+            format!("needs the header value in env {env}; run under `sops exec-env`"),
+        );
+        out.plan.steps.push(HumanStep {
+            id: format!("dns-origin-lock:{host}"),
+            title: format!(
+                "export {env} (the origin-lock value, from sops) and run hoist apply to set \
+                 header {header} on {host} in zone {}",
+                cfg.zone
+            ),
+            url: DASHBOARD.into(),
+            status: "pending".into(),
+        });
+        return;
+    }
+    let (action, reason) = match diffs {
+        None => (
+            Action::Create,
+            format!("no rule `{LOCK_DESC}`; would add it (header {header})"),
+        ),
+        Some(d) => (
+            Action::Update,
+            format!("rule `{LOCK_DESC}` differs: {}", d.join("; ")),
+        ),
+    };
+    out.item(&key, action, reason);
+    let keep = rules.iter().filter(|r| !ours(r)).cloned().collect();
+    out.write(
+        zone_id,
+        &key,
+        DnsOp::OriginLock {
+            host: host.to_string(),
+            header: header.to_string(),
+            env: env.to_string(),
+            keep,
+        },
+    );
+}
+
 /// Read the zone (with `http`, absent without a Cloudflare token) and diff `[cloudflare.dns]`.
 /// GET requests only. A 401 is an error; a missing token, an unreadable zone or a failing
 /// `fly` make the affected records `unknown` (spec §6.3).
@@ -518,6 +856,7 @@ pub fn plan(d: &Desired, http: Option<&Http>, dir: &Path) -> Result<DnsPlan, Hoi
     let mut out = Out {
         managed: d.cloudflare.managed,
         adopt: d.adopt,
+        proxied: cfg.is_proxied(),
         plan: DnsPlan {
             items: Vec::new(),
             steps: Vec::new(),
@@ -546,6 +885,14 @@ pub fn plan(d: &Desired, http: Option<&Http>, dir: &Path) -> Result<DnsPlan, Hoi
             ),
         ],
     };
+    let acme = match cfg.is_proxied() {
+        false => None,
+        true => Some(acme_record(cfg, &host, dir).map(|(name, content)| Want {
+            ty: "CNAME",
+            name,
+            content,
+        })),
+    };
     let live = match http {
         Some(http) => read_live(http, cfg)?,
         None => Live::Unreadable(
@@ -563,6 +910,9 @@ pub fn plan(d: &Desired, http: Option<&Http>, dir: &Path) -> Result<DnsPlan, Hoi
                 }
                 Err(e) => out.item(&format!("{host} A/AAAA"), Action::Unknown, e.clone()),
             }
+            if let Some(Ok(want)) = &acme {
+                out.manual_step(&cfg.zone, want, &why);
+            }
             for (want, _) in &mail {
                 out.manual_step(&cfg.zone, want, &why);
             }
@@ -571,10 +921,24 @@ pub fn plan(d: &Desired, http: Option<&Http>, dir: &Path) -> Result<DnsPlan, Hoi
             zone_id,
             host: host_live,
             dmarc,
+            acme: acme_live,
+            rules,
         } => {
             match &ips {
                 Ok(ips) => address_records(&mut out, &zone_id, &host_live, &host, ips),
                 Err(e) => out.item(&format!("{host} A/AAAA"), Action::Unknown, e.clone()),
+            }
+            match &acme {
+                Some(Ok(want)) => acme_cname(&mut out, &zone_id, &acme_live, want),
+                Some(Err(e)) => out.item(
+                    &format!("_acme-challenge.{host} CNAME"),
+                    Action::Unknown,
+                    e.clone(),
+                ),
+                None => {}
+            }
+            if let Some(rules) = &rules {
+                origin_lock(&mut out, cfg, &zone_id, rules, &host);
             }
             for (want, prefix) in &mail {
                 let live = if want.name == host {
@@ -594,18 +958,60 @@ pub fn execute(http: &Http, w: &DnsWrite) -> Result<(), HoistError> {
     let zone = seg(&w.zone_id);
     let base = format!("/zones/{zone}/dns_records");
     match &w.op {
-        DnsOp::Create { ty, name, content } => {
+        DnsOp::Create {
+            ty,
+            name,
+            content,
+            proxied,
+        } => {
             let mut body = json!({"type": ty, "name": name, "content": content, "ttl": 1});
             if ty != "TXT" {
-                body["proxied"] = json!(false);
+                body["proxied"] = json!(proxied);
             }
             http.send_json(Method::Post, &base, Some(&body))?;
         }
-        DnsOp::Unproxy { id } => {
+        DnsOp::SetProxied { id, proxied } => {
             http.send_json(
                 Method::Patch,
                 &format!("{base}/{}", seg(id)),
-                Some(&json!({"proxied": false})),
+                Some(&json!({"proxied": proxied})),
+            )?;
+        }
+        DnsOp::SetCname { id, content } => {
+            http.send_json(
+                Method::Patch,
+                &format!("{base}/{}", seg(id)),
+                Some(&json!({"content": content, "proxied": false})),
+            )?;
+        }
+        DnsOp::OriginLock {
+            host,
+            header,
+            env,
+            keep,
+        } => {
+            let value = std::env::var(env).ok().filter(|v| !v.is_empty()).ok_or_else(|| {
+                HoistError::Usage(format!(
+                    "env {env} is empty; export the origin-lock value (sops exec-env) and apply again"
+                ))
+            })?;
+            let mut rules: Vec<Value> = keep
+                .iter()
+                .cloned()
+                .map(|mut r| {
+                    // Read-only fields the PUT must not echo back.
+                    if let Some(o) = r.as_object_mut() {
+                        o.remove("last_updated");
+                        o.remove("version");
+                    }
+                    r
+                })
+                .collect();
+            rules.push(lock_rule(host, header, &value));
+            http.send_json(
+                Method::Put,
+                &format!("/zones/{zone}/rulesets/phases/{LOCK_PHASE}/entrypoint"),
+                Some(&json!({"rules": rules})),
             )?;
         }
         DnsOp::SetContent { id, content } => {
