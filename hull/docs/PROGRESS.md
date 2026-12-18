@@ -188,6 +188,8 @@ One short line per finished task: `YYYY-MM-DD · plan/task · commit`. Test coun
 - splice release that stops passing token variables to post hooks (cross-repo). Action: after it is out, repin `keelstackhq/splice/action` in `splice.yml` of hull, `template/` and `template-rust/` to that release's SHA.
 
 
+- 2026-12-18 · service-pieces · `feat(hull): rust-service, postgres and fly pieces for the pnpm template` · one repo with `preact-app`; combo `service`; CI Postgres service container via gen-ci; `fly-deploy` credential in sops (D-032). Verified: cargo test/clippy/fmt of the rendered crate with a local Postgres 16. Unverified: image build (see below), Fly deploy, CircleCI Postgres.
+
 ## Status
 
 Written 2026-10-15 when the build loop stopped. Plans 01 and 02 are fully checked. Plan 03 Tasks 1–5

@@ -62,6 +62,10 @@ test("loadCombos returns exactly the combos hull CI renders, sorted by name", ()
       pieces: ["base", "rust-service", "sqlite"],
       vars: {},
     },
+    {
+      name: "service",
+      pieces: ["base", "preact-app:web", "rust-service", "postgres", "fly"],
+    },
     { name: "site", pieces: ["base", "astro-site:site", "rust-tool:tool"] },
     {
       name: "site-web",

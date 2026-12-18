@@ -21,6 +21,9 @@ export const NOT_OFFERED = [
   "secrets",
   "npm-cli",
   "rust-cli",
+  "rust-service",
+  "postgres",
+  "fly",
   "ts-lib",
 ] as const;
 export const DEFAULT_PIECES = ["preact-app", "hono-worker"] as const;

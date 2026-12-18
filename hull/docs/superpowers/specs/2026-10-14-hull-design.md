@@ -167,6 +167,9 @@ repo secrets or wrangler vars, not template vars.
 | `hono-worker`  | yes      | `apps/{{ name }}`     | base             | `api`        |
 | `rust-tool`    | yes      | `crates/{{ name }}`   | base             | `tool`       |
 | `rust-cli`     | yes      | `crates/{{ name }}`   | base             | `cli`        |
+| `rust-service` | no       | `crates/{{ service }}` | base            | `server`     |
+| `postgres`     | no       | `crates/{{ service }}` | rust-service    | —            |
+| `fly`          | no       | — (root)              | rust-service     | —            |
 | `tauri-app`    | yes      | `apps/{{ name }}`     | base, preact-app | `desktop`    |
 | `ts-lib`       | yes      | `packages/{{ name }}` | base             | `lib`        |
 | `npm-cli`      | yes      | `packages/{{ name }}` | base, rust-cli   | `cli`        |
@@ -1423,3 +1426,46 @@ hull CI (Docker is heavy); verified by hand 2026-11-20 with `docker build --buil
 FEATURES=s3-backup .`, serving `/healthz` as uid 65532 on a 65532-owned `/data`. Fly volumes may
 mount root-owned: the service then exits 1 with the Volume ownership hint, and `docs/fly.md` has
 the one-time fix.
+
+### Service pieces in `template/`: `rust-service`, `postgres`, `fly` (2026-12-18)
+
+The `template-rust` service pieces above, reworked for the pnpm + Cargo monorepo (a service next to
+`preact-app`, one repo). Ids are unique per template, so the same names exist in both. Shared piece
+vars (contract rule 28): `service` (crate and binary name, default `server`), `web` (`rust-service`
+only: the `preact-app` instance whose `dist/` the image serves, default `web`), `app` and `region`
+(`fly` only: Fly app name, default `app`, staging is `<app>-staging`; region, default `fra`).
+
+- `rust-service` (`crates/{{ service }}`, requires `base`; one instance): tokio + axum +
+  tower-http (`fs`) + tracing (JSON lines), five dependencies, all `=x.y.z`. Config is environment
+  variables only (`PORT` 8080, `LOG_LEVEL`, `STATIC_DIR`, `DATABASE_URL` with `postgres`), no file or
+  flag. `GET /healthz`, graceful shutdown on SIGTERM/SIGINT, `STATIC_DIR` serves the SPA with an
+  `index.html` fallback. Subcommands `<bin>` / `serve` and `<bin> migrate` (a no-op hook until
+  `postgres`). Turbo package scripts as `rust-cli` (`lint` runs `scripts/deny.mjs`, `deny.toml`
+  bans openssl and native-tls); `turbo.json` passes `DATABASE_URL` through to `test`. `Dockerfile`
+  (owned, in the crate dir, build from the repo root with `-f`): optional `node` stage builds
+  `apps/<web>` (only with `preact-app`), `rust:1.99.1-alpine` builds a static musl binary (gates:
+  no `INTERP`, no `NEEDED`, `MAX_BYTES`), final `FROM scratch`, user 65532, `CMD ["/<bin>"]` (CMD,
+  so a platform's command override runs `migrate`). No platform code.
+  `Dockerfile.dockerignore` sits next to it (BuildKit).
+- `postgres` (same crate, requires `rust-service`): sqlx 0.9 (`postgres`, `runtime-tokio`,
+  `tls-rustls-ring-webpki`, `migrate`, `macros`; no default features, so no OpenSSL and no CA
+  bundle needed in `scratch`), `migrations/*.sql` embedded with `sqlx::migrate!` (`build.rs` reruns on
+  change), `db::connect`/`db::migrate`. `src/db/testing.rs` (owned): `TestDb::new()` creates a
+  uniquely named database on the server of `DATABASE_URL` (default
+  `postgres://postgres:postgres@localhost:5432/postgres`), migrates it, and drops it on `Drop`
+  (`WITH (FORCE)`, from a helper thread). Plain Postgres 13+, no extensions. The CI job gets
+  a `postgres:17-alpine` service container and `DATABASE_URL` in its env, rendered only with the
+  `postgres` piece (`gen-ci.mjs` splices it behind `{% if "postgres" in pieces %}`; GitHub CI only,
+  the CircleCI jobs have no Postgres yet).
+- `fly` (root, requires `rust-service`): `fly.toml` (production) and `fly.staging.toml` (seed):
+  `min_machines_running = 2`, no volume, `[deploy] strategy = "rolling"`,
+  `release_command = "/<bin> migrate"`, HTTP check `/healthz`, `primary_region = <region>`.
+  `scripts/deploy.sh staging|production` runs `flyctl deploy --remote-only --ha` and requires
+  `FLY_API_TOKEN` from the caller's environment. D-032: no `FLY_API_TOKEN` in GitHub environments;
+  the token lives in a sops secrets repo and is injected with `sops exec-env` locally or `hoist
+  secrets exec` in CI (which refuses outside CI). `docs/deploy.md` says Fly is one target and lists
+  the same image and `migrate` on AWS ECS/App Runner, GCP Cloud Run and Kubernetes. `system.toml`
+  gets a `fly` provider and a `fly-deploy` credential stored in sops.
+- Base chains (`Cargo.toml`, `rust-toolchain.toml`, `turbo.json`, `rust-affected.mjs`, the AGENTS
+  pieces chains) treat `rust-service` like `rust-tool`. Combo `service`: `preact-app:web`,
+  `rust-service`, `postgres`, `fly`.

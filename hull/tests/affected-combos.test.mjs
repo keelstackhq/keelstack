@@ -31,6 +31,7 @@ test("rust-cli, npm-cli and ts-lib changes select the cli and lib combos", () =>
       "cli",
       "docs",
       "lib",
+      "service",
       "site",
       "site-web",
       "web",
@@ -188,7 +189,10 @@ test("real combos: hono-worker selects web, astro-site selects site and site-web
     "site-web",
   ]);
   assert.deepEqual(affectedCombos(["template/pieces/secrets/files/x"], real), ["web-secrets"]);
+  for (const piece of ["rust-service", "postgres", "fly"])
+    assert.deepEqual(affectedCombos([`template/pieces/${piece}/files/x`], real), ["service"]);
   assert.deepEqual(affectedCombos(["template/pieces/preact-app/files/x"], real), [
+    "service",
     "site-web",
     "web",
     "web-circleci",

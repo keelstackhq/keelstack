@@ -187,6 +187,34 @@ Merge strategies:
 
 - `docs/packs.json`: json
 
+## fly
+
+Fly.io as one deploy target for a rust-service: production and staging fly.toml (2 machines, rolling, release_command migrate), deploy script for secrets from a sops repo, deploy doc with the AWS/GCP/k8s equivalents
+
+- Multiple instances: no
+- Target: repo root
+- Requires: `rust-service`
+
+Variables:
+
+- `service`: service crate and binary name; default `server`; pattern `^[a-z][a-z0-9-]*$`
+- `app`: Fly app name (staging is <app>-staging); default `app`; pattern `^[a-z][a-z0-9-]*$`
+- `region`: Fly primary region; default `fra`; pattern `^[a-z]{3}$`
+
+Files (owned):
+
+- `scripts/deploy.sh`
+- `docs/deploy.md`
+
+Files (shared):
+
+- none
+
+Files (seed):
+
+- `fly.toml`
+- `fly.staging.toml`
+
 ## hono-worker
 
 Hono on Cloudflare Workers with JSON request logs, Workers Logs observability and optional Sentry
@@ -257,6 +285,33 @@ Merge strategies:
 
 - `package.json`: json
 
+## postgres
+
+Postgres for a rust-service: sqlx (rustls), migrations/ folder, `<bin> migrate`, a temporary database per test, a Postgres service container in CI
+
+- Multiple instances: no
+- Target: `crates/{{ service }}`
+- Requires: `rust-service`
+
+Variables:
+
+- `service`: service crate and binary name; default `server`; pattern `^[a-z][a-z0-9-]*$`
+
+Files (owned):
+
+- `build.rs`
+- `src/db/testing.rs`
+- `docs/postgres.md`
+
+Files (shared):
+
+- none
+
+Files (seed):
+
+- `src/db/mod.rs`
+- `migrations/**`
+
 ## preact-app
 
 Preact client app built with Vite+, cascivo components, deployed to Cloudflare static assets
@@ -319,6 +374,43 @@ Files (seed):
 - `deny.local.toml`
 - `src/**`
 - `tests/**`
+- `CLAUDE.md`
+
+Merge strategies:
+
+- `Cargo.toml`: toml
+- `package.json`: json
+
+## rust-service
+
+An axum HTTP service crate: /healthz, graceful shutdown, JSON logs, env-only config, migrate hook, portable static-musl OCI image (serves the preact-app build)
+
+- Multiple instances: no
+- Target: `crates/{{ service }}`
+- Requires: `base`
+
+Variables:
+
+- `service`: service crate and binary name; default `server`; pattern `^[a-z][a-z0-9-]*$`
+- `web`: preact-app instance whose dist/ the image serves; default `web`; pattern `^[a-z][a-z0-9-]*$`
+
+Files (owned):
+
+- `turbo.json`
+- `deny.toml`
+- `Dockerfile`
+- `Dockerfile.dockerignore`
+- `AGENTS.md`
+
+Files (shared):
+
+- `Cargo.toml`
+- `package.json`
+
+Files (seed):
+
+- `deny.local.toml`
+- `src/**`
 - `CLAUDE.md`
 
 Merge strategies:

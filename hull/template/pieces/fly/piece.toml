@@ -1,0 +1,12 @@
+id = "fly"
+description = "Fly.io as one deploy target for a rust-service: production and staging fly.toml (2 machines, rolling, release_command migrate), deploy script for secrets from a sops repo, deploy doc with the AWS/GCP/k8s equivalents"
+requires = ["rust-service"]
+
+[vars]
+service = { prompt = "service crate and binary name", default = "server", pattern = "^[a-z][a-z0-9-]*$" }
+app = { prompt = "Fly app name (staging is <app>-staging)", default = "app", pattern = "^[a-z][a-z0-9-]*$" }
+region = { prompt = "Fly primary region", default = "fra", pattern = "^[a-z]{3}$" }
+
+[files]
+owned = ["scripts/deploy.sh", "docs/deploy.md"]
+seed = ["fly.toml", "fly.staging.toml"]

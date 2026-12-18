@@ -1,0 +1,93 @@
+mod app;
+mod config;
+{% if "postgres" in pieces %}mod db;
+{% endif %}
+use std::process::ExitCode;
+
+use tokio::net::TcpListener;
+
+use crate::config::Config;
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(&args).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            // Logging may not be initialised yet (bad config), so this goes to stderr directly.
+            eprintln!("error: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `<bin>` or `<bin> serve` runs the server; `<bin> migrate` applies migrations and exits. Run
+/// `migrate` as the pre-deploy step of every platform (docs/deploy.md).
+async fn run(args: &[String]) -> Result<(), String> {
+    let config = Config::from_env()?;
+    tracing_subscriber::fmt()
+        .json()
+        .with_max_level(config.log_level)
+        .with_current_span(false)
+        .init();
+    match args.first().map(String::as_str) {
+        None | Some("serve") => serve(&config).await,
+        Some("migrate") => migrate(&config).await,
+        Some(other) => Err(format!(
+            "unknown command {other:?}; expected serve or migrate"
+        )),
+    }
+}
+
+async fn serve(config: &Config) -> Result<(), String> {
+    let listener = TcpListener::bind(config.bind_addr())
+        .await
+        .map_err(|e| format!("cannot bind {}: {e}", config.bind_addr()))?;
+    tracing::info!(addr = %config.bind_addr(), "listening");
+    axum::serve(listener, app::router(config.static_dir.as_deref()))
+        .with_graceful_shutdown(shutdown())
+        .await
+        .map_err(|e| format!("server error: {e}"))?;
+    tracing::info!("stopped");
+    Ok(())
+}
+
+/// Hook for schema setup: runs before a new version takes traffic.
+{% if "postgres" in pieces %}async fn migrate(config: &Config) -> Result<(), String> {
+    let pool = db::connect(config.require_database_url()?).await?;
+    db::migrate(&pool).await?;
+    tracing::info!("migrations applied");
+    Ok(())
+}
+{% else %}#[allow(clippy::unused_async)] // async like the postgres version, so `main` does not change
+async fn migrate(_config: &Config) -> Result<(), String> {
+    tracing::info!("no migrations: add the postgres piece or edit this function");
+    Ok(())
+}
+{% endif %}
+/// Resolves on SIGTERM (every platform's stop signal) or SIGINT (Ctrl-C), so in-flight requests finish.
+#[cfg(unix)]
+async fn shutdown() {
+    use tokio::signal::unix::{SignalKind, signal};
+
+    let term = signal(SignalKind::terminate());
+    let int = signal(SignalKind::interrupt());
+    match (term, int) {
+        (Ok(mut term), Ok(mut int)) => {
+            tokio::select! {
+                _ = term.recv() => {}
+                _ = int.recv() => {}
+            }
+        }
+        // No signal handlers: serve until the process is killed.
+        _ => std::future::pending::<()>().await,
+    }
+}
+
+/// Resolves on Ctrl-C (no SIGTERM off unix).
+#[cfg(not(unix))]
+async fn shutdown() {
+    if tokio::signal::ctrl_c().await.is_err() {
+        std::future::pending::<()>().await;
+    }
+}

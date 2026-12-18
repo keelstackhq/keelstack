@@ -22,7 +22,20 @@ jobs:
     env:
       TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
       TURBO_SCM_HEAD: ${{ github.sha }}
-    steps:
+{% endraw %}{% if "postgres" in pieces %}      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+{% endif %}{% raw %}    steps:
       # step: timer
       - name: Start timer
         run: echo "CI_START=$(date +%s)" >> "$GITHUB_ENV"

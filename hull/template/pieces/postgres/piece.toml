@@ -1,0 +1,16 @@
+id = "postgres"
+description = "Postgres for a rust-service: sqlx (rustls), migrations/ folder, `<bin> migrate`, a temporary database per test, a Postgres service container in CI"
+requires = ["rust-service"]
+target = "crates/{{ service }}"
+
+[vars]
+service = { prompt = "service crate and binary name", default = "server", pattern = "^[a-z][a-z0-9-]*$" }
+
+[files]
+owned = ["build.rs", "src/db/testing.rs", "docs/postgres.md"]
+seed = ["src/db/mod.rs", "migrations/**"]
+
+[[post]]
+# Runs in the repo root. Cargo.toml, main.rs and config.rs are rust-service files, so `add` cannot wire them.
+run = "echo 'postgres: wire the crate by hand, see crates/<service>/docs/postgres.md'"
+when = ["add"]

@@ -69,6 +69,10 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 
 - none
 
+### template/fly
+
+- none
+
 ### template/hono-worker
 
 - none
@@ -77,11 +81,19 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 
 - none
 
+### template/postgres
+
+- none
+
 ### template/preact-app
 
 - none
 
 ### template/rust-cli
+
+- none
+
+### template/rust-service
 
 - none
 

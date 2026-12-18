@@ -235,8 +235,9 @@ test("piece bullets sit under ## Pieces in AGENTS.md with no blank lines between
   assert.ok(!/## Pieces/.test(await read(dir, "CLAUDE.md")));
 });
 
-test("every piece id except base, docs, secrets, circleci and circleci-only has a branch in both Pieces chains and one bullet", () => {
-  const skipped = ["base", "docs", "secrets", "circleci", "circleci-only"];
+test("every piece id except base, docs, secrets, circleci, circleci-only, postgres and fly has a branch in both Pieces chains and one bullet", () => {
+  // postgres and fly extend rust-service and add no bullet of their own
+  const skipped = ["base", "docs", "secrets", "circleci", "circleci-only", "postgres", "fly"];
   const ids = readdirSync(join(REAL_TEMPLATE, "pieces")).filter((i) => !skipped.includes(i));
   const src = readFileSync(join(REAL_TEMPLATE, "pieces/base/files/AGENTS.md.jinja"), "utf8");
   const [, heading, rest] = /same-branches #\}([\s\S]*?)\{% endif %\}([\s\S]*)/.exec(src);
@@ -541,6 +542,9 @@ test("all pieces together: AGENTS.md + CLAUDE.md <= 80 lines, index <= 8192 byte
       "ts-lib:lib",
       "rust-cli:cli",
       "npm-cli:npm",
+      "rust-service",
+      "postgres",
+      "fly",
     ],
     { ...comboVars, crate: "cli" },
   );

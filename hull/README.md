@@ -59,6 +59,9 @@ node scripts/dogfood.mjs --combo rust   # hull: render it and run its cargo CI s
 | `hono-worker` | Hono on Cloudflare Workers with JSON request logs, Workers Logs, optional Sentry; OTel export unverified (see Logging) |
 | `rust-tool` | Rust crate in a root Cargo workspace, orchestrated and cached by Turbo |
 | `rust-cli` | Rust CLI skeleton with a JSON/exit-code contract, pinned toolchain and cargo-deny; distributable |
+| `rust-service` | axum HTTP service in the Cargo workspace: `/healthz`, JSON logs, env-only config, `migrate` hook, portable static-musl OCI image that also serves a `preact-app` build |
+| `postgres` | sqlx + rustls Postgres for a `rust-service`: `migrations/`, `<bin> migrate`, a temporary database per test, CI Postgres service container |
+| `fly` | Fly.io as one deploy target for a `rust-service`: production and staging `fly.toml`, token-free-in-GitHub deploy script, AWS/GCP/k8s equivalents in `docs/deploy.md` |
 | `npm-cli` | npm launcher plus per-platform packages that ship a `rust-cli` binary, published with provenance |
 | `ts-lib` | ESM TypeScript library checked by publint and attw |
 | `tauri-app` | Tauri v2 desktop shell around a preact-app, built on a schedule |
