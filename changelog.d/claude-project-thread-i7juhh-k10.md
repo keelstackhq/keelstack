@@ -1,0 +1,1 @@
+- hull: `expo-app` piece (Expo SDK 58 / React Native 0.88 with Expo Router, jest-expo tests, a CI check for a single react-native version and framework-free shared packages, local-only native builds with sops-provided signing) and the `mobile` combo.

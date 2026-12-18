@@ -34,6 +34,27 @@ catalog:
   vite-plus: 1.5.1
   wrangler: 4.158.0
 
+# Expo SDK 58 set (expo@58.1.4 bundledNativeModules.json, checked 2026-12-18). The mobile app needs
+# react 19.3.0 exactly (react-native 0.88 bundles that renderer), so it has its own catalog.
+catalogs:
+  expo:
+    "@expo/metro-runtime": 58.0.19
+    "@react-native/jest-preset": 0.88.2
+    "@testing-library/react-native": 14.1.1
+    "@types/jest": 30.0.0
+    "@types/react": 19.3.0
+    expo: 58.1.4
+    expo-constants: 58.0.16
+    expo-linking: 58.0.17
+    expo-router: 58.1.1
+    expo-status-bar: 58.0.6
+    jest: 30.5.2
+    jest-expo: 58.0.17
+    react: 19.3.0
+    react-native: 0.88.2
+    react-native-safe-area-context: 5.11.1
+    react-native-screens: 4.31.0
+
 overrides:
   vite: npm:@voidzero-dev/vite-plus-core@1.5.1
 
@@ -47,11 +68,32 @@ peerDependencyRules:
     - "@types/react"
 
 allowBuilds:
+  "@parcel/watcher": false
   esbuild: true
   sharp: true
   workerd: true
 
 minimumReleaseAge: 4320
+
+minimumReleaseAgeExclude:
+  - "@expo/cli@58.1.26"
+  - "@expo/metro-config@58.0.28"
+  - "@expo/router-server@58.0.28"
+  - "babel-preset-expo@58.0.31"
+  - "expo-modules-core@58.2.3"
+  - "expo-router@58.1.1"
+  - "expo-server@58.1.2"
+  - "expo@58.1.4"
+  - "jest-expo@58.0.17"
+  - "noxcturnal@0.2.3"
+  - "@noxcturnal/noxcturnal-darwin-arm64@0.2.3"
+  - "@noxcturnal/noxcturnal-darwin-x64@0.2.3"
+  - "@noxcturnal/noxcturnal-linux-arm64-gnu@0.2.3"
+  - "@noxcturnal/noxcturnal-linux-arm64-musl@0.2.3"
+  - "@noxcturnal/noxcturnal-linux-x64-gnu@0.2.3"
+  - "@noxcturnal/noxcturnal-linux-x64-musl@0.2.3"
+  - "@noxcturnal/noxcturnal-win32-arm64-msvc@0.2.3"
+  - "@noxcturnal/noxcturnal-win32-x64-msvc@0.2.3"
 
 # A pin younger than 3 days at render time needs an exact `name@version` entry under
 # `minimumReleaseAgeExclude` (never a range), dropped once the version is 3 days old.

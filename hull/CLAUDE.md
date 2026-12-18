@@ -17,7 +17,7 @@ structure, stack, tool versions and config, never app logic. Consumers render it
 ```
 template/splice.toml            template manifest (format 1)
 template/pieces/<id>/           piece.toml + files/ (base, preact-app, ui-storybook, astro-site,
-                                hono-worker, rust-tool, rust-cli, rust-service, postgres, fly, npm-cli, ts-lib, tauri-app, docs,
+                                hono-worker, rust-tool, rust-cli, rust-service, postgres, fly, npm-cli, ts-lib, tauri-app, expo-app, docs,
                                 secrets, circleci, circleci-only)
 rigging/                        splice channel template (empty base meta; core, claude, skills; §14)
 template-rust/                  pure Rust template (base, rust-cli, circleci, circleci-only; no
@@ -104,6 +104,7 @@ change under `template/` or `scripts/`, run dogfood for the combos `affected-com
 - astro-site renders cascivo on React islands (`integrations: [react(), cascivo()]`), never Preact
   islands; compose cascivo in a `.tsx` component, never hydrate a `@cascivo/react` export from `.astro`.
 - oxlint does not lint `.astro` templates; oxfmt `.astro` support is experimental (off).
+- expo-app: react 19.3.0 comes from the `expo` named catalog (react-native needs it exactly); it has no `build` script and PR CI never builds native code. `test` runs `scripts/check-workspace.mjs` (one react-native version; shared packages free of react/preact/DOM). Template shell scripts must avoid `${...}`/`$(...)` next to words like release/secrets and secret-named env vars (guard test).
 - Tauri needs webkit2gtk to compile; its Rust builds only in `desktop.yml`. Rust scripts use `-p`.
 - docspack: `sync` (deps), `index --repo` (own docs), `ask "<q>" --json` (agents).
 - pnpm 12 blocks dependency build scripts unless listed in `allowBuilds` (`onlyBuiltDependencies` is

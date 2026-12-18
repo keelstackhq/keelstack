@@ -171,6 +171,7 @@ repo secrets or wrangler vars, not template vars.
 | `postgres`     | no       | `crates/{{ service }}` | rust-service    | —            |
 | `fly`          | no       | — (root)              | rust-service     | —            |
 | `tauri-app`    | yes      | `apps/{{ name }}`     | base, preact-app | `desktop`    |
+| `expo-app`     | yes      | `apps/{{ name }}`     | base             | `mobile`     |
 | `ts-lib`       | yes      | `packages/{{ name }}` | base             | `lib`        |
 | `npm-cli`      | yes      | `packages/{{ name }}` | base, rust-cli   | `cli`        |
 | `docs`         | no       | — (root)              | base             | —            |
@@ -1469,3 +1470,38 @@ only: the `preact-app` instance whose `dist/` the image serves, default `web`), 
 - Base chains (`Cargo.toml`, `rust-toolchain.toml`, `turbo.json`, `rust-affected.mjs`, the AGENTS
   pieces chains) treat `rust-service` like `rust-tool`. Combo `service`: `preact-app:web`,
   `rust-service`, `postgres`, `fly`.
+
+### `expo-app` (2026-12-18)
+
+Expo (React Native) app in the pnpm workspace next to `preact-app` (`apps/{{ name }}`, default
+`mobile`, `multiple`, requires `base`). Versions are Expo SDK 58's `bundledNativeModules.json`
+(`npm view expo version` 58.1.4, 2026-12-18; `expo` SDK 59 is only `next`/canary): expo 58.1.4,
+react-native 0.88.2, react 19.3.0, expo-router 58.1.1, jest-expo 58.0.17, jest 30.5.2,
+`@testing-library/react-native` 14.1.1. They live in a named catalog `catalogs.expo` in the base
+`pnpm-workspace.yaml` because react-native 0.88 needs react 19.3.0 exactly while the web catalog has
+19.3.1. The registry-fresh pins (<3 days) and their fresh transitives are in
+`minimumReleaseAgeExclude` and can be dropped from 2026-12-19. `@parcel/watcher` is `allowBuilds:
+false` (prebuilt binaries). pnpm stays isolated; `nodeLinker: hoisted` is documented in the app's
+AGENTS.md as a fallback only if a native module fails under Metro.
+
+- Tooling: lint and format with `vp lint` / `vp fmt` like every package, `tsc --noEmit` (extends
+  `expo/tsconfig.base`, strict, `types: ["jest"]`), tests with jest-expo (vitest cannot run
+  React Native's Babel/native mocks). No `build` script: PR CI (`lint format:check typecheck test`)
+  never builds native code (D-007). `test` first runs `scripts/check-workspace.mjs`.
+- `scripts/check-workspace.mjs` [owned, dependency-free, no network]: fails unless `pnpm-lock.yaml`
+  has exactly one `react-native` version, and fails when a package under `packages/*` that the app
+  depends on (`workspace:*`, transitively) depends on or imports `react`, `react-dom`, `preact`,
+  `@preact/*`, `@cascivo/react`, `react-native-web` or uses `document`/`window`/`localStorage`/DOM
+  classes. Web aliases `react` to `preact/compat`; mobile runs real React, so shared code is
+  framework-free. The app's `turbo.json` adds `../../packages/**` and the lockfile to `test` inputs.
+- Native builds are manual: `pnpm build:native android|ios [profile]` runs pinned
+  `eas build --local` (`eas.json`, `credentialsSource: local`). Signing: an EAS `credentials.json`
+  sops-encrypted in the secrets repo, run with `sops exec-file --no-fifo f.sops.json
+  'SIGNING_JSON={} pnpm build:native android'`; the script copies it next to `eas.json` and deletes
+  it on exit. Nothing signs in GitHub. `.gitignore` covers `credentials.json`, `*.jks`, `*.p8`, `*.p12`.
+- Classes: owned `tsconfig.json`, `jest.config.cjs`, `babel.config.cjs`, `turbo.json`, `scripts/**`,
+  `AGENTS.md`, `.gitignore`; shared `package.json`, `app.json` (json merge); seed `app/**`,
+  `src/**` (one screen, one test), `eas.json`, `CLAUDE.md`.
+- Combo `mobile`: `preact-app:web`, `expo-app:mobile`, `rust-service`.
+- Verified by hand on a render: install, typecheck, jest, lint, format. Unverified: `expo start`,
+  native builds, `npx expo install --check` (no network access to a device or SDK toolchain here).

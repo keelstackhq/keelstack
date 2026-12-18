@@ -187,6 +187,45 @@ Merge strategies:
 
 - `docs/packs.json`: json
 
+## expo-app
+
+Expo (React Native) app with Expo Router, TypeScript strict, jest-expo tests and a workspace single-react-native check; native builds are manual and local only
+
+- Multiple instances: yes
+- Target: `apps/{{ name }}`
+- Requires: `base`
+
+Variables:
+
+- `name`: mobile app name; default `mobile`; pattern `^[a-z][a-z0-9-]*$`
+
+Files (owned):
+
+- `tsconfig.json`
+- `jest.config.cjs`
+- `babel.config.cjs`
+- `turbo.json`
+- `scripts/**`
+- `AGENTS.md`
+- `.gitignore`
+
+Files (shared):
+
+- `package.json`
+- `app.json`
+
+Files (seed):
+
+- `app/**`
+- `src/**`
+- `eas.json`
+- `CLAUDE.md`
+
+Merge strategies:
+
+- `package.json`: json
+- `app.json`: json
+
 ## fly
 
 Fly.io as one deploy target for a rust-service: production and staging fly.toml (2 machines, rolling, release_command migrate), deploy script for secrets from a sops repo, deploy doc with the AWS/GCP/k8s equivalents

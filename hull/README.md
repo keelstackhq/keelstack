@@ -64,6 +64,7 @@ node scripts/dogfood.mjs --combo rust   # hull: render it and run its cargo CI s
 | `fly` | Fly.io as one deploy target for a `rust-service`: production and staging `fly.toml`, token-free-in-GitHub deploy script, AWS/GCP/k8s equivalents in `docs/deploy.md` |
 | `npm-cli` | npm launcher plus per-platform packages that ship a `rust-cli` binary, published with provenance |
 | `ts-lib` | ESM TypeScript library checked by publint and attw |
+| `expo-app` | Expo SDK 58 (React Native) app with Expo Router, jest-expo tests and a single-react-native check; PR CI has no native build, builds are local (`pnpm build:native`) |
 | `tauri-app` | Tauri v2 desktop shell around a preact-app, built on a schedule |
 | `docs` | docspack: versioned docs for every tool, searchable by agents offline |
 
