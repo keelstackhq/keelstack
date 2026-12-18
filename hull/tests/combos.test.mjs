@@ -20,7 +20,10 @@ test("loadCombos returns exactly the combos hull CI renders, sorted by name", ()
     },
     { name: "docs", pieces: ["base", "docs"] },
     { name: "lib", pieces: ["base", "ts-lib:lib"] },
-    { name: "mobile", pieces: ["base", "preact-app:web", "expo-app:mobile", "rust-service"] },
+    {
+      name: "mobile",
+      pieces: ["base", "preact-app:web", "expo-app:mobile", "rust-service", "specs"],
+    },
     {
       name: "rust",
       template: "template-rust",

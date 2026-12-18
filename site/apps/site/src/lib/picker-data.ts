@@ -25,6 +25,7 @@ export const NOT_OFFERED = [
   "postgres",
   "fly",
   "expo-app",
+  "specs",
   "ts-lib",
 ] as const;
 export const DEFAULT_PIECES = ["preact-app", "hono-worker"] as const;

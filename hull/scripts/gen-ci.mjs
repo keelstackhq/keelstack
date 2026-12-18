@@ -74,7 +74,7 @@ const POSTGRES_AFTER = "      TURBO_SCM_HEAD: ${{ github.sha }}\n";
 const POSTGRES_CI = `      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
     services:
       postgres:
-        image: postgres:17-alpine
+        image: postgres:19-alpine
         env:
           POSTGRES_PASSWORD: postgres
         ports:

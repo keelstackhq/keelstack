@@ -4,7 +4,7 @@
 # The build fails when the binary is not fully static or is larger than MAX_BYTES.
 FROM scratch AS proxy-ca
 
-FROM rust:1.99.1-alpine AS build
+FROM rust:1.100.1-alpine AS build
 COPY --from=proxy-ca / /usr/local/share/ca-certificates/
 RUN apk add --no-cache musl-dev binutils ca-certificates && update-ca-certificates
 ARG FEATURES=""

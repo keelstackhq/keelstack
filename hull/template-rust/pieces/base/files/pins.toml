@@ -3,9 +3,9 @@
 # rust-toolchain.toml, Cargo.toml rust-version and the sha256-pinned CircleCI downloads (bumped
 # by hand with their checksums) equal to these.
 [pins]
-rust = "1.99.1"
-nextest = "0.9.148"
-cargo_deny = "0.20.2"
+rust = "1.100.1"
+nextest = "0.9.154"
+cargo_deny = "0.22.3"
 splice = "0.28.0"
 bosun = "0.28.0"
 # hoist: a version on npm (release.yml installs it). Below 0.22.0 release.yml detects from the
@@ -16,17 +16,17 @@ bosun = "0.28.0"
 hoist = "0.28.0"
 
 # Crates several pieces share: every workspace crate pins them to exactly these versions
-# (`=x.y.z`); `node scripts/pins.mjs --check` fails on drift. Checked on crates.io 2026-11-20.
+# (`=x.y.z`); `node scripts/pins.mjs --check` fails on drift. Checked on crates.io 2026-12-18.
 [crates]
-tokio = "1.54.1"
+tokio = "1.54.2"
 axum = "0.8.9"
 tower = "0.5.3"
 sqlx = "0.9.1"
-hyper = "1.12.0"
-hyper-util = "0.1.21"
+hyper = "1.13.1"
+hyper-util = "0.1.22"
 http-body-util = "0.1.5"
-rustls = "0.23.46"
+rustls = "0.23.49"
 tokio-rustls = "0.26.6"
 webpki-roots = "1.0.12"
-sha2 = "0.11.1"
+sha2 = "0.11.3"
 hmac = "0.13.0"

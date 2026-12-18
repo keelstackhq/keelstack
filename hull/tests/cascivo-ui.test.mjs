@@ -76,11 +76,11 @@ test("Preact pieces' AGENTS.md: cascivo first, CSR only, AI links, test polyfill
 test("catalog pins the cascivo React path for Astro at exact versions", async () => {
   const { dir } = await renderCombo(["base"]);
   const ws = YAML.parse(await read(dir, "pnpm-workspace.yaml"));
-  assert.equal(ws.catalog["@cascivo/react"], "1.11.0");
-  assert.equal(ws.catalog["@cascivo/astro"], "1.11.0");
-  assert.equal(ws.catalog["@cascivo/themes"], "1.0.3");
-  assert.equal(ws.catalog["@astrojs/react"], "7.1.9");
-  assert.equal(ws.catalog["@types/react"], "19.3.0");
+  assert.equal(ws.catalog["@cascivo/react"], "1.14.0");
+  assert.equal(ws.catalog["@cascivo/astro"], "1.14.0");
+  assert.equal(ws.catalog["@cascivo/themes"], "1.1.1");
+  assert.equal(ws.catalog["@astrojs/react"], "7.1.10");
+  assert.equal(ws.catalog["@types/react"], "19.3.4");
   assert.equal(ws.catalog["@types/react-dom"], "19.3.0");
   assert.equal(ws.catalog["@astrojs/preact"], undefined, "no piece uses it");
   assert.match(ws.catalog.preact, /^\d+\.\d+\.\d+$/, "preact-app still needs preact");

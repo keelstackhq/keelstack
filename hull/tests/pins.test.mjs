@@ -205,10 +205,10 @@ test("pins.mjs refuses a [crates] value that is not an exact X.Y.Z", async () =>
 
 test("pins.mjs --check also checks the root Cargo.toml [workspace.dependencies] crate pins", async () => {
   const cargo = await read("Cargo.toml");
-  const toml = (await read("pins.toml")).replace(/^\[crates\]\n/m, '[crates]\ntokio = "1.54.1"\n');
+  const toml = (await read("pins.toml")).replace(/^\[crates\]\n/m, '[crates]\ntokio = "1.54.2"\n');
   const ok = await sandbox({
     "pins.toml": toml,
-    "Cargo.toml": `${cargo}\n[workspace.dependencies]\ntokio = { version = "=1.54.1", features = ["rt"] }\n`,
+    "Cargo.toml": `${cargo}\n[workspace.dependencies]\ntokio = { version = "=1.54.2", features = ["rt"] }\n`,
   });
   assert.equal(run(ok, "--check").status, 0);
   const bad = await sandbox({

@@ -17,7 +17,7 @@ structure, stack, tool versions and config, never app logic. Consumers render it
 ```
 template/splice.toml            template manifest (format 1)
 template/pieces/<id>/           piece.toml + files/ (base, preact-app, ui-storybook, astro-site,
-                                hono-worker, rust-tool, rust-cli, rust-service, postgres, fly, npm-cli, ts-lib, tauri-app, expo-app, docs,
+                                hono-worker, rust-tool, rust-cli, rust-service, postgres, fly, npm-cli, ts-lib, tauri-app, expo-app, specs, docs,
                                 secrets, circleci, circleci-only)
 rigging/                        splice channel template (empty base meta; core, claude, skills; §14)
 template-rust/                  pure Rust template (base, rust-cli, circleci, circleci-only; no
@@ -43,6 +43,7 @@ pnpm test                                   # node --test "tests/**/*.test.mjs"
 pnpm lint && pnpm format:check              # vp lint / vp fmt --check on scripts and tests
 node scripts/render.mjs new --template template --out /tmp/x --piece preact-app:web --json
 node scripts/dogfood.mjs --combo base       # render + install + lint/format/typecheck/test/build
+node scripts/check-pins.mjs                 # network: fails when a template pin is behind (weekly: root hull-pins.yml); holds in scripts/pins-allow.json
 node scripts/dogfood.mjs --combo web --combo site
 ```
 
@@ -63,7 +64,7 @@ change under `template/` or `scripts/`, run dogfood for the combos `affected-com
   `[[post]].when` required.
 - **Each path in at most one ownership class.** No `{{` in paths under `files/`.
 - **Exact versions** in the template's pnpm catalog (spec §7). `vite` is overridden to
-  `@voidzero-dev/vite-plus-core` at the same version as `vite-plus`; a combo's lockfile has one vite.
+  `@voidzero-dev/vite-plus-core` at the build `vite-plus` depends on (`scripts/check-pins.mjs` checks it); a combo's lockfile has one vite.
 - **Turbo caches, Vite+ does not.** Packages call `vp build/test/lint/fmt/pack`; never `vp run`.
 - **CI of generated repos is one job + `ci-ok`**, `pull_request` + `merge_group`, no path filters,
   `fetch-depth: 0` + `filter: blob:none`, `turbo query affected` early exit, `--affected` runs.

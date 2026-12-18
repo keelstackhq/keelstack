@@ -31,11 +31,11 @@ test("base renders the expected classes", async () => {
 test("catalog pins exact versions from the spec", async () => {
   const { dir } = await renderCombo(["base"]);
   const ws = YAML.parse(await read(dir, "pnpm-workspace.yaml"));
-  assert.equal(ws.catalog["vite-plus"], "1.5.1");
-  assert.equal(ws.catalog.turbo, "2.11.10");
+  assert.equal(ws.catalog["vite-plus"], "1.10.0");
+  assert.equal(ws.catalog.turbo, "2.11.14");
   assert.equal(ws.catalog.typescript, "7.0.2");
-  assert.equal(ws.catalog["@types/node"], "24.19.2");
-  assert.equal(ws.overrides.vite, "npm:@voidzero-dev/vite-plus-core@1.5.1");
+  assert.equal(ws.catalog["@types/node"], "24.19.5");
+  assert.equal(ws.overrides.vite, "npm:@voidzero-dev/vite-plus-core@8.4.2000");
   for (const [k, v] of Object.entries(ws.catalog)) assert.match(v, /^\d+\.\d+\.\d+$/, k);
   assert.deepEqual(ws.packages, ["apps/*", "packages/*", "crates/*"]);
   assert.equal(ws.minimumReleaseAge, 4320);
@@ -51,10 +51,12 @@ test("catalog pins exact versions from the spec", async () => {
   assert.equal(ws.peerDependencyRules.allowedVersions.vite, "1");
 });
 
-test("vite override matches the vite-plus pin", async () => {
+test("vite override is an exact vite-plus-core build", async () => {
+  // Since vite-plus 1.7 the core build is not vite-plus's own version: it is the `vite` dependency
+  // of the pinned vite-plus (scripts/check-pins.mjs compares them against the registry).
   const { dir } = await renderCombo(["base"]);
   const ws = YAML.parse(await read(dir, "pnpm-workspace.yaml"));
-  assert.equal(ws.overrides.vite, `npm:@voidzero-dev/vite-plus-core@${ws.catalog["vite-plus"]}`);
+  assert.match(ws.overrides.vite, /^npm:@voidzero-dev\/vite-plus-core@\d+\.\d+\.\d+$/);
 });
 
 test("ci script uses CI_TASKS with --affected", async () => {
@@ -62,7 +64,7 @@ test("ci script uses CI_TASKS with --affected", async () => {
   const pkg = JSON.parse(await read(dir, "package.json"));
   assert.equal(pkg.scripts.ci, `turbo run ${CI_TASKS.join(" ")} --affected`);
   assert.equal(pkg.scripts.check, "turbo run lint format:check typecheck test");
-  assert.equal(pkg.packageManager, "pnpm@12.11.2");
+  assert.equal(pkg.packageManager, "pnpm@12.29.0");
   assert.equal(pkg.devDependencies.docspack, undefined);
 });
 

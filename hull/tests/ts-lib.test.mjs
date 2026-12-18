@@ -73,7 +73,7 @@ test("catalog pins publint and attw", async () => {
   const { dir } = await renderCombo(["base"]);
   const ws = YAML.parse(await read(dir, "pnpm-workspace.yaml"));
   assert.equal(ws.catalog.publint, "0.3.25");
-  assert.equal(ws.catalog["@arethetypeswrong/cli"], "0.18.5");
+  assert.equal(ws.catalog["@arethetypeswrong/cli"], "0.18.6");
 });
 
 test("root AGENTS.md lists ts-lib packages", async () => {

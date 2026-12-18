@@ -127,6 +127,7 @@ One short line per finished task: `YYYY-MM-DD · plan/task · commit`. Test coun
 - 2026-11-27 · D-030 · `feat(hull): cascivo is the default UI` · astro-site on React islands + `@cascivo/astro`, `## UI` section in AGENTS.md, UI rules in preact-app/ui-storybook, cascivo docspack 0.3.5, combo `site-web`; spec §6.2-6.4, §6.9, §7, §8.6, §10.1
 - 2026-11-27 · system description (D-031) · `feat(hull): seed system.toml and the weekly system-check workflow`
 - 2026-12-18 · K10 · `feat(hull): expo-app piece` · Expo SDK 58 (react-native 0.88.2) in `apps/<name>` with Expo Router, jest-expo, `check-workspace.mjs` (one react-native, framework-free shared packages), local `eas build --local` script, `expo` named catalog, combo `mobile`
+- 2026-12-18 · K12 · `feat(hull): specs piece` · spec-driven parity (D-034): `specs/features/<id>.md`, AC-tagged tests, JUnit evidence, `scripts/spec-parity.mjs check|matrix|drift`, gen-ci step, combo `mobile`
 
 ## Measurements
 

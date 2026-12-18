@@ -279,7 +279,7 @@ test("plan job runs cargo deny check advisories only for rust-cli", () => {
     deny.map((s) => s.if),
     ["steps.plan.outputs.kind == 'rust-cli'", "steps.plan.outputs.kind == 'rust-cli'"],
   );
-  assert.equal(deny[0].with.tool, "cargo-deny@0.20.2");
+  assert.equal(deny[0].with.tool, "cargo-deny@0.22.3");
   assert.equal(
     deny[1].run.trim(),
     'cargo deny --manifest-path "$DIR/Cargo.toml" --config "$DIR/deny.toml" check advisories',

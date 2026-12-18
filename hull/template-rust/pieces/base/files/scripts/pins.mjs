@@ -1,6 +1,6 @@
 // Reads pins.toml. Node built-ins only.
 //   node scripts/pins.mjs <key>            print one value (exit 2 on an unknown key)
-//   node scripts/pins.mjs --shell          PIN_RUST='1.99.1' lines for eval/source
+//   node scripts/pins.mjs --shell          PIN_RUST='1.100.1' lines for eval/source
 //   node scripts/pins.mjs --github-output  key=value lines for $GITHUB_OUTPUT
 //   node scripts/pins.mjs --check          exit 1 when rust-toolchain.toml or Cargo.toml disagree
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";

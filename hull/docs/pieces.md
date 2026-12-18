@@ -514,6 +514,32 @@ Files (seed):
 
 - `secrets.toml`
 
+## specs
+
+Spec-driven feature parity: one spec per feature, acceptance criteria tagged in every platform's tests, a dependency-free JUnit parity checker, and an OpenAPI/AsyncAPI drift check
+
+- Multiple instances: no
+- Target: repo root
+- Requires: `base`
+
+Variables:
+
+- none
+
+Files (owned):
+
+- `scripts/spec-parity.mjs`
+- `docs/specs.md`
+- `docs/agents/specs.md`
+
+Files (shared):
+
+- none
+
+Files (seed):
+
+- `specs/**`
+
 ## tauri-app
 
 Tauri v2 desktop shell around a preact-app instance; Rust builds only in the scheduled desktop workflow

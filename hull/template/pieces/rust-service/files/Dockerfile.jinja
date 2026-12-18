@@ -13,9 +13,9 @@ COPY . .
 RUN pnpm install --frozen-lockfile \
  && pnpm turbo run build --filter=./apps/{{ web }}
 {% endif %}
-FROM rust:1.99.1-alpine AS build
+FROM rust:1.100.1-alpine AS build
 # The image's own toolchain, not the one rust-toolchain.toml names (it would download another).
-ENV RUSTUP_TOOLCHAIN=1.99.1
+ENV RUSTUP_TOOLCHAIN=1.100.1
 ARG MAX_BYTES=25000000
 RUN apk add --no-cache musl-dev binutils
 # crt-static for the target only: an explicit --target keeps RUSTFLAGS off host proc-macros.

@@ -9,6 +9,10 @@ const preRun = "if [ -f scripts/ci-pre.sh ]; then bash scripts/ci-pre.sh; fi";
 const preName = "Repo CI prelude (scripts/ci-pre.sh)";
 const extraName = "Repo CI extras (scripts/ci-extra.sh)";
 const ifRust = `${notSkipped} && steps.rust.outputs.rust == 'true'`;
+// specs piece (docs/specs.md): present only when scripts/spec-parity.mjs was rendered.
+const specsRun =
+  "node scripts/spec-parity.mjs check --allow-missing-reports && node scripts/spec-parity.mjs drift";
+const specsName = "Spec parity and contract drift (specs piece)";
 
 /**
  * Steps of the generated CI job, in order (secrets-ci design §6.2). `github` is the YAML text of
@@ -26,7 +30,7 @@ const GITHUB_STEPS = [
   {
     id: "checkout",
     github: yml(
-      "      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0",
+      "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
       "        with:",
       "          fetch-depth: 0",
       "          filter: blob:none",
@@ -59,9 +63,9 @@ const GITHUB_STEPS = [
       "      - name: Anything affected?",
       "        id: affected",
       "        env:",
-      "          TURBO_VERSION: 2.11.10",
-      "          # sha256 of the registry tarball linux-64-2.11.10.tgz, computed 2026-11-14",
-      "          TURBO_SHA256: 07e9052d9e823f204ec1f5e18e109bddb6414ad440bab28f54c9d3b009cad470",
+      "          TURBO_VERSION: 2.11.14",
+      "          # sha256 of the registry tarball linux-64-2.11.14.tgz, computed 2026-12-18",
+      "          TURBO_SHA256: cffbfc4120b71cafdb91641584b79593fff78c664865f60f2dfbb1dde592aff1",
       "        run: |",
       "          # A PR is checked out as a merge into the current base branch: diff against its first",
       "          # parent, not the base sha from when the PR was opened (stale: it would count",
@@ -93,9 +97,9 @@ const GITHUB_STEPS = [
   {
     id: "setup-pnpm-node",
     github: yml(
-      "      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0",
+      "      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1",
       `        if: ${notSkipped}`,
-      "      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0",
+      "      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0",
       `        if: ${notSkipped}`,
       "        with:",
       "          node-version-file: .node-version",
@@ -158,10 +162,10 @@ const GITHUB_STEPS = [
   {
     id: "rust-tools",
     github: yml(
-      "      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32",
+      "      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3",
       `        if: ${ifRust}`,
       "        with:",
-      "          tool: cargo-nextest@0.9.148,cargo-deny@0.20.2",
+      "          tool: cargo-nextest@0.9.154,cargo-deny@0.22.3",
     ),
   },
   {
@@ -170,6 +174,14 @@ const GITHUB_STEPS = [
       "      - name: Run affected tasks",
       `        if: ${notSkipped}`,
       `        run: pnpm turbo run ${tasks} --affected --output-logs=errors-only`,
+    ),
+  },
+  {
+    id: "spec-parity",
+    github: yml(
+      `      - name: ${specsName}`,
+      `        if: ${notSkipped} && hashFiles('scripts/spec-parity.mjs') != ''`,
+      `        run: ${specsRun}`,
     ),
   },
   {
@@ -254,9 +266,9 @@ const CIRCLECI = {
     "  - run:",
     "      name: Anything affected?",
     "      environment:",
-    "        TURBO_VERSION: 2.11.10",
-    "        # sha256 of the registry tarball linux-64-2.11.10.tgz, computed 2026-11-09",
-    "        TURBO_SHA256: 07e9052d9e823f204ec1f5e18e109bddb6414ad440bab28f54c9d3b009cad470",
+    "        TURBO_VERSION: 2.11.14",
+    "        # sha256 of the registry tarball linux-64-2.11.14.tgz, computed 2026-12-18",
+    "        TURBO_SHA256: cffbfc4120b71cafdb91641584b79593fff78c664865f60f2dfbb1dde592aff1",
     "      command: |",
     '        t="$(mktemp -d)"',
     '        curl -fsSL -o "$t/turbo.tgz" "https://registry.npmjs.org/@turbo/linux-64/-/linux-64-$TURBO_VERSION.tgz"',
@@ -332,8 +344,8 @@ const CIRCLECI = {
     "      name: Rust toolchain (from rust-toolchain.toml)",
     "      command: |",
     `        ${rustOnly}`,
-    "        # rustup 1.29.2, verified 2026-10-28 (static.rust-lang.org rustup-init.sha256)",
-    '        curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/1.29.2/x86_64-unknown-linux-gnu/rustup-init"',
+    "        # rustup 1.29.4, verified 2026-12-18 (static.rust-lang.org rustup-init.sha256)",
+    '        curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init"',
     '        echo "5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24f4  /tmp/rustup-init" | sha256sum -c - || exit 1',
     "        chmod +x /tmp/rustup-init",
     "        /tmp/rustup-init -y --profile minimal --default-toolchain none",
@@ -358,18 +370,18 @@ const CIRCLECI = {
     '        tools="$HOME/.hull-tools"',
     '        mkdir -p "$tools/bin"',
     '        echo "export PATH=\\"$tools/bin:\\$PATH\\"" >> "$BASH_ENV"',
-    "        # cargo-nextest 0.9.148 linux-gnu release asset; sha256 computed 2026-10-28 by downloading",
-    "        # https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.148/cargo-nextest-0.9.148-x86_64-unknown-linux-gnu.tar.gz",
+    "        # cargo-nextest 0.9.154 linux-gnu release asset; sha256 computed 2026-12-18 by downloading",
+    "        # https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz",
     "        # (no checksum file is published)",
     '        t="$(mktemp -d)"',
-    '        curl -fsSL -o "$t/nextest.tgz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.148/cargo-nextest-0.9.148-x86_64-unknown-linux-gnu.tar.gz"',
-    '        echo "223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc  $t/nextest.tgz" | sha256sum -c - || exit 1',
+    '        curl -fsSL -o "$t/nextest.tgz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz"',
+    '        echo "4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31  $t/nextest.tgz" | sha256sum -c - || exit 1',
     '        tar -xzf "$t/nextest.tgz" -C "$t" cargo-nextest',
     '        install -m 755 "$t/cargo-nextest" "$tools/bin/cargo-nextest"',
-    "        # cargo-deny 0.20.2 musl, sha256 from the release's .sha256 asset, 2026-10-28",
-    '        curl -fsSL -o "$t/deny.tgz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz"',
-    '        echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  $t/deny.tgz" | sha256sum -c - || exit 1',
-    '        tar -xzf "$t/deny.tgz" -C "$t" --strip-components=1 cargo-deny-0.20.2-x86_64-unknown-linux-musl/cargo-deny',
+    "        # cargo-deny 0.22.3 musl, sha256 from the release's .sha256 asset, 2026-12-18",
+    '        curl -fsSL -o "$t/deny.tgz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz"',
+    '        echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  $t/deny.tgz" | sha256sum -c - || exit 1',
+    '        tar -xzf "$t/deny.tgz" -C "$t" --strip-components=1 cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny',
     '        install -m 755 "$t/cargo-deny" "$tools/bin/cargo-deny"',
   ),
   "run-affected": yml(
@@ -382,6 +394,13 @@ const CIRCLECI = {
       '      key: rust-v2-{{ checksum ".rust-cache-key" }}',
       "      paths: [~/.cargo/registry, target]",
     ),
+  ),
+  "spec-parity": yml(
+    "  - run:",
+    `      name: ${specsName}`,
+    "      command: |",
+    "        [ -f scripts/spec-parity.mjs ] || exit 0",
+    `        ${specsRun}`,
   ),
   "ci-extra": yml("  - run:", `      name: ${extraName}`, `      command: ${extraRun}`),
   duration: yml(
@@ -546,7 +565,7 @@ export const RUST_CI_PLAN = Object.freeze(
     {
       id: "rust-tools",
       github: yml(
-        "      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32",
+        "      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3",
         `        if: ${NOT_DOCS}`,
         "        with:",
         "          tool: cargo-nextest@${{ steps.pins.outputs.nextest }},cargo-deny@${{ steps.pins.outputs.cargo_deny }}",

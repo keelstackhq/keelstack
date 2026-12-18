@@ -28,14 +28,14 @@ async function walk(dir, rel = "") {
 }
 
 const DEPENDENCIES = {
-  clap: "4.6.7",
-  clap_complete: "4.6.11",
-  clap_mangen: "0.3.3",
+  clap: "4.6.10",
+  clap_complete: "4.6.12",
+  clap_mangen: "0.3.4",
   thiserror: "2.0.21",
   serde: "1.0.230",
   serde_json: "1.0.157",
-  tracing: "0.1.44",
-  "tracing-subscriber": "0.3.23",
+  tracing: "0.1.45",
+  "tracing-subscriber": "0.3.24",
 };
 const DEV_DEPENDENCIES = {
   assert_cmd: "2.2.2",
@@ -226,14 +226,14 @@ test("no Rust source contains {{, {% or {#", async () => {
   assert.ok((await walk(dir, "crates/cli/src")).length === 7);
 });
 
-test("base with rust-cli: root Cargo.toml members crates/*, toolchain 1.99.1 + clippy + rustfmt, rust-affected rendered", async () => {
+test("base with rust-cli: root Cargo.toml members crates/*, toolchain 1.100.1 + clippy + rustfmt, rust-affected rendered", async () => {
   const { dir, result } = await renderCombo(PIECES);
   const cargo = await read(dir, "Cargo.toml");
   assert.match(cargo, /members = \[\n {2}"crates\/\*",\n\]/);
   assert.match(cargo, /unsafe_code = "forbid"/);
   assert.equal(
     await read(dir, "rust-toolchain.toml"),
-    '[toolchain]\nchannel = "1.99.1"\ncomponents = ["clippy", "rustfmt"]\n',
+    '[toolchain]\nchannel = "1.100.1"\ncomponents = ["clippy", "rustfmt"]\n',
   );
   assert.equal(byPath(result)[".github/scripts/rust-affected.mjs"], "owned");
   const both = await renderCombo(["base", "rust-cli:cli", "preact-app:web", "tauri-app:desktop"]);
@@ -241,7 +241,7 @@ test("base with rust-cli: root Cargo.toml members crates/*, toolchain 1.99.1 + c
     await read(both.dir, "Cargo.toml"),
     /members = \[\n {2}"crates\/\*",\n {2}"apps\/\*\/src-tauri",\n\]/,
   );
-  assert.match(await read(both.dir, "rust-toolchain.toml"), /channel = "1\.99\.1"/);
+  assert.match(await read(both.dir, "rust-toolchain.toml"), /channel = "1\.100\.1"/);
 });
 
 const TURBO_LINE = '  "globalDependencies": ["vite.config.ts", "tsconfig.base.json"],\n';
@@ -326,7 +326,7 @@ test("renovate preset groups clap and tracing and tracks the cargo-deny pin", as
   assert.deepEqual(mgr.managerFilePatterns, ["/^\\.github/workflows/.*\\.ya?ml$/"]);
   const ci = await readFile(join(BASE, ".github/workflows/ci.yml.jinja"), "utf8");
   const m = new RegExp(mgr.matchStrings[0]).exec(ci);
-  assert.equal(m?.groups?.currentValue, "0.20.2");
+  assert.equal(m?.groups?.currentValue, "0.22.3");
 });
 
 test("per-instance notes: AGENTS.md owned within 20 lines, CLAUDE.md seed", async () => {

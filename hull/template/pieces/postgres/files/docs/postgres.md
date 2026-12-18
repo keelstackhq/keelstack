@@ -12,6 +12,6 @@ needs no CA bundle). Connection URL: `DATABASE_URL`; add `?sslmode=require` for 
   at the end (also on panic). `TestDb.pool` is a `PgPool`. It needs a server it may create
   databases on: `DATABASE_URL` (default `postgres://postgres:postgres@localhost:5432/postgres`).
   CI starts a Postgres service container with exactly that URL.
-- Local server: `docker run --rm -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:17`.
+- Local server: `docker run --rm -p 5432:5432 -e POSTGRES_PASSWORD=postgres postgres:19`.
 - Added later with `splice add postgres`? Wire it by hand: the `sqlx` dependency in `Cargo.toml`,
   `mod db;` and the `migrate` function in `src/main.rs`, `database_url` in `src/config.rs`.

@@ -1,1 +1,4 @@
-{ "name": "mobile", "pieces": ["base", "preact-app:web", "expo-app:mobile", "rust-service"] }
+{
+  "name": "mobile",
+  "pieces": ["base", "preact-app:web", "expo-app:mobile", "rust-service", "specs"]
+}
