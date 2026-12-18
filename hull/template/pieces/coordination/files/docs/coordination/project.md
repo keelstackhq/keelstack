@@ -26,9 +26,9 @@ Append-only, never reorder: `package.json` (root), `pnpm-lock.yaml`, `Cargo.toml
 
 ## Migration ranges
 
-| WP / area | Range |
-| --------- | ----- |
-| (none yet) |      |
+| WP / area  | Range |
+| ---------- | ----- |
+| (none yet) |       |
 
 ## Quality bar
 
@@ -37,12 +37,12 @@ route. UI matches the designs on the production build.
 
 ## Review pairs
 
-| Author                          | Reviewer          |
-| ------------------------------- | ----------------- |
-| codex                           | claude-ext        |
-| claude-ext                      | codex             |
-| orchestrator, odd issue number  | codex             |
-| orchestrator, even issue number | claude-ext        |
+| Author                          | Reviewer   |
+| ------------------------------- | ---------- |
+| codex                           | claude-ext |
+| claude-ext                      | codex      |
+| orchestrator, odd issue number  | codex      |
+| orchestrator, even issue number | claude-ext |
 
 ## Maturity gate
 
