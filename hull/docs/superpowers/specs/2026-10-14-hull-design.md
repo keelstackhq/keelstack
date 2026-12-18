@@ -1532,4 +1532,3 @@ is versioned `spec: 1` and written in the rendered `docs/specs.md`.
 - AI layer: one `## Pieces` line in `AGENTS.md` (spec first, tests tagged with AC ids, then code, `done`
   only with passing tagged tests); detail in `docs/agents/specs.md`.
 - Combo `mobile` includes it. Not offered in the site picker.
-
