@@ -17,14 +17,14 @@ scripts/spec-parity.mjs   check | matrix | drift
 
 ```markdown
 ---
-spec: 1                  # format version, required
-id: billing              # ^[a-z][a-z0-9-]*$, equals the file name
+spec: 1 # format version, required
+id: billing # ^[a-z][a-z0-9-]*$, equals the file name
 title: Billing
-status:                  # exactly the platforms of parity.toml
-  web: done              # planned | done | n/a
+status: # exactly the platforms of parity.toml
+  web: done # planned | done | n/a
   mobile: planned
   desktop: n/a
-reasons:                 # required for each n/a, only for n/a
+reasons: # required for each n/a, only for n/a
   desktop: no billing UI on desktop
 ---
 

@@ -1,4 +1,4 @@
-//! Snapshot upload to S3-compatible storage (Cloudflare R2): SigV4 by hand over rustls (ring).
+//! Snapshot upload to S3-compatible storage (Cloudflare R2): SigV4 by hand over rustls (aws-lc-rs).
 //! Only built with feature `s3-backup`. Errors never include response bodies or credentials.
 
 use std::path::Path;
@@ -221,7 +221,7 @@ async fn upload_inner(config: &S3Config, file: &Path) -> Result<(), String> {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
     let tls =
-        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+        ClientConfig::builder_with_provider(Arc::new(rustls::crypto::aws_lc_rs::default_provider()))
             .with_safe_default_protocol_versions()
             .map_err(|e| format!("tls setup failed: {e}"))?
             .with_root_certificates(roots)
