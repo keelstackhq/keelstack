@@ -1,0 +1,21 @@
+{
+  "coordination": 1,
+  "labels": [
+    { "name": "type:wp", "color": "bfdadc", "description": "Work package" },
+    { "name": "status:triage", "color": "ededed", "description": "New, the orchestrator has not assigned it yet" },
+    { "name": "status:ready", "color": "c2e0c6", "description": "Assigned, can start" },
+    { "name": "status:in-progress", "color": "fbca04", "description": "Being worked on (PR may be draft)" },
+    { "name": "status:review", "color": "d4c5f9", "description": "PR open, waiting for review" },
+    { "name": "status:blocked", "color": "b60205", "description": "Needs an answer; see last comment" },
+    { "name": "status:done", "color": "0e8a16", "description": "Merged into the integration branch" },
+    { "name": "verdict:approve", "color": "0e8a16", "description": "Reviewer approved the current head" },
+    { "name": "verdict:changes", "color": "b60205", "description": "Reviewer asked for changes" },
+    { "name": "needs:{{ owner }}", "color": "d93f0b", "description": "Only the owner can answer; the orchestrator relays" },
+    { "name": "agent:orchestrator", "color": "5319e7", "description": "Orchestrator and its threads" },
+    { "name": "agent:codex", "color": "0e8a16", "description": "Codex" },
+    { "name": "agent:claude-ext", "color": "1d76db", "description": "External Claude" },
+    { "name": "review:orchestrator", "color": "5319e7", "description": "Orchestrator reviews this PR" },
+    { "name": "review:codex", "color": "0e8a16", "description": "Codex reviews this PR" },
+    { "name": "review:claude-ext", "color": "1d76db", "description": "External Claude reviews this PR" }
+  ]
+}

@@ -128,6 +128,7 @@ One short line per finished task: `YYYY-MM-DD · plan/task · commit`. Test coun
 - 2026-11-27 · system description (D-031) · `feat(hull): seed system.toml and the weekly system-check workflow`
 - 2026-12-18 · K10 · `feat(hull): expo-app piece` · Expo SDK 58 (react-native 0.88.2) in `apps/<name>` with Expo Router, jest-expo, `check-workspace.mjs` (one react-native, framework-free shared packages), local `eas build --local` script, `expo` named catalog, combo `mobile`
 - 2026-12-18 · K12 · `feat(hull): specs piece` · spec-driven parity (D-034): `specs/features/<id>.md`, AC-tagged tests, JUnit evidence, `scripts/spec-parity.mjs check|matrix|drift`, gen-ci step, combo `mobile`
+- 2026-12-18 · K13 · `feat(hull): coordination piece` · multi-agent coordination over GitHub issues (D-035): owned `COORDINATION.md`, issue forms, `scripts/coordination.mjs labels|check`; seed `labels.json`, `docs/coordination/project.md`; var `owner`; combo `mobile`
 
 ## Measurements
 

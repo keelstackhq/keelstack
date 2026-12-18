@@ -1532,3 +1532,23 @@ is versioned `spec: 1` and written in the rendered `docs/specs.md`.
 - AI layer: one `## Pieces` line in `AGENTS.md` (spec first, tests tagged with AC ids, then code, `done`
   only with passing tagged tests); detail in `docs/agents/specs.md`.
 - Combo `mobile` includes it. Not offered in the site picker.
+
+### `coordination` (2026-12-18, D-035)
+
+Root-level piece (no `target`, requires `base`) for several agents (orchestrator, Codex, external
+Claude) working one repo with GitHub issues as the board. Var `owner` (default `owner`, pattern
+`^[a-z][a-z0-9-]*$`) names the `needs:<owner>` escalation label; no other piece declares it.
+
+- Files: owned `COORDINATION.md` (protocol: truth, loop, conflict rules, new issues, questions,
+  cross review, maturity gate, honesty; marker `coordination: 1`), `.github/ISSUE_TEMPLATE/{work-package,follow-up,config}.yml`,
+  `docs/agents/coordination.md`, `scripts/coordination.mjs`; seed `.github/labels.json`,
+  `docs/coordination/project.md`.
+- Owned vs seed: the protocol is the same for every project and flows through `splice update`; project
+  facts (integration branch, gates, shared files, migration ranges, review pairs, agent labels) live
+  in the seed files the project edits freely.
+- `scripts/coordination.mjs` (dependency-free): `labels [--dry-run] [--offline] [--repo o/n]` creates
+  and patches labels through `gh api` (never deletes; repo from `git remote get-url origin`);
+  `check` validates the marker and the 8 sections, the 8 project headings and `labels.json`
+  (valid, unique, 6-hex colors, required `type`, `status`, `verdict`, `agent:orchestrator`, a
+  `needs:*` label and a `review:X` per `agent:X`).
+- AI layer: one `## Pieces` line in `AGENTS.md` pointing at `COORDINATION.md`. Combo `mobile` includes it.

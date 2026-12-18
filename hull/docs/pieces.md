@@ -158,6 +158,36 @@ Files (seed):
 
 - none
 
+## coordination
+
+Multi-agent coordination: GitHub issues as the board, agent/status/review/verdict labels, owned paths and migration ranges, cross-agent review verdicts, one owner escalation path, a maturity gate; COORDINATION.md, issue forms, label sync
+
+- Multiple instances: no
+- Target: repo root
+- Requires: `base`
+
+Variables:
+
+- `owner`: owner handle for the needs:<owner> label; default `owner`; pattern `^[a-z][a-z0-9-]*$`
+
+Files (owned):
+
+- `COORDINATION.md`
+- `.github/ISSUE_TEMPLATE/work-package.yml`
+- `.github/ISSUE_TEMPLATE/follow-up.yml`
+- `.github/ISSUE_TEMPLATE/config.yml`
+- `docs/agents/coordination.md`
+- `scripts/coordination.mjs`
+
+Files (shared):
+
+- none
+
+Files (seed):
+
+- `.github/labels.json`
+- `docs/coordination/project.md`
+
 ## docs
 
 docspack: local, version-locked docs for AI agents, with a packs manifest

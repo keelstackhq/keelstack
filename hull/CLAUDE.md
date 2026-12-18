@@ -17,7 +17,7 @@ structure, stack, tool versions and config, never app logic. Consumers render it
 ```
 template/splice.toml            template manifest (format 1)
 template/pieces/<id>/           piece.toml + files/ (base, preact-app, ui-storybook, astro-site,
-                                hono-worker, rust-tool, rust-cli, rust-service, postgres, fly, npm-cli, ts-lib, tauri-app, expo-app, specs, docs,
+                                hono-worker, rust-tool, rust-cli, rust-service, postgres, fly, npm-cli, ts-lib, tauri-app, expo-app, specs, coordination, docs,
                                 secrets, circleci, circleci-only)
 rigging/                        splice channel template (empty base meta; core, claude, skills; §14)
 template-rust/                  pure Rust template (base, rust-cli, circleci, circleci-only; no
