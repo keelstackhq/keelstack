@@ -149,7 +149,7 @@ test("docs/actions.md on disk equals actionsDoc()", async () => {
   const { actionsDoc } = await import("../scripts/actions-doc.mjs");
   const disk = await readFile(ROOT + "docs/actions.md", "utf8");
   assert.equal(disk, await actionsDoc(), "run: pnpm docs:actions");
-  assert.match(disk, /fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09/);
+  assert.match(disk, /3d3c42e5aac5ba805825da76410c181273ba90b1/);
 });
 
 // Coverage is file-level: every workflow/action source (template, template-rust, rigging) must be

@@ -5,17 +5,17 @@ setup: true
 jobs:
   setup:
     docker:
-      # cimg/base 2026.10, digest of the multi-arch index verified 2026-10-28 (Docker Hub registry)
-      - image: cimg/base:2026.10@sha256:e133b1e03b06cafa4a66dbe6bdb350e6ed7133729b1a4f812635b82c6e1e5389
+      # cimg/base 2026.11, digest of the multi-arch index verified 2026-12-18 (Docker Hub registry)
+      - image: cimg/base:2026.11@sha256:4e57f523172e8f5bbf9cb57393b80c964ac0e6c75ee70ebd8c980d11bb503c01
     resource_class: small
     steps:
       - checkout
       - run:
           name: Install CircleCI CLI
           environment:
-            # circleci-cli 1.11.0, verified 2026-10-28 (release circleci-cli_1.11.0_checksums.txt)
-            CIRCLECI_CLI_VERSION: 1.11.0
-            CIRCLECI_CLI_SHA256: 70c3a935e0c2d71d42ba65f0005696eb17fd65fb625c678f45311b826d56de47
+            # circleci-cli 1.23.0, verified 2026-12-18 (release circleci-cli_1.23.0_checksums.txt)
+            CIRCLECI_CLI_VERSION: 1.23.0
+            CIRCLECI_CLI_SHA256: 263a30dec51382018aec019ea0a67a0cb5b6bc263a4a9589a4422461ccdd6e99
           command: |
             curl -fsSL -o /tmp/cli.tgz "https://github.com/CircleCI-Public/circleci-cli/releases/download/v${CIRCLECI_CLI_VERSION}/circleci-cli_${CIRCLECI_CLI_VERSION}_linux_amd64.tar.gz"
             echo "${CIRCLECI_CLI_SHA256}  /tmp/cli.tgz" | sha256sum -c - || exit 1

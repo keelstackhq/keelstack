@@ -459,9 +459,20 @@ every PR touching those paths. It stays off by default for that reason.
 ```toml
 [cloudflare.r2]
 bucket = "app-backups"      # required; R2 bucket name rules (3–63 of [a-z0-9-], no leading/trailing -)
-retention_days = 30         # required, 1–3650: objects under `prefix` expire after this many days
+retention_days = 30         # required unless cors_origins is set; 1–3650: objects under `prefix` expire after this many days
 prefix = "db/"              # optional (default ""): the lifecycle rule's object prefix
+cors_origins = ["https://app.example.com"]  # optional: browser CORS rule (`*` or scheme://host[:port], no path)
+cors_methods = ["GET", "PUT", "HEAD"]       # optional, default as shown (GET PUT POST DELETE HEAD)
+cors_headers = ["content-type"]             # optional, default as shown: allowed request headers
+cors_max_age = 3600                         # optional, 1–86400 seconds
 ```
+
+**CORS (app bucket).** With `cors_origins` the bucket gets one CORS rule `hoist: cors`
+(`GET /accounts/{a}/r2/buckets/{b}/cors`, written by `PUT` of the whole list with every other rule
+kept; item kind `r2_cors`, key = bucket: `create` / `update` ("origins differ", "methods differ",
+"headers differ", "maxAgeSeconds differ") / `ok`). Without `retention_days` the section is an app
+bucket: no lifecycle rule and no token (`r2_bucket` and `r2_cors` only). `cors_methods`,
+`cors_headers` and `cors_max_age` without `cors_origins` are exit 3.
 
 Unknown keys are an error (exit 3). The section needs `[cloudflare] account_id` (or
 `CLOUDFLARE_ACCOUNT_ID`) like every Cloudflare resource. Items, all in area `cloudflare`:
@@ -514,14 +525,43 @@ zone = "example.com"        # required: the Cloudflare zone
 host = "app.example.com"    # required: the zone itself or a name under it
 targets = ["203.0.113.7", "2001:db8::7"]   # A for IPv4, AAAA for IPv6; or "fly"
 fly_app = "app"             # with targets = "fly": `fly ips list -a <app> --json` (default: no -a)
-proxied = false             # optional; only false is accepted (DNS only, grey cloud)
+proxied = false             # optional; true only with targets = "fly" (see "Proxied Fly origin" below)
+origin_lock_header = "X-Origin-Verify"   # with proxied = true: header Cloudflare sets on every request
+origin_lock_env = "ORIGIN_LOCK"          # with proxied = true: NAME of the env var holding its value
 no_mail = true              # optional: SPF `v=spf1 -all` on host, DMARC `v=DMARC1; p=reject` on _dmarc.host
 ```
 
 `targets = "fly"` reads `fly ips list --json` (program `HOIST_FLY`, default `fly`; a read, so
 allowed in `plan`/`check`) and takes every `Address` whose `Type` is `v4`, `shared_v4` or `v6`;
-a failure makes the records `unknown` with the reason. `proxied = true` is exit 3: a proxied
-record breaks Let's Encrypt HTTP challenges and replaces the client IP.
+a failure makes the records `unknown` with the reason. `proxied = true` with IP `targets` is
+exit 3: a proxied record breaks Let's Encrypt HTTP challenges and replaces the client IP; the only
+supported proxied mode is a Fly origin (next).
+
+**Proxied Fly origin (opt-in).** `proxied = true` needs `targets = "fly"`. The A/AAAA records from
+`fly ips list` are wanted proxied (orange cloud): a DNS-only one is `drift` ("DNS only (grey cloud);
+want proxied (orange cloud)", `PATCH {proxied: true}`), `create` posts `proxied: true`. HTTP-01
+cannot pass the proxy, so hoist also wants the DNS-01 record Fly names: `fly certs show <host>
+[-a <app>] --json` gives `DNSValidationHostname` and `DNSValidationTarget`; item
+`_acme-challenge.<host> CNAME <target>`, always DNS only (`create`, `update` via `PATCH`, `ok`). If
+the certificate does not exist yet or `fly` fails the item is `unknown` ("add the certificate
+first: fly certs add <host>"; an owner step). Cloudflare SSL mode must be Full (strict) (not
+checked). Reads add `GET /zones/{z}/dns_records?name=_acme-challenge.<host>`.
+
+**Origin lock.** Fly cannot easily do Authenticated Origin Pulls with its own certificates, so the
+lock is a shared secret header: `origin_lock_header` + `origin_lock_env` (both or neither; both need
+`proxied = true`; the header is letters, digits and `-`; the env var name is a name, never the
+value) make hoist own one Transform Rule (`description` `hoist: origin lock`, phase
+`http_request_late_transform`, action `rewrite`, expression `(http.host eq "<host>")`, header
+`set`) via `GET`/`PUT /zones/{z}/rulesets/phases/http_request_late_transform/entrypoint` (the
+other rules are kept). Item kind `dns_record`, key `origin-lock <host>`: `ok`; `create`/`update`
+with the differences named (`disabled`, `expression differs`, `header X is not set`, `header X value
+differs`, never a value); `pending` plus human step `dns-origin-lock:<host>` when the rule must be
+written but the env var is empty (run `hoist apply` under `sops exec-env`, D-secrets flow: the
+value lives in sops, hoist reads it from the environment only). With the env var unset and the
+rule present and equal otherwise, the item is `ok` ("value not compared"). The value is never in
+an item, step, error or log. The app (any platform) reads the same header name and value from its
+own env and refuses requests without it, e.g. `ORIGIN_LOCK_HEADER` / `ORIGIN_LOCK_VALUE`.
+The token needs `Zone > Transform Rules > Edit` in addition.
 
 Reads: `GET /zones?name=<zone>` (zone id), then `GET /zones/{z}/dns_records?name=<host>` and, with
 `no_mail`, `?name=_dmarc.<host>`. Items, kind `dns_record`, key `<name> <TYPE> <content>`:
@@ -1945,6 +1985,26 @@ replaces = "publish"             # the role it stands in for
 - The secret names a credential stands for are its `storage[].key` values. `GITHUB_TOKEN` is
   never a credential.
 
+**`[[postgres]]` (Fly Managed Postgres).** Creating the cluster, databases, roles and connection
+secrets is an owner step (`docs/owner.md`); hoist only checks.
+
+```toml
+[[postgres]]
+cluster = "acme-db"                     # required: name in `fly mpg list`
+org = "acme"                            # optional: `fly mpg list --org`
+app = "myapp"                           # required: Fly app that receives the secrets
+databases = ["app_staging", "app_production"]   # must exist
+roles = ["co_owner", "co_app", "co_system"]     # must exist (names are yours, not fixed)
+secrets = ["DATABASE_URL", "DATABASE_DIRECT_URL"]   # default as shown; names only, set on `app`
+```
+
+`system check --live` runs `fly mpg list [--org o] --json`, then `fly mpg databases list <id>
+--json` and `fly mpg users list <id> --json` (read-only, token in env only) and `fly secrets list`
+for `app`. Items, kind `postgres`: `<cluster>`, `<cluster>/database:<n>`, `<cluster>/role:<n>`,
+`<cluster>/secret:<NAME>`. Present: `ok`. Missing: `pending` plus a human step with the owner
+action (exit 2). No token, an old flyctl or a failed command: `unknown` with the fix. Unknown
+keys are exit 3; secret values are never read.
+
 ### 17.3 `hoist system init`
 
 Drafts `system.toml` from what the repo already says: `${{ secrets.X }}` in
@@ -2015,7 +2075,7 @@ never a failure of the check; exit codes stay 17.1 (`unknown` alone is exit 0).
 | --- | --- | --- | --- |
 | `cloudflare` | `CLOUDFLARE_API_TOKEN` (+ `CLOUDFLARE_ACCOUNT_ID`) | `GET /user/tokens`, `/accounts/{id}/tokens`; `/user/tokens/verify` with the credential's own value | token (matched by `provider_ref`: id or `hoist:` name) missing, not `active`, expiry differs from `expires_at`, a declared `scopes` entry is not a permission group name |
 | `github` | `GITHUB_TOKEN`/`GH_TOKEN`/`gh` | repo and environment secret lists of every `gh-secret`/`gh-env-secret` storage; `GET /user` header `github-authentication-token-expiration` with a PAT's own value | declared storage missing or older than `rotate_every` (`live_storage`); a secret in a listed scope no credential declares (`undeclared`); PAT expiry differs |
-| `fly` | `FLY_API_TOKEN` | `fly tokens list`, `fly secrets list` (app from `fly-secret` storage or `resources = ["app:NAME"]`) | token missing, revoked or other expiry; `fly-secret` missing; undeclared app secret |
+| `fly` | `FLY_API_TOKEN` | `fly tokens list`, `fly secrets list` (app from `fly-secret` storage or `resources = ["app:NAME"]`); with `[[postgres]]` also `fly mpg list`, `fly mpg databases list`, `fly mpg users list` (below) | token missing, revoked or other expiry; `fly-secret` missing; undeclared app secret |
 | `npm` | `NPM_TOKEN` | `GET /-/npm/v1/tokens` | token (by key or masked prefix) missing; `readonly` against `role` (publish/read); expiry when listed |
 | `crates` | `CARGO_REGISTRY_TOKEN` | `GET /api/v1/me/tokens` (crates.io may refuse API tokens here: `unknown`) | token missing or expired; declared scopes not granted |
 | `google` (`gcp`, `gsc`) | `GOOGLE_OAUTH_ACCESS_TOKEN` | `GET /v1/projects/{p}/serviceAccounts/{principal}/keys?keyTypes=USER_MANAGED` | key (`provider_ref` = key id) missing, disabled, other `validBeforeTime`; other user-managed keys still active |
@@ -2128,3 +2188,59 @@ the next `hoist secrets rotate ID` revokes them; revoke them by hand and remove 
 re-validates the file and writes `system.toml` (or `--file PATH`, relative to `-C`) (no HTTP, never commits). Item
 `system/stamp/ID` (`update`, or `ok` when nothing changed); exit 0; unknown id or bad date exit 3
 with nothing written.
+
+## 18. Fleet rollout (`cells.toml`, `hoist fleet`)
+
+keelstack K9 (CompanyOS plan §2.6): one image, many cells. `hoist fleet` rolls ONE image digest
+over the cells listed in `cells.toml` (repo root, or `--file PATH`), wave by wave, health-gated.
+Provider-neutral: the cell's `driver` says how to deploy; the engine is the same.
+
+### 18.1 CLI
+
+```
+hoist fleet plan    --digest sha256:<64 hex> [--file PATH]
+hoist fleet rollout --digest sha256:<64 hex> [--file PATH] [--rollback-wave]
+```
+
+- `plan` is a dry run: parses and validates the file, runs no subprocess and sends no HTTP;
+  one item per cell, in rollout order, `update`, reason = the deploy command and the health gate.
+  Exit 0 (3 on a bad file or digest).
+- `rollout` runs the cells. Per cell: learn the previous image, deploy, health-gate. Items
+  `fleet/cell/NAME`: `ok` (deployed, `verify` = the gate), `drift` (failed; the reason says
+  what failed and what the rollback did), `pending` (not started: an earlier cell failed).
+  With `--rollback-wave` the healthy cells of the failed cell's wave are rolled back too and
+  reported `drift`. Exit 0 all healthy; 1 on the first failure (the rest is untouched; cells of
+  earlier waves keep the new digest, they were healthy). Running the same command again after
+  the fix is safe: deploying a digest a cell already runs is a no-op for the drivers.
+- Stdout stays one report object; the deploy commands' own output goes to stderr.
+
+### 18.2 `cells.toml`
+
+JSON Schema `hoist/schema/cells.schema.json`; unknown keys, a missing driver table, an unknown
+wave, a duplicate name, or an unknown placeholder exit 3 naming the file and key. Example:
+`hoist/examples/cells.toml`.
+
+- `version = 1`; `image` (registry path, no tag; `{image}` = `<image>@<digest>`, required by `fly`);
+  `waves` (order; default `staging, trial, shared, dedicated`).
+- `[[cell]]`: `name`, `wave`, `driver` (`fly|command`), `health_url` (http/https),
+  optional `health_contains` (body must contain it; `{digest}`, `{cell}` replaced; absent: any
+  2xx), `health_timeout_secs` (300), `health_interval_secs` (5).
+- `driver = "fly"`, `[cell.fly]` `app`, `config`: deploys with `fly deploy --image <image> --app APP
+  [-c CONFIG]` (`HOIST_FLY` overrides the program; the config's `release_command` runs the
+  migrations). Previous image: `ImageRef` of the newest entry of `fly releases --app APP --image --json`.
+- `driver = "command"`, `[cell.command]` `deploy`, `rollback`, optional `current`: argument lists
+  (never a shell string; use `["sh","-c",...]` on purpose). Placeholders `{image}`, `{digest}`,
+  `{cell}`; in `rollback` `{image}` and `{previous}` are the previous image. `current` prints the
+  running image (last non-empty stdout line); `{previous}` needs it. Without `current` the
+  rollback runs with an empty previous (e.g. `kubectl rollout undo`). This covers AWS ECS, Cloud
+  Run, k8s or anything with a CLI.
+
+### 18.3 Rules
+
+- Order: waves as listed, file order inside a wave; cells in a wave run one after another.
+- Health gate: GET `health_url` every interval until 2xx (and `health_contains`), else fail after
+  the timeout. Anonymous GET, body read up to 64 KiB, never printed.
+- First failure (deploy exit != 0, gate timeout, or previous image unknown, which deploys
+  nothing): stop, roll the failed cell back to its previous image and gate it for 2xx, skip the rest.
+- Secrets: never in `cells.toml`, never printed. Subprocesses inherit the caller's environment
+  (locally through `sops exec-env`, D-032); no GitHub environment secrets are used.

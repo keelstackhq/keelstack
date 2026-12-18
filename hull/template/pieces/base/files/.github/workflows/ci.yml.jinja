@@ -22,12 +22,25 @@ jobs:
     env:
       TURBO_SCM_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
       TURBO_SCM_HEAD: ${{ github.sha }}
-    steps:
+{% endraw %}{% if "postgres" in pieces %}      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+{% endif %}{% raw %}    steps:
       # step: timer
       - name: Start timer
         run: echo "CI_START=$(date +%s)" >> "$GITHUB_ENV"
       # step: checkout
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
@@ -44,9 +57,9 @@ jobs:
       - name: Anything affected?
         id: affected
         env:
-          TURBO_VERSION: 2.11.10
-          # sha256 of the registry tarball linux-64-2.11.10.tgz, computed 2026-11-14
-          TURBO_SHA256: 07e9052d9e823f204ec1f5e18e109bddb6414ad440bab28f54c9d3b009cad470
+          TURBO_VERSION: 2.11.14
+          # sha256 of the registry tarball linux-64-2.11.14.tgz, computed 2026-12-18
+          TURBO_SHA256: cffbfc4120b71cafdb91641584b79593fff78c664865f60f2dfbb1dde592aff1
         run: |
           # A PR is checked out as a merge into the current base branch: diff against its first
           # parent, not the base sha from when the PR was opened (stale: it would count
@@ -74,9 +87,9 @@ jobs:
         if: steps.affected.outputs.skip != 'true'
         run: if [ -f scripts/ci-pre.sh ]; then bash scripts/ci-pre.sh; fi
       # step: setup-pnpm-node
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: steps.affected.outputs.skip != 'true'
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.affected.outputs.skip != 'true'
         with:
           node-version-file: .node-version
@@ -115,14 +128,18 @@ jobs:
         with:
           key: ${{ hashFiles('rust-toolchain.toml') }}
       # step: rust-tools
-      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: steps.affected.outputs.skip != 'true' && steps.rust.outputs.rust == 'true'
         with:
-          tool: cargo-nextest@0.9.148,cargo-deny@0.20.2
+          tool: cargo-nextest@0.9.154,cargo-deny@0.22.3
       # step: run-affected
       - name: Run affected tasks
         if: steps.affected.outputs.skip != 'true'
         run: pnpm turbo run lint format:check typecheck test build --affected --output-logs=errors-only
+      # step: spec-parity
+      - name: Spec parity and contract drift (specs piece)
+        if: steps.affected.outputs.skip != 'true' && hashFiles('scripts/spec-parity.mjs') != ''
+        run: node scripts/spec-parity.mjs check --allow-missing-reports && node scripts/spec-parity.mjs drift
       # step: ci-extra
       - name: Repo CI extras (scripts/ci-extra.sh)
         if: steps.affected.outputs.skip != 'true'

@@ -146,8 +146,8 @@ test("every downloaded binary is pinned and checked with sha256sum -c ... || exi
   }
   assert.equal([...ciOk.matchAll(/\bcurl\b/g)].length, 3); // rustup, nextest, cargo-deny
   assert.match(ciOk, /rustup\/archive\/\d+\.\d+\.\d+\//);
-  assert.match(ciOk, /cargo-nextest-0\.9\.148/);
-  assert.match(ciOk, /cargo-deny-0\.20\.2/);
+  assert.match(ciOk, /cargo-nextest-0\.9\.154/);
+  assert.match(ciOk, /cargo-deny-0\.22\.3/);
   assert.match(
     await read("src/executors/rust.yml"),
     /image: cimg\/node:[\d.]+@sha256:[0-9a-f]{64}/,

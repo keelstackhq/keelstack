@@ -1,0 +1,1 @@
+- keel: pins.toml refreshed to 0.28.0 (npm integrity re-read from the registry), hull/template-rust tool pins (splice, bosun, hoist) at 0.28.0, and a `keel up` test proving an existing README.md, AGENTS.md and docs/ survive the render untouched.

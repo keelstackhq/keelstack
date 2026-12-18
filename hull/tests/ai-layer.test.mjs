@@ -25,8 +25,8 @@ const varsFor = (pieces) => ({
   ...comboVars,
   ...(pieces.includes("secrets") ? { context_prefix: "hullci" } : {}),
 });
-/** Always-loaded bytes ceiling (max measured 4,389: site-web, with the system.toml line and shorter wording, 2026-11-27; 4,396 with the D-030 ## UI section; 4,393: base + rust-cli + npm-cli; +64 for the guard.md line and its index entry, 2026-11-20). */
-const CEILING = 4400;
+/** Always-loaded bytes ceiling (max measured 4,789: mobile + specs, 2026-12-18; 4,521: mobile, base + preact-app + expo-app + rust-service, 2026-12-18; 4,389: site-web, with the system.toml line and shorter wording, 2026-11-27; 4,396 with the D-030 ## UI section; 4,393: base + rust-cli + npm-cli; +64 for the guard.md line and its index entry, 2026-11-20). */
+const CEILING = 4800;
 
 /** Parse flat `key: value` frontmatter. */
 function frontmatter(text) {
@@ -235,8 +235,9 @@ test("piece bullets sit under ## Pieces in AGENTS.md with no blank lines between
   assert.ok(!/## Pieces/.test(await read(dir, "CLAUDE.md")));
 });
 
-test("every piece id except base, docs, secrets, circleci and circleci-only has a branch in both Pieces chains and one bullet", () => {
-  const skipped = ["base", "docs", "secrets", "circleci", "circleci-only"];
+test("every piece id except base, docs, secrets, circleci, circleci-only, postgres and fly has a branch in both Pieces chains and one bullet", () => {
+  // postgres and fly extend rust-service and add no bullet of their own
+  const skipped = ["base", "docs", "secrets", "circleci", "circleci-only", "postgres", "fly"];
   const ids = readdirSync(join(REAL_TEMPLATE, "pieces")).filter((i) => !skipped.includes(i));
   const src = readFileSync(join(REAL_TEMPLATE, "pieces/base/files/AGENTS.md.jinja"), "utf8");
   const [, heading, rest] = /same-branches #\}([\s\S]*?)\{% endif %\}([\s\S]*)/.exec(src);
@@ -541,6 +542,9 @@ test("all pieces together: AGENTS.md + CLAUDE.md <= 80 lines, index <= 8192 byte
       "ts-lib:lib",
       "rust-cli:cli",
       "npm-cli:npm",
+      "rust-service",
+      "postgres",
+      "fly",
     ],
     { ...comboVars, crate: "cli" },
   );

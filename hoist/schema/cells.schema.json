@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/keelstackhq/keelstack/blob/main/hoist/schema/cells.schema.json",
+  "title": "cells.toml",
+  "description": "The cells of a fleet and the waves they roll out in (hoist spec §18). Never holds a secret.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "cell"],
+  "properties": {
+    "version": { "const": 1 },
+    "image": { "type": "string", "description": "Registry path without tag or digest; {image} is <image>@<digest>. Required by driver fly." },
+    "waves": { "type": "array", "items": { "$ref": "#/$defs/id" }, "description": "Rollout order. Default: staging, trial, shared, dedicated." },
+    "cell": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/cell" } }
+  },
+  "$defs": {
+    "id": { "type": "string", "pattern": "^[a-z0-9][a-z0-9._-]*$" },
+    "args": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+    "cell": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "wave", "driver", "health_url"],
+      "properties": {
+        "name": { "$ref": "#/$defs/id" },
+        "wave": { "$ref": "#/$defs/id" },
+        "driver": { "enum": ["fly", "command"] },
+        "health_url": { "type": "string", "pattern": "^https?://" },
+        "health_contains": { "type": "string", "description": "Body must contain this ({digest}, {cell} replaced); absent: any 2xx." },
+        "health_timeout_secs": { "type": "integer", "minimum": 1 },
+        "health_interval_secs": { "type": "integer", "minimum": 1 },
+        "fly": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["app"],
+          "properties": { "app": { "type": "string" }, "config": { "type": "string" } }
+        },
+        "command": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["deploy", "rollback"],
+          "properties": {
+            "deploy": { "$ref": "#/$defs/args" },
+            "rollback": { "$ref": "#/$defs/args" },
+            "current": { "$ref": "#/$defs/args" }
+          }
+        }
+      }
+    }
+  }
+}

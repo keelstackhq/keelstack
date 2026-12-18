@@ -109,8 +109,8 @@ test("src-tauri crate is a workspace member and not named like -p scripts", asyn
   assert.ok(!tc.includes("clippy"), "tauri-only needs no clippy");
   const bothTc = await read(both.dir, "rust-toolchain.toml");
   assert.match(bothTc, /components = \["clippy", "rustfmt"\]/);
-  assert.match(cargo, /tauri = \{ version = "2\.12\.4"/);
-  assert.match(cargo, /tauri-build = \{ version = "2\.7\.3"/);
+  assert.match(cargo, /tauri = \{ version = "2\.13\.1"/);
+  assert.match(cargo, /tauri-build = \{ version = "2\.8\.1"/);
 });
 
 test("desktop.yml exists only with tauri-app and needs no GitHub expressions", async () => {

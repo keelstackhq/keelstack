@@ -317,6 +317,19 @@ written through). Exit codes: 0 ok, 1 drift (or stale `SYSTEM.md`, failed rotati
 rotation due or human steps, 3 usage or config error. Format: spec section 17; schema:
 `schema/system.schema.json`.
 
+## Fleet rollout (`hoist fleet`)
+
+`hoist fleet plan|rollout --digest sha256:<64 hex> [--file PATH]` rolls one image digest over the
+cells of `cells.toml` (JSON Schema `schema/cells.schema.json`, example `examples/cells.toml`),
+wave by wave (default `staging, trial, shared, dedicated`). Each cell is health-gated (GET its
+`health_url` until 2xx, optionally with the digest in the body); the first failure stops the
+rollout and rolls that cell back to its previous image (`--rollback-wave` also the healthy cells
+of its wave); later cells are untouched, exit 1. `plan` runs nothing. Drivers: `fly`
+(`fly deploy --image <image>@<digest> --app APP -c CONFIG`; previous image from `fly releases`) and
+`command` (your own `deploy`, `rollback` and `current` argument lists with `{image}` `{digest}`
+`{cell}` `{previous}`), so ECS, Cloud Run, k8s or anything else work. Secrets are never in the
+file; commands run with your environment (`sops exec-env`). Spec §18.
+
 ## Apply
 
 `hoist apply [--yes] [--prune] [--area ...]` plans, writes, then verifies like `check`.
@@ -381,9 +394,13 @@ targets = ["203.0.113.7", "2001:db8::7"]  # A for IPv4, AAAA for IPv6; or "fly"
 
 Items are `cloudflare/dns_record`, keyed `<name> <TYPE> <content>`: `create` for a missing
 record, `ok`, `drift` for a proxied (orange cloud) record or an A/AAAA at the host that is not a
-target, `update` for an SPF or DMARC record with other content. Records are always DNS only:
-`proxied = true` is an error, because a proxied record breaks Let's Encrypt HTTP challenges and
-replaces the client IP. `apply` creates the missing records, turns the proxy off, rewrites SPF/DMARC content. A stray A/AAAA record stays `drift` ("pass --prune to delete"); only
+target, `update` for an SPF or DMARC record with other content. Records are DNS only by default:
+`proxied = true` is an error with IP targets, because a proxied record breaks Let's Encrypt HTTP
+challenges and replaces the client IP. The one opt-in is a Fly origin (`targets = "fly"`,
+`proxied = true`): proxied A/AAAA, the `_acme-challenge` CNAME from `fly certs show --json`, and
+an optional origin lock (`origin_lock_header`, `origin_lock_env`: a Transform Rule that sets a
+shared-secret header; the value comes from that env var, e.g. under `sops exec-env`, and is never
+printed; the app compares the header, spec §6.3). `apply` creates the missing records, turns the proxy off, rewrites SPF/DMARC content. A stray A/AAAA record stays `drift` ("pass --prune to delete"); only
 `apply --prune` deletes it, and the confirm prompt names each one (`--adopt` never deletes). A CNAME at the host is drift
 with the human step `dns-cname:<host>`: delete it by hand. `targets = "fly"` reads
 `fly ips list --json` (program `HOIST_FLY`, run in the repo directory), skipping private addresses. DNS needs a token with
@@ -401,9 +418,16 @@ Cloudflare account id like every Cloudflare resource:
 ```toml
 [cloudflare.r2]
 bucket = "app-backups"   # required; 3-63 of a-z, 0-9, -
-retention_days = 30      # required, 1-3650; objects under `prefix` expire after this many days
+retention_days = 30      # required unless cors_origins is set; 1-3650; objects under `prefix` expire after this many days
 prefix = "db/"           # optional (default ""): the lifecycle rule's object prefix
+cors_origins = ["https://app.example.com"]   # optional: CORS rule `hoist: cors` (an app bucket)
+cors_methods = ["GET", "PUT", "HEAD"]        # optional, default as shown
+cors_headers = ["content-type"]              # optional, default as shown
+cors_max_age = 3600                          # optional, seconds
 ```
+
+With `cors_origins` and no `retention_days` the bucket has no lifecycle rule and no token; items
+are `r2_bucket` and `r2_cors`.
 
 Unknown keys exit 3. `plan` and `check` report `r2_bucket`, `r2_lifecycle` and `r2_token` items
 in the `cloudflare` area (GET only). `apply` creates the bucket, sets the lifecycle rule

@@ -1,0 +1,28 @@
+id = "rust-service"
+description = "An axum HTTP service crate: /healthz, graceful shutdown, JSON logs, env-only config, migrate hook, portable static-musl OCI image (serves the preact-app build)"
+requires = ["base"]
+target = "crates/{{ service }}"
+
+[vars]
+service = { prompt = "service crate and binary name", default = "server", pattern = "^[a-z][a-z0-9-]*$" }
+web = { prompt = "preact-app instance whose dist/ the image serves", default = "web", pattern = "^[a-z][a-z0-9-]*$" }
+
+[files]
+owned = ["turbo.json", "deny.toml", "Dockerfile", "Dockerfile.dockerignore", "AGENTS.md"]
+shared = ["Cargo.toml", "package.json"]
+seed = ["deny.local.toml", "src/**", "CLAUDE.md"]
+
+[merge]
+"Cargo.toml" = "toml"
+"package.json" = "json"
+
+[[post]]
+# Chained, not a separate post: splice ran an identical command (base's) only once. `|| true`:
+# run before base's pnpm install it fails, writing nothing, and base's own post writes the list.
+run = "cargo generate-lockfile && { node scripts/licenses.mjs || true; }"
+when = ["new"]
+
+[[post]]
+# `|| true`: without node_modules the script says what to run; CI's check catches it.
+run = "cargo update --workspace && { node scripts/licenses.mjs || true; }"
+when = ["add"]

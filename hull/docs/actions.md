@@ -14,20 +14,22 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 | `actions/attest-build-provenance` | v4.2.2 | `4d101475d8b20a2381f78447822ac1eab6504dd8` |
 | `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
 | `actions/checkout` | v5.1.0 | `fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09` |
-| `actions/create-github-app-token` | v3.3.0 | `64ab729a6294000f5aa4a4bc0b73d1f32bc45510` |
-| `actions/download-artifact` | v5.0.0 | `634f93cb2916e3fdff6788551b99b062d0335ce0` |
+| `actions/create-github-app-token` | v3.4.0 | `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` |
 | `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
 | `actions/setup-node` | v4.4.0 | `49933ea5288caeca8642d1e84afbd3f7d6820020` |
+| `actions/setup-node` | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` |
 | `actions/setup-node` | v5.0.0 | `a0853c24544627f65ddf259abe73b1d18a591444` |
-| `actions/upload-artifact` | v5.0.0 | `330a01c490aca151604b8cf639adc76d48f6c5d4` |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | `dtolnay/rust-toolchain` | stable branch, 2026-10-28 | `b725eda525362e7cf34af9a7243cac1e3f01a7ec` |
+| `dtolnay/rust-toolchain` | stable branch, 2026-12-18 | `e3de266d830a87de7ef0d2a8fd0427848d6e58f1` |
 | `keelstackhq/hoard` | v0.6.1 | `4a6d185fb73af3d973eaa256a88bc0d02c68b63a` |
 | `keelstackhq/hoist/secrets` | v0.5.0 | `85cb17573f8a835a577bce1fdaa653ffca5723b1` |
 | `keelstackhq/keelstack/splice/action` | v0.25.0 | `5816246c9d0166474424c9a877c7762ba15b7f4b` |
+| `pnpm/action-setup` | v6.1.1 | `73e46992e05b19abd31f2f3c20e0e7370d762115` |
 | `pnpm/action-setup` | v4.4.0 | `fc06bc1257f339d1d5d8b3a19a8cae5388b55320` |
 | `superfly/flyctl-actions/setup-flyctl` | v1.6.0 | `ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1` |
 | `Swatinem/rust-cache` | v2.9.3 | `d1527c8f67ef9af357290475d4af4b0fab8f12e0` |
+| `taiki-e/install-action` | v2.91.3 | `501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c` |
 | `taiki-e/install-action` | v2.87.32 | `5488ac5a951645ce95062214902ac4b6bc1a1037` |
 
 ## template
@@ -42,20 +44,17 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 | --- | --- | --- |
 | `actions/attest-build-provenance` | v4.2.2 | `4d101475d8b20a2381f78447822ac1eab6504dd8` |
 | `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
-| `actions/checkout` | v5.1.0 | `fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09` |
-| `actions/create-github-app-token` | v3.3.0 | `64ab729a6294000f5aa4a4bc0b73d1f32bc45510` |
-| `actions/download-artifact` | v5.0.0 | `634f93cb2916e3fdff6788551b99b062d0335ce0` |
+| `actions/create-github-app-token` | v3.4.0 | `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` |
 | `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
-| `actions/setup-node` | v5.0.0 | `a0853c24544627f65ddf259abe73b1d18a591444` |
-| `actions/upload-artifact` | v5.0.0 | `330a01c490aca151604b8cf639adc76d48f6c5d4` |
+| `actions/setup-node` | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
-| `dtolnay/rust-toolchain` | stable branch, 2026-10-28 | `b725eda525362e7cf34af9a7243cac1e3f01a7ec` |
+| `dtolnay/rust-toolchain` | stable branch, 2026-12-18 | `e3de266d830a87de7ef0d2a8fd0427848d6e58f1` |
 | `keelstackhq/hoard` | v0.6.1 | `4a6d185fb73af3d973eaa256a88bc0d02c68b63a` |
 | `keelstackhq/hoist/secrets` | v0.5.0 | `85cb17573f8a835a577bce1fdaa653ffca5723b1` |
 | `keelstackhq/keelstack/splice/action` | v0.25.0 | `5816246c9d0166474424c9a877c7762ba15b7f4b` |
-| `pnpm/action-setup` | v4.4.0 | `fc06bc1257f339d1d5d8b3a19a8cae5388b55320` |
+| `pnpm/action-setup` | v6.1.1 | `73e46992e05b19abd31f2f3c20e0e7370d762115` |
 | `Swatinem/rust-cache` | v2.9.3 | `d1527c8f67ef9af357290475d4af4b0fab8f12e0` |
-| `taiki-e/install-action` | v2.87.32 | `5488ac5a951645ce95062214902ac4b6bc1a1037` |
+| `taiki-e/install-action` | v2.91.3 | `501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c` |
 
 ### template/circleci
 
@@ -69,11 +68,23 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 
 - none
 
+### template/expo-app
+
+- none
+
+### template/fly
+
+- none
+
 ### template/hono-worker
 
 - none
 
 ### template/npm-cli
+
+- none
+
+### template/postgres
 
 - none
 
@@ -85,6 +96,10 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 
 - none
 
+### template/rust-service
+
+- none
+
 ### template/rust-tool
 
 - none
@@ -93,10 +108,14 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 
 | Action | Version | Commit SHA |
 | --- | --- | --- |
-| `actions/checkout` | v5.1.0 | `fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09` |
-| `actions/setup-node` | v5.0.0 | `a0853c24544627f65ddf259abe73b1d18a591444` |
+| `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
+| `actions/setup-node` | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` |
 | `keelstackhq/hoist/secrets` | v0.5.0 | `85cb17573f8a835a577bce1fdaa653ffca5723b1` |
-| `pnpm/action-setup` | v4.4.0 | `fc06bc1257f339d1d5d8b3a19a8cae5388b55320` |
+| `pnpm/action-setup` | v6.1.1 | `73e46992e05b19abd31f2f3c20e0e7370d762115` |
+
+### template/specs
+
+- none
 
 ### template/tauri-app
 
@@ -117,14 +136,13 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 | Action | Version | Commit SHA |
 | --- | --- | --- |
 | `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
-| `actions/checkout` | v5.1.0 | `fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09` |
-| `actions/create-github-app-token` | v3.3.0 | `64ab729a6294000f5aa4a4bc0b73d1f32bc45510` |
+| `actions/create-github-app-token` | v3.4.0 | `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` |
 | `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
-| `actions/setup-node` | v5.0.0 | `a0853c24544627f65ddf259abe73b1d18a591444` |
+| `actions/setup-node` | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | `keelstackhq/keelstack/splice/action` | v0.25.0 | `5816246c9d0166474424c9a877c7762ba15b7f4b` |
 | `Swatinem/rust-cache` | v2.9.3 | `d1527c8f67ef9af357290475d4af4b0fab8f12e0` |
-| `taiki-e/install-action` | v2.87.32 | `5488ac5a951645ce95062214902ac4b6bc1a1037` |
+| `taiki-e/install-action` | v2.91.3 | `501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c` |
 
 ### template-rust/circleci
 
@@ -138,7 +156,7 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 
 | Action | Version | Commit SHA |
 | --- | --- | --- |
-| `actions/checkout` | v5.1.0 | `fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09` |
+| `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
 | `superfly/flyctl-actions/setup-flyctl` | v1.6.0 | `ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1` |
 
 ### template-rust/rust-cli
@@ -221,7 +239,7 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 | Action | Version | Commit SHA |
 | --- | --- | --- |
 | `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
-| `actions/create-github-app-token` | v3.3.0 | `64ab729a6294000f5aa4a4bc0b73d1f32bc45510` |
+| `actions/create-github-app-token` | v3.4.0 | `f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc` |
 | `keelstackhq/keelstack/splice/action` | v0.25.0 | `5816246c9d0166474424c9a877c7762ba15b7f4b` |
 
 ### .github/workflows/verdict.yml

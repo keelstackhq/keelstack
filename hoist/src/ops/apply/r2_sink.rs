@@ -150,6 +150,7 @@ impl R2Run<'_> {
         match change {
             R2Change::Bucket { bucket } => r2::create_bucket(cf, d, bucket),
             R2Change::Lifecycle { bucket, rule } => r2::write_lifecycle(cf, d, bucket, rule),
+            R2Change::Cors { bucket, rule } => r2::write_cors(cf, d, bucket, rule),
             R2Change::Token { name, bucket } => {
                 if self.sink.is_none() {
                     return Err(HoistError::Usage("R2 token was not prepared".into()));

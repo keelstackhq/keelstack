@@ -19,7 +19,7 @@ function checkJob(job, idVar, keyName, perms) {
   const raw = readFileSync(path(job.__file), "utf8");
   assert.match(
     raw,
-    /uses: actions\/create-github-app-token@[0-9a-f]{40} # v3\.3\.0/,
+    /uses: actions\/create-github-app-token@[0-9a-f]{40} # v3\.4\.0/,
     "SHA-pinned with version comment",
   );
   assert.equal(steps[i].if, `vars.${idVar} != ''`);
@@ -44,8 +44,8 @@ test("splice.yml: hull's and template-rust's are byte-identical", () => {
 // The two setup steps template/'s copy adds (splice's [[post]] lockfile hook needs pnpm and node);
 // they run before the App step, so they never see the bot token.
 const SETUP_STEPS = `      # The update runs template [[post]] hooks on this runner, e.g. \`pnpm install --lockfile-only\`.
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
 `;

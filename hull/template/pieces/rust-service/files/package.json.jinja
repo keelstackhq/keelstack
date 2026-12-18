@@ -1,0 +1,12 @@
+{
+  "name": "@{{ scope }}/{{ service }}-service",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "build": "cargo build --release -p {{ service }} --locked",
+    "lint": "cargo clippy -p {{ service }} --all-targets --locked -- -D warnings && node ../../scripts/deny.mjs --manifest-path Cargo.toml --config deny.toml check bans licenses sources",
+    "format:check": "cargo fmt -p {{ service }} --check",
+    "typecheck": "cargo check -p {{ service }} --all-targets --locked",
+    "test": "cargo nextest run -p {{ service }} --locked"
+  }
+}

@@ -42,6 +42,15 @@ account = "{{ scope }}/secrets-shared"
 console = "https://github.com/{{ scope }}/secrets-shared"
 docs = "https://github.com/getsops/sops"
 clis = [{ tool = "hoist", mise = "npm:@keelstackhq/hoist" }, { tool = "sops", mise = "sops" }, { tool = "age", mise = "age" }]
+{% endif %}{% if "fly" in pieces %}
+[[provider]]
+id = "fly"
+capability = "paas.container"
+account = "TODO"
+console = "https://fly.io/dashboard"
+docs = "https://fly.io/docs/security/tokens/"
+clis = [{ tool = "flyctl", mise = "flyctl" }]
+alternatives = ["railway", "render"]
 {% endif %}{% if "circleci" in pieces %}
 # CircleCI keeps its secrets in contexts (no storage kind here); name them in `notes`.
 [[provider]]
@@ -214,6 +223,23 @@ expires_at = "never"
 rotation = { strategy = "manual", command = "hoist secrets rotate cloudflare-account", steps = ["Only when the account changes: gh secret set CLOUDFLARE_ACCOUNT_ID --env preview"] }
 storage = [{ kind = "gh-env-secret", repo = "{{ scope }}/TODO", env = "preview", key = "CLOUDFLARE_ACCOUNT_ID" }]
 consumers = [{ workflow = "preview-deploy.yml", job = "deploy", environment = "preview" }]
+{% endif %}{% if "fly" in pieces %}
+# D-032: no deploy token in GitHub. It lives in the sops secrets repo (or your shell) and reaches
+# scripts/deploy.sh only through `sops exec-env` or `hoist secrets exec` (docs/deploy.md).
+[[credential]]
+id = "fly-deploy"
+provider = "fly"
+kind = "deploy_token"
+role = "deploy"
+purpose = "Fly deploy token for the service apps; read by scripts/deploy.sh from the environment, never stored in GitHub"
+owner = "TODO"
+resources = ["app:TODO"]
+# provider_ref = "<Fly token id from `fly tokens list -a <app>`>"
+max_ttl = "1y"
+rotate_every = "1y"
+rotation = { strategy = "manual", command = "hoist secrets rotate fly-deploy", steps = ["Create a new deploy token: flyctl tokens create deploy --app <app>", "Edit it into the sops secrets repo (`hoist secrets edit`)", "Run scripts/deploy.sh once to prove it, then revoke the old token with flyctl tokens revoke"] }
+storage = [{ kind = "sops", path = "prod/fly.sops.yaml", key = "FLY_API_TOKEN" }]
+consumers = [{ runtime = "owner shell or CI: sops exec-env / hoist secrets exec, then scripts/deploy.sh" }]
 {% endif %}
 [[trust]]
 provider = "github"

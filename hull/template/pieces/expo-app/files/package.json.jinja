@@ -1,0 +1,37 @@
+{
+  "name": "@{{ scope }}/{{ name }}",
+  "version": "0.0.0",
+  "private": true,
+  "main": "expo-router/entry",
+  "scripts": {
+    "dev": "expo start",
+    "lint": "vp lint",
+    "format:check": "vp fmt --check",
+    "typecheck": "tsc --noEmit",
+    "check:workspace": "node scripts/check-workspace.mjs",
+    "test": "node scripts/check-workspace.mjs && jest",
+    "build:native": "bash scripts/native-build.sh"
+  },
+  "dependencies": {
+    "@expo/metro-runtime": "catalog:expo",
+    "expo": "catalog:expo",
+    "expo-constants": "catalog:expo",
+    "expo-linking": "catalog:expo",
+    "expo-router": "catalog:expo",
+    "expo-status-bar": "catalog:expo",
+    "react": "catalog:expo",
+    "react-native": "catalog:expo",
+    "react-native-safe-area-context": "catalog:expo",
+    "react-native-screens": "catalog:expo"
+  },
+  "devDependencies": {
+    "@react-native/jest-preset": "catalog:expo",
+    "@testing-library/react-native": "catalog:expo",
+    "@types/jest": "catalog:expo",
+    "@types/react": "catalog:expo",
+    "jest": "catalog:expo",
+    "jest-expo": "catalog:expo",
+    "typescript": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

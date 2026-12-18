@@ -1,0 +1,34 @@
+name: hull-pins
+
+# Weekly (D-007) plus by hand: fails when a pin in hull/template or hull/template-rust is behind
+# the newest stable version (hull/scripts/check-pins.mjs). Needs the registries, so never on the PR
+# path. Held-back pins are listed with a reason and an end date in hull/scripts/pins-allow.json.
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "23 5 * * 1"
+
+permissions:
+  contents: read
+
+jobs:
+  pins:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: hull
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+        with:
+          package_json_file: hull/package.json
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+        with:
+          node-version-file: hull/.node-version
+          cache: pnpm
+          cache-dependency-path: hull/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile --prefer-offline
+      - run: node scripts/check-pins.mjs

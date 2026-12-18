@@ -1,0 +1,7 @@
+id = "specs"
+description = "Spec-driven feature parity: one spec per feature, acceptance criteria tagged in every platform's tests, a dependency-free JUnit parity checker, and an OpenAPI/AsyncAPI drift check"
+requires = ["base"]
+
+[files]
+owned = ["scripts/spec-parity.mjs", "docs/specs.md", "docs/agents/specs.md"]
+seed = ["specs/**"]

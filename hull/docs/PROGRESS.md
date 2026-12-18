@@ -126,6 +126,8 @@ One short line per finished task: `YYYY-MM-DD · plan/task · commit`. Test coun
 - 2026-11-23 · Guard feedback from a consumer repo: scripts a command runs are read, `$(...)` parse fixed, workflow dispatch/re-run via `gh api` (claude/guard-feedback).
 - 2026-11-27 · D-030 · `feat(hull): cascivo is the default UI` · astro-site on React islands + `@cascivo/astro`, `## UI` section in AGENTS.md, UI rules in preact-app/ui-storybook, cascivo docspack 0.3.5, combo `site-web`; spec §6.2-6.4, §6.9, §7, §8.6, §10.1
 - 2026-11-27 · system description (D-031) · `feat(hull): seed system.toml and the weekly system-check workflow`
+- 2026-12-18 · K10 · `feat(hull): expo-app piece` · Expo SDK 58 (react-native 0.88.2) in `apps/<name>` with Expo Router, jest-expo, `check-workspace.mjs` (one react-native, framework-free shared packages), local `eas build --local` script, `expo` named catalog, combo `mobile`
+- 2026-12-18 · K12 · `feat(hull): specs piece` · spec-driven parity (D-034): `specs/features/<id>.md`, AC-tagged tests, JUnit evidence, `scripts/spec-parity.mjs check|matrix|drift`, gen-ci step, combo `mobile`
 
 ## Measurements
 
@@ -187,6 +189,8 @@ One short line per finished task: `YYYY-MM-DD · plan/task · commit`. Test coun
 - system-check.yml hoist pin (both templates): `HOIST_VERSION: "0.26.0"` assumes the next lockstep release is the first npm `@keelstackhq/hoist` with `hoist system`. Action: after the release, `npm view @keelstackhq/hoist@0.26.0 version`; if the version differs, repin it in `template/pieces/base/files/.github/workflows/system-check.yml`, run `node scripts/sync-shared.mjs` and refresh `tests/fixtures/github-workflows.sha256.json`. Consumer step: replace every `TODO` in `system.toml` and record dates with `hoist system stamp`.
 - splice release that stops passing token variables to post hooks (cross-repo). Action: after it is out, repin `keelstackhq/splice/action` in `splice.yml` of hull, `template/` and `template-rust/` to that release's SHA.
 
+
+- 2026-12-18 · service-pieces · `feat(hull): rust-service, postgres and fly pieces for the pnpm template` · one repo with `preact-app`; combo `service`; CI Postgres service container via gen-ci; `fly-deploy` credential in sops (D-032). Verified: cargo test/clippy/fmt of the rendered crate with a local Postgres 16. Unverified: image build (see below), Fly deploy, CircleCI Postgres.
 
 ## Status
 

@@ -1,0 +1,21 @@
+---
+spec: 1
+id: example
+title: Example feature (replace me)
+status:{% if "preact-app" in pieces %}
+  web: planned{% endif %}{% if "expo-app" in pieces %}
+  mobile: planned{% endif %}{% if "tauri-app" in pieces %}
+  desktop: planned{% endif %}
+---
+
+# Example feature
+
+Why this exists, in one or two sentences. One file per feature: `specs/features/<id>.md`.
+
+### example.AC1 A visitor sees the greeting
+
+```gherkin
+Given a visitor opens the app
+When the home screen loads
+Then a greeting is shown
+```

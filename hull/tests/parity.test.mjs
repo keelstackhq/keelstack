@@ -88,7 +88,7 @@ test("cargo-deny pin equal in template ci.yml, release.yml and the renovate rege
     return [...yml.matchAll(regex)].map((m) => m.groups.currentValue);
   };
   const found = await pins("ci.yml.jinja");
-  assert.deepEqual(found, ["0.20.2"]);
+  assert.deepEqual(found, ["0.22.3"]);
   assert.deepEqual(await pins("release.yml"), found);
   const hull = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
   assert.deepEqual(
@@ -106,7 +106,7 @@ test("cargo-deny pin equal in template ci.yml, release.yml and the renovate rege
     [true, true],
   );
   // a fixture in the shape Renovate sees: the same text, one pin
-  const fixture = "      tool: cargo-nextest@0.9.148,cargo-deny@0.20.2\n";
+  const fixture = "      tool: cargo-nextest@0.9.154,cargo-deny@0.22.3\n";
   assert.deepEqual(
     [...fixture.matchAll(regex)].map((m) => m.groups.currentValue),
     found,
@@ -122,9 +122,9 @@ test("cargo-nextest pin equal in template ci.yml, hull ci.yml and the renovate r
   const pins = (text) => [...text.matchAll(regex)].map((m) => m.groups.currentValue);
   const tmpl = await readFile(`${base}.github/workflows/ci.yml.jinja`, "utf8");
   const hull = await readFile(new URL("../.github/workflows/ci.yml", import.meta.url), "utf8");
-  assert.deepEqual(pins(tmpl), ["0.9.148"]);
-  assert.deepEqual(pins(hull), ["0.9.148"]);
-  assert.deepEqual(pins("      tool: cargo-nextest@0.9.148,cargo-deny@0.20.2\n"), ["0.9.148"]);
+  assert.deepEqual(pins(tmpl), ["0.9.154"]);
+  assert.deepEqual(pins(hull), ["0.9.154"]);
+  assert.deepEqual(pins("      tool: cargo-nextest@0.9.154,cargo-deny@0.22.3\n"), ["0.9.154"]);
 });
 
 test("rustComboSteps packs and checks .circleci only with the circleci piece", () => {

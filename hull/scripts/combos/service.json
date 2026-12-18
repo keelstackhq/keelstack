@@ -1,0 +1,1 @@
+{ "name": "service", "pieces": ["base", "preact-app:web", "rust-service", "postgres", "fly"] }

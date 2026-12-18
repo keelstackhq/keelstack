@@ -1,0 +1,50 @@
+# Deploying {{ service }}
+
+Fly.io is ONE target, not a requirement. The deliverable is a plain OCI image
+(`crates/{{ service }}/Dockerfile`, static musl, `scratch`, user 65532) configured by environment
+variables only (`PORT`, `DATABASE_URL`, `LOG_LEVEL`, `STATIC_DIR`), with `GET /healthz` as the health
+check and a graceful SIGTERM stop. It contains no platform code.
+
+## Fly.io
+
+`fly.toml` is production (`{{ app }}`), `fly.staging.toml` is staging (`{{ app }}-staging`): two
+machines, no volume, rolling strategy, HTTP check on `/healthz`, region `{{ region }}`.
+`release_command = "/{{ service }} migrate"` applies migrations in a temporary machine before the
+new version takes traffic; a failing migration aborts the deploy.
+
+One-time: `flyctl apps create {{ app }}` and `{{ app }}-staging`, then set their secrets, for example
+`flyctl secrets set DATABASE_URL=... --app {{ app }}`.
+
+### Deploy without a token in GitHub (D-032)
+
+A private repo on GitHub Free has no environment protection, so no `FLY_API_TOKEN` lives in GitHub.
+The token is in a sops secrets repo and reaches the deploy only through a wrapper:
+
+```bash
+# on a machine with the secrets repo checked out (sops + age key):
+sops exec-env ../secrets/app.enc.yaml 'bash scripts/deploy.sh staging'
+sops exec-env ../secrets/app.enc.yaml 'bash scripts/deploy.sh production'
+# in a CI job on the default branch (a repo where environments are protected):
+hoist secrets exec --env prod --keys FLY_API_TOKEN -- bash scripts/deploy.sh production
+```
+
+`hoist secrets exec` refuses outside CI, in an agent session and on pull requests; locally use
+`sops exec-env`. `scripts/deploy.sh` stops when `FLY_API_TOKEN` is not set. Deploy staging first,
+check `https://{{ app }}-staging.fly.dev/healthz`, then production. Rollback: `flyctl releases --app
+{{ app }} --image`, then `flyctl deploy --image <previous image> --config fly.toml`.
+
+## The same image elsewhere
+
+Build once, push to the platform's registry, run with the same environment variables. Run
+`/{{ service }} migrate` as a pre-deploy job and the default command (`/{{ service }}`) as the
+service; migrations are idempotent, so a retry is safe.
+
+| Platform          | Service                                                                       | Migrate (pre-deploy)                                                                                                | Health check                                             |
+| ----------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- |
+| AWS ECS (Fargate) | service from an ECR image, port 8080, env/secrets from SSM or Secrets Manager | one-off task from the same task definition with `command: ["/server", "migrate"]`, run before updating the service  | ALB target group on `/healthz`                           |
+| AWS App Runner    | service from ECR, port 8080                                                   | a one-off ECS task as above, or a CI step that runs the image with `migrate`                                        | health check path `/healthz`                             |
+| GCP Cloud Run     | `gcloud run deploy --image ... --port 8080`, secrets from Secret Manager      | Cloud Run job from the same image with `--args=migrate` (command `/server`), `gcloud run jobs execute --wait` first | startup probe on `/healthz`                              |
+| Kubernetes        | Deployment, `containerPort: 8080`, env from a Secret                          | `Job` (or Helm pre-upgrade hook) with `command: ["/server", "migrate"]`                                             | `readinessProbe` and `livenessProbe` HTTP GET `/healthz` |
+
+The image has no shell: set the command as an array, never `sh -c`. Postgres can be any managed
+Postgres 13+ (RDS, Cloud SQL, a pod); set `DATABASE_URL` with `?sslmode=require`.

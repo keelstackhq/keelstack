@@ -30,6 +30,18 @@ Nothing to do; they show in `bosun inbox` only when something is stuck:
 ## Per release
 Tap `release` once per release (the environment reviewer). Steps: `docs/releasing.md`.
 
+## Fly Managed Postgres (owner step, once per system)
+hoist never creates it; `hoist system check --live` reports what is missing (exit 2, `[[postgres]]` in `system.toml`).
+1. Create the cluster: `fly mpg create` (org, region, plan); note the cluster name.
+2. Create the databases, staging and production: `fly mpg databases create <cluster-id>` twice (names as in `databases`).
+3. Create the roles: owner (migrations), app (runtime, least privilege) and system (background jobs). Names are yours and go in `roles` (CompanyOS: `co_app`, `co_system`): `fly mpg users create <cluster-id>`.
+4. Per environment keep two URLs in sops: the pooled one (`DATABASE_URL`) and the direct one for LISTEN/NOTIFY (`DATABASE_DIRECT_URL`); names are `secrets` in `[[postgres]]`.
+5. Set them on the Fly app from sops: `sops exec-env secrets/<env>.yaml 'fly secrets set DATABASE_URL="$DATABASE_URL" DATABASE_DIRECT_URL="$DATABASE_DIRECT_URL" -a <app>'`. Never paste a value in a PR, issue or log.
+6. Check: `hoist system check --live` (needs `FLY_API_TOKEN`, read-only).
+
+## Cloudflare in front of Fly (proxied DNS, optional)
+Set `proxied = true`, `targets = "fly"` and the `origin_lock_*` keys in `[cloudflare.dns]`. Once: `fly certs add <host>`; Cloudflare SSL mode Full (strict); token also needs Zone > Transform Rules > Edit. Put the lock value in sops (`ORIGIN_LOCK`), run `hoist apply` under `sops exec-env`, and give the app the same header name and value as `ORIGIN_LOCK_HEADER` and `ORIGIN_LOCK_VALUE` (hoist sets the header on proxied requests; the app returns 403 without it, `/healthz` stays open).
+
 ## Red main
 A red main only warns (D-028). Look at `bosun status`; `bosun main-health` names the run.
 

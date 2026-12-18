@@ -4,38 +4,59 @@ packages:
   - crates/*
 
 catalog:
-  "@arethetypeswrong/cli": 0.18.5
-  "@astrojs/react": 7.1.9
-  "@cascivo/astro": 1.11.0
-  "@cascivo/react": 1.11.0
-  "@cascivo/themes": 1.0.3
-  "@cloudflare/workers-types": 5.20261106.1
+  "@arethetypeswrong/cli": 0.18.6
+  "@astrojs/react": 7.1.10
+  "@cascivo/astro": 1.14.0
+  "@cascivo/react": 1.14.0
+  "@cascivo/themes": 1.1.1
+  "@cloudflare/workers-types": 5.20261214.1
   "@preact/preset-vite": 2.10.6
-  "@preact/signals-react": 3.12.0
-  "@sentry/cloudflare": 11.11.0
-  "@storybook/addon-docs": 10.6.6
-  "@storybook/preact-vite": 10.6.6
-  "@tauri-apps/api": 2.12.4
-  "@tauri-apps/cli": 2.12.4
-  "@types/node": 24.19.2
-  "@types/react": 19.3.0
+  "@preact/signals-react": 3.13.0
+  "@sentry/cloudflare": 11.27.0
+  "@storybook/addon-docs": 11.0.5
+  "@storybook/preact-vite": 11.0.5
+  "@tauri-apps/api": 2.13.0
+  "@tauri-apps/cli": 2.13.1
+  "@types/node": 24.19.5
+  "@types/react": 19.3.4
   "@types/react-dom": 19.3.0
-  astro: 7.4.7
+  astro: 7.5.1
   docspack: 1.5.0
   happy-dom: 21.0.4
-  hono: 4.13.16
-  preact: 11.2.0
+  hono: 5.0.3
+  preact: 11.3.0
   publint: 0.3.25
   react: 19.3.1
   react-dom: 19.3.1
-  storybook: 10.6.6
-  turbo: 2.11.10
+  storybook: 11.0.5
+  turbo: 2.11.14
   typescript: 7.0.2
-  vite-plus: 1.5.1
-  wrangler: 4.158.0
+  vite-plus: 1.10.0
+  wrangler: 4.173.1
+
+# Expo SDK 58 set (expo@58.1.4 bundledNativeModules.json, checked 2026-12-18). The mobile app needs
+# react 19.3.0 exactly (react-native 0.88 bundles that renderer), so it has its own catalog.
+catalogs:
+  expo:
+    "@expo/metro-runtime": 58.0.19
+    "@react-native/jest-preset": 0.88.2
+    "@testing-library/react-native": 14.1.1
+    "@types/jest": 30.0.0
+    "@types/react": 19.3.4
+    expo: 58.1.4
+    expo-constants: 58.0.16
+    expo-linking: 58.0.17
+    expo-router: 58.1.1
+    expo-status-bar: 58.0.6
+    jest: 30.5.2
+    jest-expo: 58.0.17
+    react: 19.3.0
+    react-native: 0.88.2
+    react-native-safe-area-context: 5.11.1
+    react-native-screens: 4.31.0
 
 overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@1.5.1
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
 
 peerDependencyRules:
   allowedVersions:
@@ -47,11 +68,32 @@ peerDependencyRules:
     - "@types/react"
 
 allowBuilds:
+  "@parcel/watcher": false
   esbuild: true
   sharp: true
   workerd: true
 
 minimumReleaseAge: 4320
+
+minimumReleaseAgeExclude:
+  - "@expo/cli@58.1.26"
+  - "@expo/metro-config@58.0.28"
+  - "@expo/router-server@58.0.28"
+  - "babel-preset-expo@58.0.31"
+  - "expo-modules-core@58.2.3"
+  - "expo-router@58.1.1"
+  - "expo-server@58.1.2"
+  - "expo@58.1.4"
+  - "jest-expo@58.0.17"
+  - "noxcturnal@0.2.3"
+  - "@noxcturnal/noxcturnal-darwin-arm64@0.2.3"
+  - "@noxcturnal/noxcturnal-darwin-x64@0.2.3"
+  - "@noxcturnal/noxcturnal-linux-arm64-gnu@0.2.3"
+  - "@noxcturnal/noxcturnal-linux-arm64-musl@0.2.3"
+  - "@noxcturnal/noxcturnal-linux-x64-gnu@0.2.3"
+  - "@noxcturnal/noxcturnal-linux-x64-musl@0.2.3"
+  - "@noxcturnal/noxcturnal-win32-arm64-msvc@0.2.3"
+  - "@noxcturnal/noxcturnal-win32-x64-msvc@0.2.3"
 
 # A pin younger than 3 days at render time needs an exact `name@version` entry under
 # `minimumReleaseAgeExclude` (never a range), dropped once the version is 3 days old.
