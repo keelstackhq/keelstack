@@ -55,6 +55,8 @@ Branch `feat/<topic>`; commits `feat:`/`fix:`/`docs:`. `pnpm run ci`, one push, 
 ## Pieces
 {% elif "specs" in pieces %}
 ## Pieces
+{% elif "coordination" in pieces %}
+## Pieces
 {% elif "ts-lib" in pieces %}
 ## Pieces
 {% elif "npm-cli" in pieces %}
@@ -69,7 +71,8 @@ Branch `feat/<topic>`; commits `feat:`/`fix:`/`docs:`. `pnpm run ci`, one push, 
 - `crates/*` (rust-cli): CLI with `--json` output, fixed exit codes, cargo-deny; scripts use `-p <crate>`; see `crates/<name>/AGENTS.md`.{% endif %}{% if "tauri-app" in pieces %}
 - `apps/*` (tauri-app): Tauri v2 desktop shell; Rust builds only in `desktop.yml`; see `apps/<name>/AGENTS.md`.{% if "circleci-only" in pieces %} The CircleCI `desktop` workflow needs a CircleCI scheduled trigger (Project Settings, Triggers, weekly, branch main).{% endif %}{% endif %}{% if "expo-app" in pieces %}
 - `apps/*` (expo-app): Expo (React Native) apps; PR CI has no native build, `pnpm build:native` is local; see `apps/<name>/AGENTS.md`.{% endif %}{% if "specs" in pieces %}
-- `specs/` (specs): one spec per feature, tests tagged with its AC ids, parity across platforms; spec first, `done` only with passing tagged tests; see `docs/agents/specs.md`.{% endif %}{% if "ts-lib" in pieces %}
+- `specs/` (specs): one spec per feature, tests tagged with its AC ids, parity across platforms; spec first, `done` only with passing tagged tests; see `docs/agents/specs.md`.{% endif %}{% if "coordination" in pieces %}
+- COORDINATION.md (coordination): multi-agent rules, GitHub issues are the board; read it first every session; see docs/agents/coordination.md.{% endif %}{% if "ts-lib" in pieces %}
 - `packages/*` (ts-lib): publishable ESM libraries, `build` runs publint and attw; see `packages/<name>/AGENTS.md`.{% endif %}{% if "npm-cli" in pieces %}
 - `packages/*` (npm-cli): npm launcher for a rust-cli binary, platform packages staged at release; see `packages/<name>/AGENTS.md`.{% endif %}{# same-branches #}{% if "preact-app" in pieces %}
 {% elif "ui-storybook" in pieces %}
@@ -81,6 +84,7 @@ Branch `feat/<topic>`; commits `feat:`/`fix:`/`docs:`. `pnpm run ci`, one push, 
 {% elif "tauri-app" in pieces %}
 {% elif "expo-app" in pieces %}
 {% elif "specs" in pieces %}
+{% elif "coordination" in pieces %}
 {% elif "ts-lib" in pieces %}
 {% elif "npm-cli" in pieces %}
 {% endif %}{# same-branches #}{% if "preact-app" in pieces %}
