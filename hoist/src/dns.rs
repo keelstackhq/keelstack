@@ -111,6 +111,19 @@ pub fn validate(cfg: &DnsCfg) -> Result<(), String> {
     if zone.is_empty() || host.is_empty() {
         return Err(format!("{at} `zone` and `host` must not be empty"));
     }
+    let label_ok = |l: &str| {
+        !l.is_empty()
+            && l.len() <= 63
+            && !l.starts_with('-')
+            && !l.ends_with('-')
+            && l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+    };
+    if !host.split('.').all(label_ok) || !zone.split('.').all(label_ok) {
+        return Err(format!(
+            "{at} `host` and `zone` must be hostnames (letters, digits, `-`, `.`), got host `{}`",
+            cfg.host
+        ));
+    }
     if host != zone && !host.ends_with(&format!(".{zone}")) {
         return Err(format!(
             "{at} host `{}` is not in zone `{}`: use the zone itself or a name under it",
@@ -1052,5 +1065,19 @@ mod tests {
         assert!(ok("example.com").is_ok());
         assert!(ok("a.b.example.com").is_ok());
         assert!(ok("notexample.com").is_err());
+    }
+
+    #[test]
+    fn validate_rejects_a_host_that_is_not_a_hostname() {
+        let bad = |host: &str| {
+            validate(&cfg(&format!(
+                "zone = \"example.com\"\nhost = \"{host}\"\ntargets = [\"::1\"]"
+            )))
+        };
+        assert!(bad("a\\\" or true or \\\"b.example.com").is_err());
+        assert!(bad("a b.example.com").is_err());
+        assert!(bad("-a.example.com").is_err());
+        assert!(bad("a..example.com").is_err());
+        assert!(bad("a.example.com").is_ok());
     }
 }

@@ -3,7 +3,7 @@
 axum HTTP service in the root Cargo workspace; the binary is named like the crate directory.
 
 - Config is env vars read once at boot (`src/config.rs`): `PORT` (8080), `LOG_LEVEL` (info),
-  `STATIC_DIR` (served files, set by the image), `DATABASE_URL` (with the `postgres` piece). No
+  `STATIC_DIR` (served files, set by the image), `ORIGIN_LOCK_HEADER` + `ORIGIN_LOCK_VALUE` (both or neither: requests without that header get 403, `/healthz` stays open), `DATABASE_URL` (with the `postgres` piece). No
   config files, no flags. Tests pass a lookup closure; never set process env (the workspace forbids unsafe).
 - `src/app.rs` builds the `Router`; tests call it in-process with `tower::ServiceExt::oneshot`.
 - `GET /healthz` returns 200 `ok`; orchestrators and load balancers probe it. Keep it dependency-free.

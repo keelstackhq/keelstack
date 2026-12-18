@@ -141,7 +141,15 @@ fn current_image(host: &dyn Host, opts: &Opts, cell: &Cell) -> Result<Option<Str
     };
     let out = run_logged(host, &argv, opts.dir, false)?;
     match cell.driver {
-        DriverKind::Fly => parse_fly_release(&out.stdout).map(Some),
+        DriverKind::Fly => {
+            // An empty list is a first deploy: there is nothing to roll back to.
+            if serde_json::from_str::<serde_json::Value>(&out.stdout)
+                .is_ok_and(|v| v.as_array().is_some_and(Vec::is_empty))
+            {
+                return Ok(None);
+            }
+            parse_fly_release(&out.stdout).map(Some)
+        }
         DriverKind::Command => out
             .stdout
             .lines()
@@ -193,6 +201,9 @@ pub fn gate(host: &dyn Host, cell: &Cell, digest: &str, expect_new: bool) -> Res
 }
 
 fn roll_back(host: &dyn Host, opts: &Opts, cell: &Cell, previous: Option<&str>) -> String {
+    if previous.is_none() && cell.driver == DriverKind::Fly {
+        return "not possible: no previous release (first deploy)".into();
+    }
     let argv = rollback_argv(opts, cell, previous);
     if let Err(e) = run_logged(host, &argv, opts.dir, true) {
         return format!("rollback failed: {e}");
@@ -517,7 +528,7 @@ current = ["cur", "{cell}"]
                 if a[1] == "releases" {
                     return Ok(Output {
                         code: 0,
-                        stdout: "[]".into(),
+                        stdout: "[{}]".into(),
                         stderr: String::new(),
                     });
                 }
@@ -546,5 +557,69 @@ current = ["cur", "{cell}"]
             matches!(&r[0].state, State::Failed { reason, .. } if reason.contains("nothing deployed"))
         );
         assert!(deploys(&h.0).is_empty());
+    }
+
+    #[test]
+    fn empty_release_list_deploys_and_reports_no_rollback() {
+        struct First(Fake);
+        impl Host for First {
+            fn run(&self, a: &[String], d: &Path) -> Result<Output, String> {
+                if a[1] == "releases" {
+                    return Ok(Output {
+                        code: 0,
+                        stdout: "[]".into(),
+                        stderr: String::new(),
+                    });
+                }
+                if a[1] == "deploy" {
+                    self.0.run(a, d)?;
+                    return Ok(Output {
+                        code: 1,
+                        stdout: String::new(),
+                        stderr: String::new(),
+                    });
+                }
+                self.0.run(a, d)
+            }
+            fn get(&self, u: &str) -> Result<(u16, String), String> {
+                self.0.get(u)
+            }
+            fn sleep(&self, s: u64) {
+                self.0.sleep(s)
+            }
+        }
+        let h = First(Fake::default());
+        let file = CellsFile::parse(CELLS, "cells.toml").unwrap();
+        let r = rollout(
+            &file,
+            &h,
+            &Opts {
+                digest: D,
+                rollback_wave: false,
+                dir: Path::new("."),
+                fly: "fly",
+            },
+        );
+        assert!(!deploys(&h.0).is_empty());
+        assert!(
+            matches!(&r[0].state, State::Failed { reason, rollback } if reason.contains("deploy failed") && rollback.contains("not possible"))
+        );
+    }
+
+    #[test]
+    fn command_rollback_with_image_needs_a_current_command() {
+        let toml = r#"
+version = 1
+[[cell]]
+name = "a"
+wave = "trial"
+driver = "command"
+health_url = "http://h/a"
+[cell.command]
+deploy = ["dep", "{image}"]
+rollback = ["rb", "{image}"]
+"#;
+        let e = CellsFile::parse(toml, "cells.toml").unwrap_err();
+        assert!(format!("{e:?}").contains("{image}"), "{e:?}");
     }
 }

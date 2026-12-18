@@ -3,6 +3,7 @@
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
+use crate::app::OriginLock;
 use tracing_subscriber::filter::LevelFilter;
 
 const DEFAULT_PORT: u16 = 8080;
@@ -17,6 +18,8 @@ pub struct Config {
     /// Directory of static files served for every path no route handles (`STATIC_DIR`, unset: none).
     /// The image sets it to the built SPA.
     pub static_dir: Option<PathBuf>,
+    /// Origin lock (`ORIGIN_LOCK_HEADER` + `ORIGIN_LOCK_VALUE`, both or neither; unset: off).
+    pub origin_lock: Option<OriginLock>,
 {% if "postgres" in pieces %}    /// Postgres connection URL (`DATABASE_URL`, required by the database commands).
     pub database_url: Option<String>,
 {% endif %}}
@@ -41,8 +44,24 @@ impl Config {
                 format!("LOG_LEVEL must be error, warn, info, debug or trace, got {v:?}")
             })?,
         };
+        let origin_lock = match (
+            lookup("ORIGIN_LOCK_HEADER").filter(|v| !v.is_empty()),
+            lookup("ORIGIN_LOCK_VALUE").filter(|v| !v.is_empty()),
+        ) {
+            (None, None) => None,
+            (Some(header), Some(value)) => {
+                if axum::http::HeaderName::from_bytes(header.as_bytes()).is_err() {
+                    return Err("ORIGIN_LOCK_HEADER must be a valid header name".to_owned());
+                }
+                Some(OriginLock { header, value })
+            }
+            _ => {
+                return Err("set ORIGIN_LOCK_HEADER and ORIGIN_LOCK_VALUE together".to_owned());
+            }
+        };
         Ok(Self {
             port,
+            origin_lock,
             log_level,
             static_dir: lookup("STATIC_DIR")
                 .filter(|v| !v.is_empty())
@@ -91,6 +110,20 @@ mod tests {
         assert_eq!(config.port, 9090);
         assert_eq!(config.log_level, LevelFilter::DEBUG);
         assert_eq!(config.static_dir, Some("/srv/web".into()));
+    }
+
+    #[test]
+    fn origin_lock_needs_both_variables() {
+        let both = Config::from_lookup(|k| match k {
+            "ORIGIN_LOCK_HEADER" => Some("X-Origin-Verify".to_owned()),
+            "ORIGIN_LOCK_VALUE" => Some("v".to_owned()),
+            _ => None,
+        })
+        .unwrap();
+        assert_eq!(both.origin_lock.unwrap().value, "v");
+        let one = Config::from_lookup(|k| (k == "ORIGIN_LOCK_VALUE").then(|| "v".to_owned()))
+            .unwrap_err();
+        assert!(one.contains("ORIGIN_LOCK_HEADER"), "{one}");
     }
 
     #[test]

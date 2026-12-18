@@ -40,7 +40,7 @@ hoist never creates it; `hoist system check --live` reports what is missing (exi
 6. Check: `hoist system check --live` (needs `FLY_API_TOKEN`, read-only).
 
 ## Cloudflare in front of Fly (proxied DNS, optional)
-Set `proxied = true`, `targets = "fly"` and the `origin_lock_*` keys in `[cloudflare.dns]`. Once: `fly certs add <host>`; Cloudflare SSL mode Full (strict); token also needs Zone > Transform Rules > Edit. Put the lock value in sops (`ORIGIN_LOCK`), run `hoist apply` under `sops exec-env`, and give the app the same header name and value.
+Set `proxied = true`, `targets = "fly"` and the `origin_lock_*` keys in `[cloudflare.dns]`. Once: `fly certs add <host>`; Cloudflare SSL mode Full (strict); token also needs Zone > Transform Rules > Edit. Put the lock value in sops (`ORIGIN_LOCK`), run `hoist apply` under `sops exec-env`, and give the app the same header name and value as `ORIGIN_LOCK_HEADER` and `ORIGIN_LOCK_VALUE` (hoist sets the header on proxied requests; the app returns 403 without it, `/healthz` stays open).
 
 ## Red main
 A red main only warns (D-028). Look at `bosun status`; `bosun main-health` names the run.

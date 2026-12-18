@@ -263,11 +263,14 @@ impl CellsFile {
                 )?;
                 if let Some(cur) = &p.current {
                     holes(file, n, "current", cur, &["cell"])?;
-                } else if p.rollback.iter().any(|a| a.contains("{previous}")) {
+                } else if let Some(hole) = ["{previous}", "{image}"]
+                    .into_iter()
+                    .find(|h| p.rollback.iter().any(|a| a.contains(h)))
+                {
                     return Err(err(
                         file,
                         format!(
-                            "cell `{n}`: `rollback` uses {{previous}} but there is no `current` command to learn it"
+                            "cell `{n}`: `rollback` uses {hole} but there is no `current` command to learn it"
                         ),
                     ));
                 }

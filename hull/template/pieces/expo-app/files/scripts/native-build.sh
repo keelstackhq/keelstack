@@ -5,7 +5,8 @@
 #
 # Unsigned: needs nothing. Signed: SIGNING_JSON points at a decrypted EAS credentials.json (see
 # apps/<name>/AGENTS.md for the exact command); it is copied next to eas.json for the build and
-# deleted on exit, together with everything it references. Needs the Android SDK / Xcode locally.
+# deleted on exit (files it references by path are not copied or deleted: keep them outside the
+# repo). Needs the Android SDK / Xcode locally.
 set -eo pipefail
 cd "$(dirname "$0")/.."
 
