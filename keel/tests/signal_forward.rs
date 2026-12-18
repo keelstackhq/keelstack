@@ -131,10 +131,10 @@ case "$(basename "$0") $*" in
   "git rev-parse --abbrev-ref HEAD") echo keel/bootstrap;;
   "gh auth status"*) ;;
   "gh api repos/owner/name") echo '{{"default_branch":"main"}}';;
-  "splice --version") echo "splice 0.25.0";;
-  "bosun --version") echo "bosun 0.25.0";;
-  "hoist --version") echo "hoist 0.25.0";;
-  "berth --version") echo "berth 0.25.0";;
+  "splice --version") echo "splice 0.28.0";;
+  "bosun --version") echo "bosun 0.28.0";;
+  "hoist --version") echo "hoist 0.28.0";;
+  "berth --version") echo "berth 0.28.0";;
   "gh api user --jq .login") echo octo;;
   "gh api user/installations --paginate"*)
     echo '{{"id":1,"app_slug":"claude","repository_selection":"all"}}'
