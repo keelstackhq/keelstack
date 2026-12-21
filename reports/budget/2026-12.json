@@ -143,16 +143,60 @@
       "title": "chore: release 0.28.0",
       "tokens": null,
       "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": null,
+      "models": null,
+      "outcome": "open",
+      "pr": 174,
+      "sessions": null,
+      "title": "Sweep #78 follow-ups: bosun, keel, hoist, hull, splice, site",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-18T12:40:16Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 175,
+      "sessions": null,
+      "title": "feat: service, postgres, fly, expo and specs pieces; hoist fleet rollout, proxied DNS, Fly Postgres; latest pins (K1-K4, K6, K8-K12)",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-18T12:51:36Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 176,
+      "sessions": null,
+      "title": "chore: release 0.29.0",
+      "tokens": null,
+      "usd": null
+    },
+    {
+      "issue": null,
+      "merged_at": "2026-12-18T20:00:44Z",
+      "models": null,
+      "outcome": "held",
+      "pr": 177,
+      "sessions": null,
+      "title": "feat(hull): coordination piece, multi-agent concept (D-035)",
+      "tokens": null,
+      "usd": null
     }
   ],
   "totals": {
     "cost_per_held_usd": null,
     "cost_per_merged_usd": null,
-    "held": 12,
+    "held": 15,
     "held_with_spend": 0,
-    "merged": 12,
+    "merged": 15,
     "merged_with_spend": 0,
-    "prs": 13,
+    "prs": 17,
     "prs_with_spend": 0,
     "reverted": 0,
     "top_prs": [],
