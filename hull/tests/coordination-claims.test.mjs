@@ -11,10 +11,12 @@ import {
   closedBy,
   conflicts,
   formatMessage,
+  issuesArg,
   liveClaims,
   lost,
   parseMessage,
   parsePaths,
+  pathsArg,
   pathsOverlap,
 } from "../template/pieces/coordination/files/scripts/claims.mjs";
 
@@ -50,6 +52,31 @@ test("paths overlap by folder, not by prefix", () => {
   assert.ok(pathsOverlap("apps/web/src", "apps/web/src/dm"));
   assert.ok(!pathsOverlap("apps/web/src/dm", "apps/web/src/dms"));
   assert.deepEqual(parsePaths("./a/, b ,a"), ["a", "b"]);
+});
+
+test("a folder pattern means the folder, `.` the whole repo", () => {
+  assert.deepEqual(parsePaths("src/**, src/*, ./src/, ., **"), ["src", "."]);
+  assert.ok(pathsOverlap(".", "apps/web"));
+  assert.deepEqual(pathsArg("app/[id]/page.tsx"), ["app/[id]/page.tsx"]);
+  for (const bad of ["src/*.ts", "/etc", "../x", "a/../b", " , "])
+    assert.throws(() => pathsArg(bad), bad);
+});
+
+test("issues that are not plain numbers are refused, not guessed", () => {
+  assert.deepEqual(issuesArg("#5, 9 5"), [5, 9]);
+  assert.deepEqual(issuesArg(undefined), []);
+  for (const bad of ["5-9", "abc", "", "7a"]) assert.throws(() => issuesArg(bad), bad);
+});
+
+test("within one second the order of the commits counts, not their names", () => {
+  const tips = new Map([["wp/a", 1]]);
+  const back = { paths: [], release: "all" };
+  for (const [x, y] of ["ab", "ba"]) {
+    const taken = { ...claim("wp/a", [1], 1), sha: x };
+    const released = { ...claim("wp/a", [], 1, back), sha: y };
+    assert.equal(live({ commits: [taken, released], tips }).length, 0);
+    assert.equal(live({ commits: [released, taken], tips }).length, 1);
+  }
 });
 
 test("closing words count, plain mentions do not", () => {
@@ -123,26 +150,25 @@ test("the earlier claim wins; after a slow push any other claim wins", () => {
   assert.equal(lost(mine, other(10, "wp/a"), false).length, 1);
 });
 
-test("two clones: the second is told who holds the issue, and gets it after the release", () => {
+/** An origin with two clones, `a` on wp/a and `b` on wp/b. */
+function clones() {
   const dir = mkTmp("claims-");
   const env = {
     ...process.env,
     CLAIMS_SETTLE_MS: "300",
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
-    ...Object.fromEntries(
-      ["AUTHOR", "COMMITTER"].flatMap((w) => [
-        [`GIT_${w}_NAME`, "t"],
-        [`GIT_${w}_EMAIL`, "t@example.com"],
-      ]),
-    ),
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
   };
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
   const run = (cwd, ...args) =>
     spawnSync(process.execPath, [SCRIPT, ...args], { cwd, env, encoding: "utf8" });
+  const [a, b] = [join(dir, "a"), join(dir, "b")];
   git(dir, "init", "-q", "--bare", "-b", "main", "o.git");
   git(dir, "clone", "-q", "o.git", "a");
-  const [a, b] = [join(dir, "a"), join(dir, "b")];
   git(a, "checkout", "-q", "-B", "main");
   git(a, "commit", "-q", "--allow-empty", "-m", "start");
   git(a, "push", "-q", "origin", "main");
@@ -150,6 +176,15 @@ test("two clones: the second is told who holds the issue, and gets it after the 
   assert.equal(run(a, ...take("codex")).status, 2, "not on main");
   git(a, "checkout", "-q", "-b", "wp/a");
   git(b, "checkout", "-q", "-b", "wp/b");
+  const hook = (cwd, body) =>
+    writeFileSync(join(cwd, ".git/hooks/pre-push"), `#!/bin/sh\nunset GIT_DIR\n${body}\n`, {
+      mode: 0o755,
+    });
+  return { a, b, git, run, hook };
+}
+
+test("two clones: the second is told who holds the issue, and gets it after the release", () => {
+  const { a, b, git, run } = clones();
   writeFileSync(join(a, "half-done.txt"), "x");
   git(a, "add", "half-done.txt");
   const first = run(a, ...take("codex"));
@@ -161,4 +196,30 @@ test("two clones: the second is told who holds the issue, and gets it after the 
   assert.equal(git(b, "log", "--oneline").trim().split("\n").length, 1, "nothing claimed");
   assert.equal(run(a, "release", "--agent", "codex").status, 0);
   assert.equal(run(b, "check", "--issues", "7", "--paths", "apps/web").status, 0);
+});
+
+test("a claim that lost the race is given back", () => {
+  const { a, b, git, run, hook } = clones();
+  // The other agent committed earlier, and its push lands between our look and our push.
+  const message = formatMessage({ agent: "codex", branch: "wp/a", issues: [7], paths: ["apps"] });
+  git(a, "commit", "-q", "--allow-empty", "-m", message);
+  hook(b, `cd "${a}" && git push -q origin wp/a`);
+  const r = run(b, ...take("claude-ext"));
+  assert.equal(r.status, 1, r.stdout + r.stderr);
+  assert.match(git(b, "log", "-1", "--format=%B"), /^Claim-Release: last$/m);
+  const { claims } = JSON.parse(run(b, "list", "--json").stdout);
+  assert.deepEqual(
+    claims.map((c) => c.branch),
+    ["wp/a"],
+  );
+});
+
+test("a refused push claims nothing and keeps staged work", () => {
+  const { b, git, run, hook } = clones();
+  hook(b, "exit 1");
+  writeFileSync(join(b, "half-done.txt"), "x");
+  git(b, "add", "half-done.txt");
+  assert.equal(run(b, ...take("codex")).status, 2);
+  assert.equal(git(b, "log", "--oneline").trim().split("\n").length, 1);
+  assert.match(git(b, "status", "--porcelain"), /^A {2}half-done.txt/);
 });

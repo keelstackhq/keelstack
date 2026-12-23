@@ -115,7 +115,8 @@ node scripts/claims.mjs release --agent <you> --issues 34                     # 
 3. **Two at the same moment:** the earlier claim wins. The script looks again after the push and gives yours back when
    it lost.
 4. **A claim ends** with `release`, when the branch is deleted, or 3 hours after the last push to the branch. An open
-   PR keeps it alive. So push at least every 3 hours, and release when you drop or close work.
+   PR keeps it alive. So push at least every 3 hours, and release when you drop or close work. After a longer gap, run
+   `list` and `take` again before you go on: somebody else may have the issue by now.
 5. **An open PR counts as a claim** on every issue it closes, also when its author never claimed.
 6. **More files needed** than you claimed: `take` again with the new paths. Work without an issue: `--paths` alone.
 7. **Standing areas** in `docs/coordination/areas.json` belong to one agent until the file changes (a PR to the

@@ -17,7 +17,7 @@ const HOUR = 3_600_000;
 /** A claim without an open PR ends this long after the last push to its branch. */
 export const TTL_MS = 3 * HOUR;
 /** How long `take` waits before it looks again for a claim pushed at the same moment. */
-const SETTLE_MS = Number(process.env.CLAIMS_SETTLE_MS ?? 8_000);
+const SETTLE_MS = Number(process.env.CLAIMS_SETTLE_MS) || 8_000;
 const AREAS_FILE = "docs/coordination/areas.json";
 const NO_BRANCH = new Set(["main", "HEAD"]);
 
@@ -29,20 +29,51 @@ export const parsePaths = (text) => [
   ...new Set(
     String(text ?? "")
       .split(",")
-      .map((p) => p.trim().replace(/^\.\//, "").replace(/\/+$/, ""))
-      .filter(Boolean),
+      .map((p) => p.trim())
+      .filter(Boolean)
+      // `src/**`, `src/*` and `src/` all mean the folder; `.` is the whole repo.
+      .map(
+        (p) =>
+          p
+            .replace(/^(?:\.\/)+/, "")
+            .replace(/(?:\/|^)\*{1,2}$/, "")
+            .replace(/\/+$/, "") || ".",
+      ),
   ),
 ];
 
+/** `--issues` as typed. A range or a word is refused: read loosely it would claim the wrong issues. */
+export function issuesArg(text) {
+  const parts = String(text ?? "")
+    .split(/[\s,]+/)
+    .filter(Boolean);
+  const bad = parts.find((p) => !/^#?\d+$/.test(p));
+  if (bad !== undefined || (text !== undefined && !parts.length))
+    throw new Error(`--issues takes numbers like 12,34, not '${bad ?? text}'`);
+  return parseIssues(parts.join(" "));
+}
+
+/** `--paths` as typed. What cannot be compared as a folder is refused, never reported as free. */
+export function pathsArg(text) {
+  const paths = parsePaths(text);
+  const bad = paths.find(
+    (p) => /[*?\\]/.test(p) || p.startsWith("/") || p.split("/").includes(".."),
+  );
+  if (bad !== undefined || (text !== undefined && !paths.length))
+    throw new Error(`--paths takes files and folders of this repo, not '${bad ?? text}'`);
+  return paths;
+}
+
 /** Same file or folder, or one inside the other. */
-export const pathsOverlap = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+export const pathsOverlap = (a, b) =>
+  a === b || a === "." || b === "." || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
 
 /** Releases without issue numbers: everything of the branch, or only its latest claim. */
 const WHOLE = new Set(["all", "last"]);
 
 /** The claim or release a commit message carries, else null. */
 export function parseMessage(message) {
-  const field = (name) => new RegExp(`^${name}:[ \\t]*(.+)$`, "m").exec(message)?.[1].trim();
+  const field = (name) => new RegExp(`^${name}:[ \\t]*(.*)$`, "m").exec(message)?.[1].trim();
   const branch = field("Claim-Branch");
   if (!branch) return null;
   const released = field("Claim-Release");
@@ -73,14 +104,14 @@ export const closedBy = (body) =>
 
 /**
  * The live claims, oldest first.
- * commits: [{ sha, at, message }], tips: Map(branch -> time of its last commit),
+ * commits: [{ sha, at, message }], parents first: a claim and its release can share a second, tips: Map(branch -> time of its last commit),
  * prs: open ones [{ number, branch, at, body }]. An open PR counts even when its author never claimed.
  */
 export function liveClaims({ commits, tips, prs, now, ttl = TTL_MS }) {
   const open = new Set(prs.map((p) => p.branch));
   const byBranch = new Map();
   const seen = new Set();
-  for (const c of commits.toSorted((a, b) => a.at - b.at || (a.sha < b.sha ? -1 : 1))) {
+  for (const c of commits) {
     // Stacked and integration branches carry the same commit again.
     if (seen.has(c.sha)) continue;
     seen.add(c.sha);
@@ -208,6 +239,8 @@ function load(root) {
   const commits = git([
     "log",
     "--remotes=origin",
+    "--topo-order",
+    "--reverse",
     "--grep=^Claim-Branch: ",
     "--format=%H%x1f%ct%x1f%B%x1e",
     ...range,
@@ -274,8 +307,8 @@ function main(argv) {
   const want = {
     agent: f.agent ?? "unknown",
     branch,
-    issues: parseIssues(f.issues),
-    paths: parsePaths(f.paths),
+    issues: issuesArg(f.issues),
+    paths: pathsArg(f.paths),
   };
   switch (f._[0]) {
     case "list": {
