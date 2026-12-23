@@ -4,6 +4,8 @@ All notable changes to bosun. The format follows [Keep a Changelog](https://keep
 
 ## Unreleased
 
+## 0.30.0 (2026-12-23)
+
 ## 0.29.0 (2026-12-18)
 
 ## 0.28.0 (2026-12-14)
