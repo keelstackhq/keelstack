@@ -232,54 +232,62 @@ function openPrs() {
   }
 }
 
+const LOG = ["log", "--no-show-signature"];
+
 /** areas.json as a branch of origin has it (`name`), or as it lies here; null when there is none. */
 function readAreas(root, name) {
+  const ref = `refs/remotes/origin/${name}`;
   const file = join(root, AREAS_FILE);
   const text = name
-    ? git(["show", `refs/remotes/origin/${name}:${AREAS_FILE}`], { soft: true })
+    ? git(["show", `${ref}:${AREAS_FILE}`], { soft: true })
     : existsSync(file) && readFileSync(file, "utf8");
   if (!text) return null;
-  const { areas = [], integration = [] } = JSON.parse(text);
-  return { areas, integration };
+  try {
+    const { areas = [], integration = [] } = JSON.parse(text);
+    return {
+      areas: areas.map((a) => ({ ...a, paths: a.paths.flatMap(pathsArg) })),
+      integration: integration.map(String),
+      at: name ? Number(git([...LOG, "-1", "--format=%ct", ref, "--", AREAS_FILE])) : 0,
+    };
+  } catch (e) {
+    throw new Error(`${AREAS_FILE} ${name ? `on origin/${name}` : "here"}: ${e.message}`, {
+      cause: e,
+    });
+  }
 }
 
 /**
- * The standing areas, and the shared branches nobody claims on. A work branch can be older than the file,
- * so the integration branch on origin decides, then the default branch, and only then the copy here.
+ * The standing areas, and the shared branches nobody claims on. A work branch can be older than the file, so
+ * origin decides: the newest version on the default branch and on every integration branch that a version names.
+ * The copy here only helps to find those branches, and counts when origin has none.
  */
 function readProject(root) {
-  const main =
-    git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { soft: true })
-      ?.trim()
-      .replace(/^origin\//, "") ?? "main";
+  const head = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { soft: true });
+  const main = head?.trim().replace(/^origin\//, "") ?? "main";
   const here = readAreas(root);
-  const onMain = readAreas(root, main);
-  const named = [onMain?.integration ?? [], here?.integration ?? []];
   // `integration` is the name the file ships with: tried even when nothing here points at it.
-  const onIntegration =
-    [...named, ["integration"]]
-      .map((names) => names.map((name) => readAreas(root, name)).filter(Boolean))
-      .find((found) => found.length) ?? [];
-  const deciding = onIntegration.length ? onIntegration : [onMain ?? here].filter(Boolean);
-  if (!deciding.length)
+  const names = new Set(["integration", ...(here?.integration ?? []), main]);
+  const shared = new Set(["", "main", main, ...(here?.integration ?? [])]);
+  let newest = null;
+  // A Set also visits the names added on the way.
+  for (const name of names) {
+    const found = readAreas(root, name);
+    if (!found) continue;
+    for (const n of found.integration) {
+      names.add(n);
+      shared.add(n);
+    }
+    // In the same second an integration branch goes before the default branch.
+    if (!newest || found.at > newest.at || (found.at === newest.at && newest.name === main))
+      newest = { ...found, name };
+  }
+  const deciding = newest ?? here;
+  if (!deciding)
     console.error(
       `warning: no ${AREAS_FILE} found; standing areas and shared branches are unknown`,
     );
-  return {
-    areas: deciding.flatMap((p) =>
-      p.areas.map((a) => ({ ...a, paths: a.paths.flatMap(pathsArg) })),
-    ),
-    shared: new Set([
-      "",
-      "main",
-      main,
-      ...named.flat(),
-      ...onIntegration.flatMap((p) => p.integration),
-    ]),
-  };
+  return { areas: deciding?.areas ?? [], shared };
 }
-
-const LOG = ["log", "--no-show-signature"];
 
 /** The claim commits of a range, parents first. */
 const claimLog = (range) =>

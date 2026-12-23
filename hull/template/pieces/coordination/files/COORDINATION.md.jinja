@@ -122,7 +122,7 @@ node scripts/claims.mjs release --agent <you> --issues 34                     # 
 6. **More files needed** than you claimed: `take` again with the new paths. Work without an issue: `--paths` alone.
 7. **Standing areas** in `docs/coordination/areas.json` belong to one agent until the file changes (a PR to the
    integration branch). Its new issues are that agent's. Found one? Open the issue and leave it. The script reads the
-   file from the integration branch on origin, so an old work branch sees the current areas.
+   newest version on origin (default and integration branches), so an old work branch sees the current areas.
 8. **Shared branches** (the integration branch) are listed under `integration` in the same file: the script refuses to
    claim on them. Change the list when the integration branch changes.
 9. Your subagents and child sessions do not read this by themselves: put "claim first, COORDINATION.md section 9" in

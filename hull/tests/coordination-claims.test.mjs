@@ -358,13 +358,17 @@ test("a late push does not bring back a claim that somebody took over", () => {
 });
 
 /** Puts areas.json on a branch of origin, from a clone that goes back to its own branch. */
-function publishAreas(cwd, git, branch, areas) {
+function publishAreas(cwd, git, branch, areas, minutesAgo = 0) {
   const own = git(cwd, "branch", "--show-current").trim();
   git(cwd, "checkout", "-q", "-B", branch, "origin/main");
   mkdirSync(join(cwd, "docs/coordination"), { recursive: true });
   writeFileSync(join(cwd, "docs/coordination/areas.json"), JSON.stringify(areas));
   git(cwd, "add", "docs");
-  git(cwd, "commit", "-q", "-m", "areas");
+  const at = new Date(Date.now() - minutesAgo * 60_000).toISOString();
+  execFileSync("git", ["commit", "-q", "-m", "areas"], {
+    cwd,
+    env: { ...process.env, ...IDENTITY, GIT_COMMITTER_DATE: at },
+  });
   git(cwd, "push", "-q", "origin", branch);
   git(cwd, "checkout", "-q", own);
 }
@@ -390,6 +394,28 @@ test("the integration branch decides on areas, not the default branch or an old 
   publishAreas(a, git, "dev", { integration: ["dev"], areas: ops("ext") });
   assert.equal(run(b, "check", "--agent", "ext", "--paths", "ops").status, 0);
   assert.equal(run(b, "check", "--agent", "codex", "--paths", "ops").status, 1);
+});
+
+test("a leftover integration branch does not hide newer areas", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "integration", { integration: ["integration"], areas: [] }, 60);
+  publishAreas(a, git, "main", { integration: ["integration"], areas: ops("codex") }, 30);
+  const check = () => run(b, "check", "--agent", "ext", "--paths", "ops").status;
+  assert.equal(check(), 1, "the default branch is newer");
+  // The project moved on to a branch that only its own file and this checkout name.
+  publishAreas(a, git, "next", { integration: ["next"], areas: ops("ext") }, 10);
+  assert.equal(check(), 1, "nothing here names the new branch yet");
+  git(b, "pull", "-q", "origin", "next");
+  assert.equal(check(), 0);
+  assert.equal(run(b, "check", "--agent", "codex", "--paths", "ops").status, 1);
+});
+
+test("a broken areas.json is named with its branch", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "main", { areas: 5 });
+  const r = run(b, "check", "--paths", "ops");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /areas\.json on origin\/main/);
 });
 
 test("without areas.json anywhere a warning says that areas are unknown", () => {

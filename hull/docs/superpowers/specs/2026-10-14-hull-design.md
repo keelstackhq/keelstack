@@ -1558,6 +1558,6 @@ Claude) working one repo with GitHub issues as the board. Var `owner` (default `
   ends for good when its branch pauses longer than 3 hours without an open PR; a `take` that finds such a claim in its
   way names its commit in `Claim-Ends: <sha>`, so commits pushed late cannot revive it. Exit 0 free or done, 1 taken, 2 usage or
   git error; input it cannot compare is an error, never "free". `areas.json`: `areas` (`agent`, `paths`) and
-  `integration` (branches nobody claims on); read from the integration branch on origin, else the default branch, else
-  the working tree, with a warning when none has it.
+  `integration` (branches nobody claims on); the newest version among origin's default and integration branches
+  decides, the working tree only when origin has none, with a warning when there is no file at all.
 - AI layer: one `## Pieces` line in `AGENTS.md` pointing at `COORDINATION.md`. Combo `mobile` includes it.
