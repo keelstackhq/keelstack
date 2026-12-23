@@ -126,12 +126,12 @@ test("rust steps are guarded by the decision step, which only runs when rust-aff
     ["Swatinem/rust-cache", "taiki-e/install-action"],
   );
   for (const s of rustSteps) assert.match(s.if, /steps\.rust\.outputs\.rust == 'true'/, s.uses);
-  assert.equal(rustSteps[1].with.tool, "cargo-nextest@0.9.148,cargo-deny@0.20.2");
+  assert.equal(rustSteps[1].with.tool, "cargo-nextest@0.9.154,cargo-deny@0.22.3");
   const idx = (s) => steps.indexOf(s);
   const toolchain = steps.find((s) => s.id === "toolchain");
   assert.ok(idx(decision) < idx(toolchain) && idx(toolchain) < idx(rustSteps[0]));
   assert.ok(idx(rustSteps.at(-1)) < steps.length - 3);
-  assert.match(steps.at(-3).run, /^pnpm turbo run /);
+  assert.match(steps.at(-4).run, /^pnpm turbo run /);
   assert.equal(byPath(result)[".github/scripts/rust-affected.mjs"], "owned");
   // the decision script is owned and rendered only with rust-tool (plain ci.yml is shared by all combos)
   const base = await renderCombo(["base"]);

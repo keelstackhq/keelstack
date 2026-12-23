@@ -350,6 +350,25 @@ pub fn probe(url: &str) -> Result<u16, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Anonymous GET of a public URL; status and the first 64 KiB of the body (a health check).
+/// No `Authorization` header is sent. The error is a short description without the URL query.
+pub fn fetch(url: &str) -> Result<(u16, String), String> {
+    use std::io::Read;
+    let resp = build_agent(true)
+        .get(url)
+        .header("User-Agent", concat!("hoist/", env!("CARGO_PKG_VERSION")))
+        .call()
+        .map_err(|e| e.to_string())?;
+    let status = resp.status().as_u16();
+    let mut buf = Vec::new();
+    resp.into_body()
+        .into_reader()
+        .take(65_536)
+        .read_to_end(&mut buf)
+        .map_err(|e| e.to_string())?;
+    Ok((status, String::from_utf8_lossy(&buf).into_owned()))
+}
+
 const MAX_ATTEMPTS: u32 = 3;
 const JSON: &str = "application/json";
 const MAX_RETRY_AFTER_SECS: u64 = 60;

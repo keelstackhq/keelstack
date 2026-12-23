@@ -25,6 +25,8 @@ src/change.rs    typed write plan (`plan_changes`), live deploy token (R29/R33)
 src/github_write.rs, src/cloudflare_write.rs   writers; Cloudflare token mint/revoke
 src/seal.rs      sealed GitHub secrets; src/timeutil.rs  RFC 3339, HOIST_NOW
 src/org/         `hoist org` (spec §16): mod (org.toml, drive), github, cloudflare, npm, crates, search_console, bridge (Worker deploy, `bridge_worker.js`), fly; each `read(cfg, http)` (GET only) + `apply`
+src/fleet/       `hoist fleet` (spec §18): model (cells.toml), rollout (engine, `Host` trait fakes subprocess/HTTP/sleep), run (report, `SystemHost`)
+schema/cells.schema.json   JSON Schema of cells.toml
 src/system/      `hoist system` (spec §17): mod (system.toml model + validation), init, check, explain, stamp, live (LiveProbe + live/<provider>.rs probes)
 schema/system.schema.json   JSON Schema of system.toml
 src/ops/         one module per command: explain, plan, check, apply, import, init, secrets, auth_check; src/ops/changeset/ changeset add|init|status

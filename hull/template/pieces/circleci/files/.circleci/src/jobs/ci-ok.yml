@@ -28,9 +28,9 @@ steps:
   - run:
       name: Anything affected?
       environment:
-        TURBO_VERSION: 2.11.10
-        # sha256 of the registry tarball linux-64-2.11.10.tgz, computed 2026-11-09
-        TURBO_SHA256: 07e9052d9e823f204ec1f5e18e109bddb6414ad440bab28f54c9d3b009cad470
+        TURBO_VERSION: 2.11.14
+        # sha256 of the registry tarball linux-64-2.11.14.tgz, computed 2026-12-18
+        TURBO_SHA256: cffbfc4120b71cafdb91641584b79593fff78c664865f60f2dfbb1dde592aff1
       command: |
         t="$(mktemp -d)"
         curl -fsSL -o "$t/turbo.tgz" "https://registry.npmjs.org/@turbo/linux-64/-/linux-64-$TURBO_VERSION.tgz"
@@ -121,8 +121,8 @@ steps:
       name: Rust toolchain (from rust-toolchain.toml)
       command: |
         [ "$RUST" = true ] || exit 0
-        # rustup 1.29.2, verified 2026-10-28 (static.rust-lang.org rustup-init.sha256)
-        curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/1.29.2/x86_64-unknown-linux-gnu/rustup-init"
+        # rustup 1.29.4, verified 2026-12-18 (static.rust-lang.org rustup-init.sha256)
+        curl -fsSL -o /tmp/rustup-init "https://static.rust-lang.org/rustup/archive/1.29.4/x86_64-unknown-linux-gnu/rustup-init"
         echo "5be191e8c70a5007074254cb74d78dbfdd25cd5a61c27de7b8e5410122ec24f4  /tmp/rustup-init" | sha256sum -c - || exit 1
         chmod +x /tmp/rustup-init
         /tmp/rustup-init -y --profile minimal --default-toolchain none
@@ -148,18 +148,18 @@ steps:
         tools="$HOME/.hull-tools"
         mkdir -p "$tools/bin"
         echo "export PATH=\"$tools/bin:\$PATH\"" >> "$BASH_ENV"
-        # cargo-nextest 0.9.148 linux-gnu release asset; sha256 computed 2026-10-28 by downloading
-        # https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.148/cargo-nextest-0.9.148-x86_64-unknown-linux-gnu.tar.gz
+        # cargo-nextest 0.9.154 linux-gnu release asset; sha256 computed 2026-12-18 by downloading
+        # https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz
         # (no checksum file is published)
         t="$(mktemp -d)"
-        curl -fsSL -o "$t/nextest.tgz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.148/cargo-nextest-0.9.148-x86_64-unknown-linux-gnu.tar.gz"
-        echo "223ba936714cc861a9cdedad5a8eb664dfdd69d6fbdf6cea6aa8184f523290dc  $t/nextest.tgz" | sha256sum -c - || exit 1
+        curl -fsSL -o "$t/nextest.tgz" "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-0.9.154/cargo-nextest-0.9.154-x86_64-unknown-linux-gnu.tar.gz"
+        echo "4168dffaa1d41dd9490c7027e4f59fe654d0a139cebcc96bf418d42c7c4b0e31  $t/nextest.tgz" | sha256sum -c - || exit 1
         tar -xzf "$t/nextest.tgz" -C "$t" cargo-nextest
         install -m 755 "$t/cargo-nextest" "$tools/bin/cargo-nextest"
-        # cargo-deny 0.20.2 musl, sha256 from the release's .sha256 asset, 2026-10-28
-        curl -fsSL -o "$t/deny.tgz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.20.2/cargo-deny-0.20.2-x86_64-unknown-linux-musl.tar.gz"
-        echo "9f12ed4c49936e09b48bf862b595cde2fe64fcbd9d74dfacac6131ca824c8d5f  $t/deny.tgz" | sha256sum -c - || exit 1
-        tar -xzf "$t/deny.tgz" -C "$t" --strip-components=1 cargo-deny-0.20.2-x86_64-unknown-linux-musl/cargo-deny
+        # cargo-deny 0.22.3 musl, sha256 from the release's .sha256 asset, 2026-12-18
+        curl -fsSL -o "$t/deny.tgz" "https://github.com/EmbarkStudios/cargo-deny/releases/download/0.22.3/cargo-deny-0.22.3-x86_64-unknown-linux-musl.tar.gz"
+        echo "f035cdae94653ba549241b4ef9e442b35649e9f7f5c1ee462381571763a9ff8c  $t/deny.tgz" | sha256sum -c - || exit 1
+        tar -xzf "$t/deny.tgz" -C "$t" --strip-components=1 cargo-deny-0.22.3-x86_64-unknown-linux-musl/cargo-deny
         install -m 755 "$t/cargo-deny" "$tools/bin/cargo-deny"
   # step: run-affected
   - run:
@@ -173,6 +173,12 @@ steps:
       - save_cache:
           key: rust-v2-{{ checksum ".rust-cache-key" }}
           paths: [~/.cargo/registry, target]
+  # step: spec-parity
+  - run:
+      name: Spec parity and contract drift (specs piece)
+      command: |
+        [ -f scripts/spec-parity.mjs ] || exit 0
+        node scripts/spec-parity.mjs check --allow-missing-reports && node scripts/spec-parity.mjs drift
   # step: ci-extra
   - run:
       name: Repo CI extras (scripts/ci-extra.sh)

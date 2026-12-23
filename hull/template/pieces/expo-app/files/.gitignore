@@ -1,0 +1,10 @@
+.expo/
+dist/
+ios/
+android/
+expo-env.d.ts
+credentials.json
+*.jks
+*.p8
+*.p12
+*.mobileprovision

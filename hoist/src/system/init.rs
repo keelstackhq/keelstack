@@ -340,6 +340,7 @@ pub fn draft(dir: &Path) -> Result<SystemFile, HoistError> {
         providers: providers.iter().map(|p| provider_meta(p)).collect(),
         credentials: creds.into_values().collect(),
         trusts: Vec::new(),
+        postgres: Vec::new(),
     })
 }
 

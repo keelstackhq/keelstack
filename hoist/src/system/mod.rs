@@ -90,6 +90,37 @@ pub struct SystemFile {
     pub credentials: Vec<Credential>,
     #[serde(default, rename = "trust", skip_serializing_if = "Vec::is_empty")]
     pub trusts: Vec<Trust>,
+    /// `[[postgres]]`: Fly Managed Postgres clusters the system expects (names only, §17.5).
+    #[serde(default, rename = "postgres", skip_serializing_if = "Vec::is_empty")]
+    pub postgres: Vec<Postgres>,
+}
+
+/// `[[postgres]]`: one Fly Managed Postgres cluster. Creation is an owner step; `system check
+/// --live` only reads (`fly mpg list|databases list|users list --json`) and compares names.
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Postgres {
+    /// The cluster name as `fly mpg list` shows it.
+    pub cluster: String,
+    /// The Fly organization slug (`fly mpg list --org`); unset: the CLI's default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub org: Option<String>,
+    /// The Fly app that receives the connection secrets.
+    pub app: String,
+    /// Databases that must exist (staging and production).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub databases: Vec<String>,
+    /// Database role names that must exist (owner, app, system; names are the adopter's choice,
+    /// e.g. `co_app`, `co_system`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub roles: Vec<String>,
+    /// Secret names that must be set on `app`; values are never read.
+    #[serde(default = "default_pg_secrets")]
+    pub secrets: Vec<String>,
+}
+
+fn default_pg_secrets() -> Vec<String> {
+    vec!["DATABASE_URL".into(), "DATABASE_DIRECT_URL".into()]
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
@@ -499,6 +530,48 @@ impl SystemFile {
                         format!(
                             "{at}: a consumer is either {{workflow, job, environment?}} or {{runtime}}"
                         ),
+                    ));
+                }
+            }
+        }
+        for pg in &self.postgres {
+            let at = format!("postgres `{}`", pg.cluster);
+            let name_ok = |n: &str| {
+                !n.is_empty()
+                    && !n.starts_with('-')
+                    && n.chars()
+                        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+            };
+            if !name_ok(&pg.cluster) {
+                return Err(err(
+                    file,
+                    format!("{at}: `cluster` must be letters, digits, `.`, `_` or `-`"),
+                ));
+            }
+            if !crate::fly::valid_app(&pg.app) {
+                return Err(err(file, format!("{at}: `app` must be a Fly app name")));
+            }
+            if pg.org.as_deref().is_some_and(|o| !name_ok(o)) {
+                return Err(err(file, format!("{at}: `org` must be a Fly org slug")));
+            }
+            for n in pg.databases.iter().chain(&pg.roles) {
+                if !name_ok(n) {
+                    return Err(err(
+                        file,
+                        format!("{at}: name `{n}` must be letters, digits, `.`, `_` or `-`"),
+                    ));
+                }
+            }
+            for n in &pg.secrets {
+                let ok = n
+                    .chars()
+                    .next()
+                    .is_some_and(|c| c.is_ascii_alphabetic() || c == '_')
+                    && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
+                if !ok {
+                    return Err(err(
+                        file,
+                        format!("{at}: secret name `{n}` must match [A-Za-z_][A-Za-z0-9_]*"),
                     ));
                 }
             }

@@ -1,0 +1,37 @@
+name: Work package
+description: One unit of work for one agent (COORDINATION.md). The orchestrator assigns it, or a free agent claims it.
+title: "WP: "
+labels: ["type:wp", "status:triage"]
+body:
+  - type: textarea
+    id: goal
+    attributes:
+      label: Goal
+      description: What this work package delivers, in two or three sentences.
+    validations:
+      required: true
+  - type: textarea
+    id: criteria
+    attributes:
+      label: Done criteria
+      description: Spec ids and acceptance criteria (`[feature.AC1]`) or a checklist. Each needs a passing test.
+    validations:
+      required: true
+  - type: textarea
+    id: owned
+    attributes:
+      label: Owned paths
+      description: Files and folders this WP may create or change. Everything else is read-only. The orchestrator confirms.
+    validations:
+      required: true
+  - type: input
+    id: migrations
+    attributes:
+      label: Migration range
+      description: Numbers this WP may use, or "none".
+      placeholder: none
+  - type: textarea
+    id: depends
+    attributes:
+      label: Depends on
+      description: Issues or PRs that must merge first, and the issue or PR that found this work.

@@ -13,7 +13,14 @@
     "Cargo.toml",
     "Cargo.lock",
     "rust-toolchain.toml"
-  ],{% endif %}{% if "rust-cli" in pieces %}{% elif "rust-tool" in pieces %}{% else %}
+  ],{% elif "rust-service" in pieces %}
+  "globalDependencies": [
+    "vite.config.ts",
+    "tsconfig.base.json",
+    "Cargo.toml",
+    "Cargo.lock",
+    "rust-toolchain.toml"
+  ],{% endif %}{% if "rust-cli" in pieces %}{% elif "rust-tool" in pieces %}{% elif "rust-service" in pieces %}{% else %}
   "globalDependencies": ["vite.config.ts", "tsconfig.base.json"],{% endif %}
   "tasks": {
     "build": { "dependsOn": ["^build"], "outputs": ["dist/**"] },

@@ -18,7 +18,7 @@ export const ciCommand = () => ["pnpm", "turbo", "run", ...CI_TASKS];
 
 const CHECK_SINGLE_VITE = fileURLToPath(new URL("./check-single-vite.mjs", import.meta.url));
 const CHECK_CIRCLECI = fileURLToPath(new URL("./circleci-check.mjs", import.meta.url));
-const RUST_PIECES = new Set(["rust-tool", "rust-cli"]);
+const RUST_PIECES = new Set(["rust-tool", "rust-cli", "rust-service"]);
 const VITE_PIECES = new Set(["preact-app", "ui-storybook", "astro-site"]);
 
 // repo-specific hook of generated repos (seed scripts/ci-extra.sh); a repo may delete it

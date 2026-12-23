@@ -1,0 +1,1 @@
+- hull: `coordination` piece (D-035): agents claim issues and files through git before they start (`scripts/claims.mjs list|check|take|release`, `COORDINATION.md` section 9, standing areas in `docs/coordination/areas.json`).

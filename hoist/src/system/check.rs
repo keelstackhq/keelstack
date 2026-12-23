@@ -347,7 +347,19 @@ pub(crate) fn run_checks(
         let dup = s.kind == "undeclared"
             && (offline.contains(&s.key) || !swept.insert((s.key.clone(), s.source.clone())));
         if !dup {
-            items.push(live_item(s));
+            let mut it = live_item(s);
+            // A missing Managed Postgres piece is the owner's step, not drift (creation is
+            // not automated).
+            if it.kind == "postgres" && it.action == Action::Drift {
+                it.action = Action::Pending;
+                steps.push(HumanStep {
+                    id: format!("postgres:{}", it.key),
+                    title: it.reason.clone(),
+                    url: "https://fly.io/dashboard".into(),
+                    status: "pending".into(),
+                });
+            }
+            items.push(it);
         }
     }
     (items, steps)

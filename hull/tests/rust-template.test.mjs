@@ -93,9 +93,9 @@ test("rendered rust combo: no Node toolchain files, a cargo workspace with crate
   // why members has no "apps/*" (cargo rejects a glob that matches no crate), right above it
   assert.match(ws, /# [^\n]*matches no crate[^\n]*\n(# [^\n]*\n)*members = /);
   assert.match(ws, /# [^\n]*conflict[^\n]*\n(# [^\n]*\n)*members = /);
-  assert.match(ws, /rust-version = "1\.99\.1"/);
+  assert.match(ws, /rust-version = "1\.100\.1"/);
   const tc = await readFile(join(dir, "rust-toolchain.toml"), "utf8");
-  assert.match(tc, /channel = "1\.99\.1"/);
+  assert.match(tc, /channel = "1\.100\.1"/);
 });
 
 test("AGENTS.md <= 60 and CLAUDE.md <= 20 lines, for base and the rust combo", async () => {

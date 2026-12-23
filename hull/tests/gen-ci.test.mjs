@@ -57,6 +57,7 @@ test("step ids in ci.yml equal CI_PLAN ids in order", async () => {
     "rust-cache",
     "rust-tools",
     "run-affected",
+    "spec-parity",
     "ci-extra",
     "duration",
   ]);

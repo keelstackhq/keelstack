@@ -199,7 +199,134 @@ impl LiveProbe for Probe<'_> {
                 });
             }
         }
+        out.extend(self.postgres());
         out
+    }
+}
+
+impl Probe<'_> {
+    /// `[[postgres]]`: the cluster, databases and roles exist (`fly mpg list|databases list|users
+    /// list --json`) and the connection secrets are set on the app (names only). A missing item
+    /// is `Drift` here; `check` turns it into a pending human step (creation is the owner's).
+    fn postgres(&self) -> Vec<Sweep> {
+        let mut out = Vec::new();
+        for pg in &self.ctx.sys.postgres {
+            let sweep = |key: String, result: LiveResult| Sweep {
+                kind: "postgres",
+                key,
+                source: format!("fly:mpg/{}", pg.cluster),
+                result,
+            };
+            let Some(tok) = from_env("FLY_API_TOKEN") else {
+                out.push(sweep(
+                    pg.cluster.clone(),
+                    LiveResult::Unknown(NO_TOKEN.into()),
+                ));
+                continue;
+            };
+            let mut args = vec!["mpg", "list"];
+            if let Some(org) = &pg.org {
+                args.extend(["--org", org]);
+            }
+            args.push("--json");
+            let clusters = match self.mpg(&args, &tok) {
+                Ok(v) => v,
+                Err(why) => {
+                    out.push(sweep(pg.cluster.clone(), LiveResult::Unknown(why)));
+                    continue;
+                }
+            };
+            let id = rows(&clusters)
+                .into_iter()
+                .find(|o| field(o, "name").as_deref() == Some(pg.cluster.as_str()))
+                .and_then(|o| field(o, "id"));
+            let Some(id) = id else {
+                out.push(sweep(
+                    pg.cluster.clone(),
+                    LiveResult::Drift(format!(
+                        "no Managed Postgres cluster `{}` in `fly mpg list`; owner step: create it",
+                        pg.cluster
+                    )),
+                ));
+                continue;
+            };
+            out.push(sweep(
+                pg.cluster.clone(),
+                LiveResult::Ok(format!("cluster {} exists", pg.cluster)),
+            ));
+            for (what, kind, wanted) in [
+                ("databases", "database", &pg.databases),
+                ("users", "role", &pg.roles),
+            ] {
+                if wanted.is_empty() {
+                    continue;
+                }
+                let have = match self.mpg(&["mpg", what, "list", &id, "--json"], &tok) {
+                    Ok(v) => rows(&v)
+                        .iter()
+                        .filter_map(|o| field(o, "name").or_else(|| field(o, "username")))
+                        .collect::<Vec<_>>(),
+                    Err(why) => {
+                        out.push(sweep(
+                            format!("{}/{kind}s", pg.cluster),
+                            LiveResult::Unknown(why),
+                        ));
+                        continue;
+                    }
+                };
+                for n in wanted {
+                    let r = if have.contains(n) {
+                        LiveResult::Ok(format!("{kind} {n} exists"))
+                    } else {
+                        LiveResult::Drift(format!(
+                            "{kind} {n} missing in cluster {}; owner step: create it",
+                            pg.cluster
+                        ))
+                    };
+                    out.push(sweep(format!("{}/{kind}:{n}", pg.cluster), r));
+                }
+            }
+            match self.secret_names(&pg.app, &tok) {
+                Ok(names) => {
+                    for n in &pg.secrets {
+                        let r = if names.contains(n) {
+                            LiveResult::Ok(format!("fly:{}/{n} is set", pg.app))
+                        } else {
+                            LiveResult::Drift(format!(
+                                "missing fly:{}/{n}; owner step: fly secrets set {n} (value from sops)",
+                                pg.app
+                            ))
+                        };
+                        out.push(sweep(format!("{}/secret:{n}", pg.cluster), r));
+                    }
+                }
+                Err(why) => out.push(sweep(
+                    format!("{}/secrets", pg.cluster),
+                    LiveResult::Unknown(why),
+                )),
+            }
+        }
+        out
+    }
+
+    /// `fly <args>` (read-only list), token in env only, stderr discarded; its JSON or why not.
+    fn mpg(&self, args: &[&str], tok: &Secret) -> Result<Value, String> {
+        let mut cmd = fly_command(args, self.ctx.dir);
+        cmd.env("FLY_API_TOKEN", tok.expose())
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        let out = cmd.output().map_err(|_| NOT_FOUND.to_string())?;
+        let no_json = || {
+            format!(
+                "`fly {} --json` gave no JSON (flyctl too old?)",
+                args[..2].join(" ")
+            )
+        };
+        if !out.status.success() {
+            return Err(no_json());
+        }
+        serde_json::from_slice(&out.stdout).map_err(|_| no_json())
     }
 }
 

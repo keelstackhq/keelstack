@@ -68,6 +68,24 @@ const footer = `
           fi
 `;
 
+// The postgres piece adds a service container to the one job (and DATABASE_URL to its env); the
+// text is spliced in after the last line of the job `env:` block, so other repos render no change.
+const POSTGRES_AFTER = "      TURBO_SCM_HEAD: ${{ github.sha }}\n";
+const POSTGRES_CI = `      DATABASE_URL: postgres://postgres:postgres@localhost:5432/postgres
+    services:
+      postgres:
+        image: postgres:19-alpine
+        env:
+          POSTGRES_PASSWORD: postgres
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+`;
+
 /** The full GitHub workflow text for `CI_PLAN`. */
 export function githubCi(plan = CI_PLAN) {
   const steps = plan.map((s) => `      # step: ${s.id}\n${s.github}`).join("");
@@ -80,7 +98,8 @@ export function githubCi(plan = CI_PLAN) {
  * render is empty, secrets-ci design §6.1).
  */
 export function githubCiTemplate(plan = CI_PLAN) {
-  return `{% if "circleci-only" in pieces %}{% else %}{% raw %}${githubCi(plan)}{% endraw %}{% endif %}`;
+  const [before, after] = githubCi(plan).split(POSTGRES_AFTER);
+  return `{% if "circleci-only" in pieces %}{% else %}{% raw %}${before}${POSTGRES_AFTER}{% endraw %}{% if "postgres" in pieces %}${POSTGRES_CI}{% endif %}{% raw %}${after}{% endraw %}{% endif %}`;
 }
 
 /** The CircleCI `ci-ok` job (body of `.circleci/src/jobs/ci-ok.yml`) for `CI_PLAN`. */

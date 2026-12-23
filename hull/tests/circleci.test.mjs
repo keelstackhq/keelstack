@@ -326,7 +326,7 @@ test("cargo-nextest comes from the pinned release tarball, verified unconditiona
   );
   const use = lines.findIndex((l) => l.startsWith("tar ") && l.includes("nextest.tgz"));
   assert.ok(dl >= 0 && dl < check && check < use, "download, then check, then extract");
-  assert.match(lines[dl], /cargo-nextest-0\.9\.148-x86_64-unknown-linux-gnu\.tar\.gz/);
+  assert.match(lines[dl], /cargo-nextest-0\.9\.154-x86_64-unknown-linux-gnu\.tar\.gz/);
 });
 
 test("hoard start skips its restore on the default branch and restores on PRs", () => {

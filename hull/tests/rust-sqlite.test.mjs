@@ -58,7 +58,7 @@ test("Cargo.toml: sqlx no defaults, s3-backup optional crates, pins equal pins.t
     assert.equal(cargo.dependencies[name].optional, true, name);
   for (const name of ["openssl", "openssl-sys", "native-tls", "reqwest", "aws-lc-rs"])
     assert.ok(!(name in cargo.dependencies), name);
-  assert.deepEqual(cargo.dependencies.rustls.features, ["ring", "std", "tls12"]);
+  assert.deepEqual(cargo.dependencies.rustls.features, ["aws-lc-rs", "std", "tls12"]);
   const crates = parsePins(await read(dir, "pins.toml"), "crates");
   assert.deepEqual(checkCrates(crates, text, "x"), []);
 });

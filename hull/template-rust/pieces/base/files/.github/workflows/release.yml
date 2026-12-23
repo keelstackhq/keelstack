@@ -47,7 +47,7 @@ jobs:
           if [ "$HOIST_RELEASE" = "enabled" ]; then enabled=true; else enabled=false; fi
           echo "release gate (vars.HOIST_RELEASE): $enabled"
           echo "enabled=$enabled" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: steps.gate.outputs.enabled == 'true'
         with:
           fetch-depth: 0
@@ -55,7 +55,7 @@ jobs:
       - id: pins
         if: steps.gate.outputs.enabled == 'true'
         run: node scripts/pins.mjs --github-output >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.gate.outputs.enabled == 'true'
         with:
           node-version: "24"
@@ -102,14 +102,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - id: pins
         run: node scripts/pins.mjs --github-output >> "$GITHUB_OUTPUT"
       - name: Rust toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-deny@${{ steps.pins.outputs.cargo_deny }}
       - run: node scripts/deny.mjs --locked check advisories
@@ -136,7 +136,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - if: matrix.musl
@@ -174,7 +174,7 @@ jobs:
       contents: write
       id-token: write
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -185,7 +185,7 @@ jobs:
         run: rustup toolchain install
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       # npm >= 11.5.1 and Node >= 22.14.0 for trusted publishing; hoist itself comes from npm.
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - run: npm install -g --ignore-scripts "@keelstackhq/hoist@$HOIST_VERSION"
@@ -200,7 +200,7 @@ jobs:
       # ruleset on `*-v*` (github.token cannot bypass it), add this App to the ruleset bypass list.
       # Its Client ID is the repository variable (shared with `prepare`); the key is a secret of this
       # environment.
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app
         if: vars.HOIST_RELEASE_APP_CLIENT_ID != ''
         with:
@@ -230,7 +230,7 @@ jobs:
       # (repository variable HOIST_RELEASE_APP_CLIENT_ID, secret HOIST_RELEASE_APP_KEY in this
       # environment) or the secret
       # HOIST_RELEASE_TOKEN (Contents and Pull requests: write) makes the release PR run CI.
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app
         if: vars.HOIST_RELEASE_APP_CLIENT_ID != ''
         with:
@@ -240,7 +240,7 @@ jobs:
           permission-pull-requests: write
       # The checkout keeps this token in .git/config (hoist pushes the release branch with it), so
       # every later step can read it: only the pinned hoist is installed, with --ignore-scripts.
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           token: ${{ steps.app.outputs.token || secrets.HOIST_RELEASE_TOKEN || github.token }}
@@ -248,7 +248,7 @@ jobs:
         run: node scripts/pins.mjs --github-output >> "$GITHUB_OUTPUT"
       - name: Rust toolchain (from rust-toolchain.toml)
         run: rustup toolchain install
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
       - run: npm install -g --ignore-scripts "@keelstackhq/hoist@$HOIST_VERSION"

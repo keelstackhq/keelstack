@@ -27,7 +27,7 @@ jobs:
       version: ${{ steps.plan.outputs.version }}
       npm_dirs: ${{ steps.plan.outputs.npm_dirs }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Plan
@@ -39,10 +39,10 @@ jobs:
       - name: Rust toolchain (from rust-toolchain.toml)
         if: steps.plan.outputs.kind == 'rust-cli'
         run: rustup toolchain install
-      - uses: taiki-e/install-action@5488ac5a951645ce95062214902ac4b6bc1a1037 # v2.87.32
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         if: steps.plan.outputs.kind == 'rust-cli'
         with:
-          tool: cargo-deny@0.20.2
+          tool: cargo-deny@0.22.3
       - name: Advisories
         if: steps.plan.outputs.kind == 'rust-cli'
         env:
@@ -82,7 +82,7 @@ jobs:
       BIN: ${{ needs.plan.outputs.bin }}
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
       - name: Rust toolchain and target
@@ -179,13 +179,13 @@ jobs:
       VERSION: ${{ needs.plan.outputs.version }}
       NPM_DIRS: ${{ needs.plan.outputs.npm_dirs }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: env.KIND == 'ts-lib'
       # Node 24 bundles npm >= 11.5.1 (trusted publishing). registry-url writes .npmrc only.
-      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           registry-url: https://registry.npmjs.org

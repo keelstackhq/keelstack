@@ -1,0 +1,16 @@
+{
+  "allow": [
+    {
+      "id": "npm:@types/node",
+      "line": "24",
+      "until": "2027-04-30",
+      "reason": "templates run Node 24 (.node-version, cimg/node:24); types follow the runtime major"
+    },
+    {
+      "id": "docker:node",
+      "hold": "24",
+      "until": "2027-04-30",
+      "reason": "Node 24 LTS is the template runtime (setup-node, .node-version, cimg/node:24); moving to Node 26 is one owner-approved change across all of them"
+    }
+  ]
+}

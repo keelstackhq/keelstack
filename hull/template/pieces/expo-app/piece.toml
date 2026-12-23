@@ -1,0 +1,17 @@
+id = "expo-app"
+description = "Expo (React Native) app with Expo Router, TypeScript strict, jest-expo tests and a workspace single-react-native check; native builds are manual and local only"
+multiple = true
+requires = ["base"]
+target = "apps/{{ name }}"
+
+[vars]
+name = { prompt = "mobile app name", default = "mobile", pattern = "^[a-z][a-z0-9-]*$" }
+
+[files]
+owned = ["tsconfig.json", "jest.config.cjs", "babel.config.cjs", "turbo.json", "scripts/**", "AGENTS.md", ".gitignore"]
+shared = ["package.json", "app.json"]
+seed = ["app/**", "src/**", "eas.json", "CLAUDE.md"]
+
+[merge]
+"package.json" = "json"
+"app.json" = "json"
