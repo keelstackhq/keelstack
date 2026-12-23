@@ -53,7 +53,7 @@ node scripts/coordination.mjs labels --dry-run       # then without --dry-run (n
 ```
 
 Then: fill `docs/coordination/project.md` (integration branch, gates, shared files, migration ranges, review pairs,
-maturity gate), edit the `agent:*`/`review:*` labels in `.github/labels.json` to your agents, create the
+maturity gate), put the integration branch and any standing areas into `docs/coordination/areas.json`, edit the `agent:*`/`review:*` labels in `.github/labels.json` to your agents, create the
 integration branch, pin a "Coordination board" issue, open the first wave of WPs and give each agent one line:
 "Read COORDINATION.md and run its loop as `agent:<name>`."
 

@@ -25,11 +25,18 @@ const SCRIPT = join(
   "../template/pieces/coordination/files/scripts/claims.mjs",
 );
 const claim = (branch, issues, at, extra = {}) => ({
-  sha: `${branch}-${at}`,
   at,
   message: formatMessage({ agent: "codex", branch, issues, paths: ["apps/web/src/dm"], ...extra }),
 });
-const live = (over) => liveClaims({ commits: [], tips: new Map(), prs: [], now: 1000, ...over });
+/** A branch with these claim commits, and other commits at the times in `more`. */
+const onBranch = (name, commits, more = []) => ({
+  name,
+  commits,
+  activity: [...commits.map((c) => c.at), ...more],
+});
+const live = (over) => liveClaims({ branches: [], prs: [], now: 1000, ...over });
+const held = (...commits) => live({ branches: [onBranch("wp/a", commits)] });
+const pr = (at) => [{ number: 9, branch: "wp/a", at, body: "" }];
 
 const other = (at, branch = "wp/z") => [{ at, branch }];
 const take = (agent) => ["take", "--agent", agent, "--issues", "7", "--paths", "apps/web"];
@@ -72,15 +79,11 @@ test("issues that are not plain numbers are refused, not guessed", () => {
   for (const bad of ["5-9", "abc", "", "7a"]) assert.throws(() => issuesArg(bad), bad);
 });
 
-test("within one second the order of the commits counts, not their names", () => {
-  const tips = new Map([["wp/a", 1]]);
-  const back = { paths: [], release: "all" };
-  for (const [x, y] of ["ab", "ba"]) {
-    const taken = { ...claim("wp/a", [1], 1), sha: x };
-    const released = { ...claim("wp/a", [], 1, back), sha: y };
-    assert.equal(live({ commits: [taken, released], tips }).length, 0);
-    assert.equal(live({ commits: [released, taken], tips }).length, 1);
-  }
+test("claims and releases count in the order they were made", () => {
+  const taken = claim("wp/a", [1], 1);
+  const released = claim("wp/a", [], 1, { paths: [], release: "all" });
+  assert.equal(live({ branches: [onBranch("wp/a", [taken, released])] }).length, 0);
+  assert.equal(live({ branches: [onBranch("wp/a", [released, taken])] }).length, 1);
 });
 
 test("closing words count, plain mentions do not", () => {
@@ -90,14 +93,26 @@ test("closing words count, plain mentions do not", () => {
 
 test("a claim ends after the time limit, unless its branch has an open PR", () => {
   const commits = [claim("wp/a", [1], 0)];
-  const tips = new Map([["wp/a", 0]]);
   const now = TTL_MS + 1;
-  assert.equal(live({ commits, tips, now: TTL_MS }).length, 1);
-  assert.equal(live({ commits, tips, now }).length, 0);
-  assert.equal(live({ commits, tips: new Map([["wp/a", 5]]), now }).length, 1);
-  const prs = [{ number: 9, branch: "wp/a", at: 1, body: "Closes #1" }];
-  assert.equal(live({ commits, tips, prs, now }).length, 1);
-  assert.equal(live({ commits, tips: new Map(), now: 1 }).length, 0, "deleted branch");
+  const count = (over, more) =>
+    live({ branches: [onBranch("wp/a", commits, more)], ...over }).length;
+  assert.equal(count({ now: TTL_MS }), 1);
+  assert.equal(count({ now }), 0);
+  assert.equal(count({ now }, [5]), 1, "a later commit renews");
+  assert.equal(count({ now: 9 * TTL_MS, prs: pr(1) }), 1);
+  assert.equal(count({ now, ttl: Infinity }), 1);
+});
+
+test("a claim that ended stays ended, whatever the branch does later", () => {
+  const late = 2 * TTL_MS;
+  const branches = [onBranch("wp/a", [claim("wp/a", [1, 2], 0), claim("wp/a", [1], late)], [late])];
+  const found = live({ branches, now: late });
+  assert.deepEqual(
+    found.map((c) => [c.issues, c.at]),
+    [[[1], late]],
+  );
+  const prs = [{ number: 9, branch: "wp/a", at: late, body: "" }];
+  assert.equal(live({ branches, prs, now: late }).length, 1);
 });
 
 test("an open PR counts although its author never claimed", () => {
@@ -109,28 +124,19 @@ test("an open PR counts although its author never claimed", () => {
   assert.deepEqual([found.agent, found.issues], ["PR #1902", [1239]]);
 });
 
-test("a stacked branch does not claim again what it carries", () => {
-  const c = claim("wp/a", [1], 1);
-  const tips = new Map([
-    ["wp/a", 1],
-    ["wp/a-r2", 2],
-  ]);
-  assert.deepEqual(
-    live({ commits: [c, { ...c }], tips }).map((x) => x.branch),
-    ["wp/a"],
-  );
+test("a claim counts on its own branch only, not where a copy of it lands", () => {
+  const commits = [claim("wp/a", [1], 1)];
+  assert.equal(live({ branches: [onBranch("wp/a-r2", commits)] }).length, 0);
 });
 
 test("release gives back some issues or everything", () => {
-  const tips = new Map([["wp/a", 3]]);
-  const commits = [claim("wp/a", [1, 2], 1), claim("wp/a", [], 2, { paths: [], release: [1] })];
-  assert.deepEqual(live({ commits, tips })[0].issues, [2]);
+  const back = (release, at) => claim("wp/a", [], at, { paths: [], release });
+  const some = [claim("wp/a", [1, 2], 1), back([1], 2)];
+  assert.deepEqual(held(...some)[0].issues, [2]);
   const noIssue = claim("wp/a", [], 0);
-  assert.equal(live({ commits: [noIssue, ...commits], tips }).length, 2, "files alone stay held");
-  const undone = claim("wp/a", [], 4, { paths: [], release: "last" });
-  assert.equal(live({ commits: [noIssue, claim("wp/a", [5], 3), undone], tips }).length, 1);
-  commits.push(claim("wp/a", [], 3, { paths: [], release: "all" }));
-  assert.deepEqual(live({ commits, tips }), []);
+  assert.equal(held(noIssue, ...some).length, 2, "files alone stay held");
+  assert.equal(held(noIssue, claim("wp/a", [5], 3), back("last", 4)).length, 1);
+  assert.deepEqual(held(...some, back("all", 3)), []);
 });
 
 test("files conflict between agents, issues between all branches, areas for everyone else", () => {
@@ -165,6 +171,7 @@ function clones() {
   const env = {
     ...process.env,
     CLAIMS_SETTLE_MS: "300",
+    PATH: `${dir}:${process.env.PATH}`,
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_AUTHOR_NAME: "t",
@@ -179,16 +186,26 @@ function clones() {
     return spawnSync(process.execPath, [SCRIPT, ...args], options);
   };
   const [a, b] = [join(dir, "a"), join(dir, "b")];
+  /** What `gh api` answers; no open PRs until a test says otherwise. */
+  const gh = (body) => writeFileSync(join(dir, "gh"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  gh("echo '[]'");
+  // The remote has a GitHub name, and git finds it in the folder next door.
+  const github = (cwd) => {
+    git(cwd, "config", `url.${join(dir, "o.git")}.insteadOf`, "https://github.com/o/r.git");
+    git(cwd, "config", "remote.origin.url", "https://github.com/o/r.git");
+  };
   git(dir, "init", "-q", "--bare", "-b", "main", "o.git");
   git(dir, "clone", "-q", "o.git", "a");
+  github(a);
   git(a, "checkout", "-q", "-B", "main");
   git(a, "commit", "-q", "--allow-empty", "-m", "start");
   git(a, "push", "-q", "origin", "main");
   git(dir, "clone", "-q", "o.git", "b");
+  github(b);
   assert.equal(run(a, ...take("codex")).status, 2, "not on main");
   git(a, "checkout", "-q", "-b", "wp/a");
   git(b, "checkout", "-q", "-b", "wp/b");
-  return { a, b, git, run };
+  return { a, b, gh, git, run };
 }
 
 test("two clones: the second is told who holds the issue, and gets it after the release", () => {
@@ -264,6 +281,7 @@ test("release gives back issues or the whole claim, and leaves a deleted branch 
   const { a, b, git, run } = clones();
   assert.equal(run(a, ...take("codex")).status, 0);
   assert.equal(run(a, "release", "--paths", "apps/web").status, 2);
+  assert.equal(run(a, "release", "--issues", "99").status, 2);
   assert.equal(run(b, "check", "--issues", "7").status, 1);
   git(a, "push", "-q", "origin", ":wp/a");
   assert.match(run(a, "release").stdout, /nothing is claimed/);
@@ -279,22 +297,68 @@ test("no claim on a shared branch, no paths from a subfolder", () => {
   assert.equal(run(join(a, "docs"), "check", "--paths", "coordination").status, 2);
 });
 
-test("open PRs are read through gh; without it a warning says so", () => {
-  const { a, b, git, run } = clones();
-  const bin = join(a, "bin");
-  mkdirSync(bin);
+test("open PRs are read through gh; without them an old claim still counts", () => {
+  const { a, b, gh, run } = clones();
   const rows = [
-    { number: 3, head: { ref: "wp/z" }, created_at: "2026-01-01T00:00:00Z", body: "Closes #7" },
+    { number: 3, head: { ref: "wp/z" }, created_at: "2026-01-01T00:00:00Z", body: "Closes #5" },
   ];
-  const gh = (body) => writeFileSync(join(bin, "gh"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
-  // Fetches stay local while the remote's name is one of GitHub's.
-  git(b, "config", `url.${join(a, "../o.git")}.insteadOf`, "https://github.com/o/r.git");
-  git(b, "config", "remote.origin.url", "https://github.com/o/r.git");
-  const look = () => run(b, "check", "--issues", "7", { PATH: `${bin}:${process.env.PATH}` });
   gh(`echo '${JSON.stringify(rows)}'`);
-  const taken = look();
+  const taken = run(b, "check", "--issues", "5");
   assert.equal(taken.status, 1, taken.stderr);
   assert.match(taken.stdout, /PR #3/);
+  const early = { GIT_COMMITTER_DATE: new Date(Date.now() - 2 * TTL_MS).toISOString() };
+  assert.equal(run(a, ...take("codex"), early).status, 0);
+  assert.equal(run(b, "check", "--issues", "7").status, 0);
   gh("exit 1");
-  assert.match(look().stderr, /open PRs could not be read/);
+  const blind = run(b, "check", "--issues", "7");
+  assert.equal(blind.status, 1);
+  assert.match(blind.stderr, /open PRs could not be read/);
+});
+
+test("a claim that ran out does not outrank the agent that took over", () => {
+  const { a, b, git, run } = clones();
+  const old = new Date(Date.now() - TTL_MS - 60_000).toISOString();
+  const early = { GIT_COMMITTER_DATE: old };
+  assert.equal(run(a, ...take("codex"), early).status, 0);
+  assert.equal(run(b, ...take("claude-ext")).status, 0);
+  assert.equal(run(a, "take", "--agent", "codex", "--issues", "1", "--paths", "docs").status, 0);
+  git(a, "tag", "wp/a");
+  assert.equal(run(a, ...take("codex")).status, 1, "a tag of the same name changes nothing");
+  assert.equal(run(b, ...take("claude-ext")).status, 0);
+});
+
+test("a second look that fails says that the claim is out but not confirmed", () => {
+  const { a, git, run } = clones();
+  // The push still succeeds; every fetch after it asks a repo that is not there.
+  hook(
+    a,
+    'git config remote.origin.pushurl "$(git config remote.origin.url)"; git config remote.origin.url /gone',
+  );
+  const r = run(a, ...take("codex"));
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /claimed, but not confirmed/);
+  assert.match(
+    git(a, "ls-remote", "--heads", git(a, "config", "remote.origin.pushurl").trim()),
+    /wp\/a/,
+  );
+});
+
+test("signature output in git log does not hide a lost race", () => {
+  const { a, b, git, run } = clones();
+  const gpg = join(a, "gpg");
+  const status = "[GNUPG:] GOODSIG 0 t\\n[GNUPG:] SIG_CREATED ";
+  writeFileSync(
+    gpg,
+    `#!/bin/sh\nprintf '${status}\\n' >&2\nprintf '${status}\\n'\ncat >/dev/null\necho '-----BEGIN PGP SIGNATURE-----'\n`,
+    { mode: 0o755 },
+  );
+  git(b, "config", "gpg.program", gpg);
+  git(b, "config", "commit.gpgsign", "true");
+  git(b, "config", "log.showSignature", "true");
+  const message = formatMessage({ agent: "codex", branch: "wp/a", issues: [7], paths: ["apps"] });
+  git(a, "commit", "-q", "--allow-empty", "-m", message);
+  hook(b, `cd "${a}" && git push -q origin wp/a`);
+  const r = run(b, ...take("claude-ext"));
+  assert.match(git(b, "cat-file", "commit", "HEAD"), /gpgsig/, r.stderr);
+  assert.equal(r.status, 1, r.stdout + r.stderr);
 });

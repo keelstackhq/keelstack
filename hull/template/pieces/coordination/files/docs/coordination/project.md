@@ -5,6 +5,8 @@ heading: `node scripts/coordination.mjs check` fails when one is missing.
 
 ## Integration branch
 
+Name it in `docs/coordination/areas.json` too (`integration`), so that nobody claims on it.
+
 `integration` (all WP branches start here, all WP PRs target it; one PR to the default branch at the end).
 
 ## Plan and specs

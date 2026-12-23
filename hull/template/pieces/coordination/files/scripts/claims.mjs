@@ -94,44 +94,50 @@ export const closedBy = (body) =>
     (m) => Number(m[1]),
   );
 
-/**
- * The live claims, oldest first.
- * commits: [{ sha, at, message }], parents first: a claim and its release can share a second, tips: Map(branch -> time of its last commit),
- * prs: open ones [{ number, branch, at, body }]. An open PR counts even when its author never claimed.
- */
-export function liveClaims({ commits, tips, prs, now, ttl = TTL_MS }) {
-  const open = new Set(prs.map((p) => p.branch));
-  const byBranch = new Map();
-  const seen = new Set();
+/** What a branch still holds after its own claims and releases, in the order it made them. */
+function replay({ name, commits }) {
+  let held = [];
   for (const c of commits) {
-    // Stacked and integration branches carry the same commit again.
-    if (seen.has(c.sha)) continue;
-    seen.add(c.sha);
     const m = parseMessage(c.message);
-    if (!m) continue;
-    const held = byBranch.get(m.branch) ?? [];
-    if (m.release === "all") byBranch.set(m.branch, []);
-    else if (m.release === "last") byBranch.set(m.branch, held.slice(0, -1));
+    // A stacked or integration branch also carries the claims of others; those count on their own branch.
+    if (m?.branch !== name) continue;
+    if (m.release === "all") held = [];
+    else if (m.release === "last") held = held.slice(0, -1);
     else if (m.release) {
       const back = new Set(m.release);
-      byBranch.set(
-        m.branch,
-        held
-          .map((h) => ({ ...h, issues: h.issues.filter((n) => !back.has(n)) }))
-          .filter((h, i) => h.issues.length || !held[i].issues.length),
-      );
-    } else
-      byBranch.set(m.branch, [
-        ...held,
-        { agent: m.agent, branch: m.branch, issues: m.issues, paths: m.paths, at: c.at },
-      ]);
+      held = held
+        .map((h) => ({ ...h, issues: h.issues.filter((n) => !back.has(n)), had: h.issues.length }))
+        .filter((h) => h.issues.length || !h.had);
+    } else held = [...held, { ...m, at: c.at }];
   }
-  const claims = [];
-  for (const [branch, held] of byBranch) {
-    const tip = tips.get(branch);
-    if (tip === undefined || (!open.has(branch) && now - tip > ttl)) continue;
-    claims.push(...held);
+  return held.map(({ agent, branch, issues, paths, at }) => ({ agent, branch, issues, paths, at }));
+}
+
+/**
+ * Whether the branch never paused longer than the limit since `at`. A claim that ended once stays ended:
+ * somebody else may have taken the work, and a later commit must not outrank them.
+ */
+function unbroken(at, activity, prAt, now, ttl) {
+  const end = prAt === undefined ? now : Math.max(at, prAt);
+  let last = at;
+  for (const t of [...activity.filter((x) => x > at && x < end), end].toSorted((a, b) => a - b)) {
+    if (t - last > ttl) return false;
+    last = t;
   }
+  return true;
+}
+
+/**
+ * The live claims, oldest first.
+ * branches: [{ name, commits: [{ at, message }], activity: [time of each commit] }], commits parents first
+ * (a claim and its release can share a second); prs: open ones [{ number, branch, at, body }]. An open PR
+ * keeps the claims of its branch alive, and counts even when its author never claimed.
+ */
+export function liveClaims({ branches, prs, now, ttl = TTL_MS }) {
+  const prAt = new Map(prs.map((p) => [p.branch, p.at]));
+  const claims = branches.flatMap((b) =>
+    replay(b).filter((c) => unbroken(c.at, b.activity, prAt.get(b.name), now, ttl)),
+  );
   for (const p of prs) {
     const known = new Set(claims.filter((c) => c.branch === p.branch).flatMap((c) => c.issues));
     const issues = closedBy(p.body).filter((n) => !known.has(n));
@@ -215,45 +221,63 @@ function readProject(root) {
   const head = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { soft: true });
   return {
     areas: areas.map((a) => ({ ...a, paths: a.paths.flatMap(pathsArg) })),
-    shared: new Set(["main", "HEAD", ...integration, head?.trim().replace(/^origin\//, "")]),
+    shared: new Set(["", "main", ...integration, head?.trim().replace(/^origin\//, "")]),
   };
 }
 
-/** Fetches, then reads every claim commit that has not reached main. */
-function load(root) {
-  git(["fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
-  const tips = new Map(
-    git([
-      "for-each-ref",
-      "--format=%(refname:lstrip=3) %(committerdate:unix)",
-      "refs/remotes/origin",
-    ])
-      .trim()
-      .split("\n")
-      .map((l) => l.split(" "))
-      .map(([name, at]) => [name, Number(at) * 1000]),
-  );
-  const range = tips.has("main") ? ["--not", "refs/remotes/origin/main"] : [];
-  const commits = git([
-    "log",
-    "--no-show-signature",
-    "--remotes=origin",
+const LOG = ["log", "--no-show-signature"];
+
+/** The claim commits of a range, parents first. */
+const claimLog = (range) =>
+  git([
+    ...LOG,
     "--topo-order",
     "--reverse",
     "--basic-regexp",
     "--grep=^Claim-Branch: ",
-    "--format=%H%x1f%ct%x1f%B%x1e",
+    "--format=%ct%x1f%B%x1e",
     ...range,
   ])
     .split("\x1e")
     .map((r) => r.trim().split("\x1f"))
-    .filter((r) => r.length === 3)
-    .map(([sha, at, message]) => ({ sha, at: Number(at) * 1000, message }));
+    .filter((r) => r.length === 2)
+    .map(([at, message]) => ({ at: Number(at) * 1000, message }));
+
+/** Fetches, then reads the claims of every branch that have not reached main. */
+function load(root) {
+  git(["fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
+  const names = new Set(
+    git(["for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"]).trim().split("\n"),
+  );
+  const range = names.has("main") ? ["--not", "refs/remotes/origin/main"] : [];
+  const claiming = new Set(
+    claimLog(["--remotes=origin", ...range])
+      .map((c) => parseMessage(c.message)?.branch)
+      .filter((name) => names.has(name)),
+  );
+  const branches = [...claiming].map((name) => {
+    const ref = `refs/remotes/origin/${name}`;
+    const times = git([...LOG, "--first-parent", "--format=%ct", ref, ...range]);
+    return {
+      name,
+      commits: claimLog([ref, ...range]),
+      activity: times
+        .trim()
+        .split("\n")
+        .map((t) => Number(t) * 1000),
+    };
+  });
   const prs = openPrs();
   if (prs === null)
-    console.error("warning: open PRs could not be read; only claims on branches are shown");
+    console.error("warning: open PRs could not be read; claims that look expired are shown too");
   return {
-    claims: liveClaims({ commits, tips, prs: prs ?? [], now: Date.now() }),
+    // Without the PRs nobody can tell whether an old claim still counts, so it does.
+    claims: liveClaims({
+      branches,
+      prs: prs ?? [],
+      now: Date.now(),
+      ttl: prs === null ? Infinity : TTL_MS,
+    }),
     areas: readProject(root).areas,
   };
 }
@@ -277,7 +301,7 @@ function push(message, branch, refused = "nothing is claimed; update the branch 
   git(["commit", "--quiet", "--allow-empty", "--only", "--no-verify", "-F", "-"], {
     input: message,
   });
-  const at = Number(git(["log", "-1", "--no-show-signature", "--format=%ct"])) * 1000;
+  const at = Number(git([...LOG, "-1", "--format=%ct"])) * 1000;
   if (
     git(["push", "--quiet", "-u", "origin", `HEAD:refs/heads/${branch}`], { soft: true }) === null
   ) {
@@ -308,7 +332,7 @@ function flags(argv) {
 function main(argv) {
   const f = flags(argv);
   const root = git(["rev-parse", "--show-toplevel"]).trim();
-  const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]).trim();
+  const branch = git(["branch", "--show-current"]).trim();
   if (f.paths !== undefined && git(["rev-parse", "--show-prefix"]).trim())
     throw new Error("--paths start at the root of the repo: run this there");
   const want = {
@@ -340,7 +364,7 @@ function main(argv) {
       if (!want.paths.length)
         throw new Error("take needs --paths (and --issues, if there are any)");
       if (readProject(root).shared.has(branch))
-        throw new Error(`claim on your own work branch, not on ${branch}`);
+        throw new Error(`claim on your own work branch, not on ${branch || "a detached HEAD"}`);
       const before = load(root);
       const found = conflicts(want, before.claims, before.areas);
       if (found.length) return report(found);
@@ -382,6 +406,8 @@ function main(argv) {
         console.log(`nothing is claimed on ${branch}`);
         return 0;
       }
+      const other = want.issues.filter((n) => !own.some((c) => c.issues.includes(n)));
+      if (other.length) throw new Error(`${numbers(other)} is not claimed on ${branch}`);
       push(
         formatMessage({
           agent: want.agent,

@@ -1541,8 +1541,8 @@ Claude) working one repo with GitHub issues as the board. Var `owner` (default `
 
 - Files: owned `COORDINATION.md` (protocol: truth, loop, conflict rules, new issues, questions,
   cross review, maturity gate, honesty; marker `coordination: 1`), `.github/ISSUE_TEMPLATE/{work-package,follow-up,config}.yml`,
-  `docs/agents/coordination.md`, `scripts/coordination.mjs`; seed `.github/labels.json`,
-  `docs/coordination/project.md`.
+  `docs/agents/coordination.md`, `scripts/coordination.mjs`, `scripts/claims.mjs`; seed `.github/labels.json`,
+  `docs/coordination/project.md`, `docs/coordination/areas.json`.
 - Owned vs seed: the protocol is the same for every project and flows through `splice update`; project
   facts (integration branch, gates, shared files, migration ranges, review pairs, agent labels) live
   in the seed files the project edits freely.
@@ -1551,4 +1551,11 @@ Claude) working one repo with GitHub issues as the board. Var `owner` (default `
   `check` validates the marker and the 8 sections, the 8 project headings and `labels.json`
   (valid, unique, 6-hex colors, required `type`, `status`, `verdict`, `agent:orchestrator`, a
   `needs:*` label and a `review:X` per `agent:X`).
+- `scripts/claims.mjs` (dependency-free, 2026-12-23): `list [--json]`, `check`, `take`, `release`. A claim is an empty
+  commit with `Claim-Agent`, `Claim-Branch`, `Claim-Issues`, `Claim-Paths` (or `Claim-Release: all|last|#n`) lines,
+  pushed on the agent's own branch; it counts on that branch only. An open PR (read through `gh api`) counts for the
+  issues its body closes. The earlier claim wins; `take` looks again after its push and gives a lost claim back. A claim
+  ends for good when its branch pauses longer than 3 hours without an open PR. Exit 0 free or done, 1 taken, 2 usage or
+  git error; input it cannot compare is an error, never "free". `areas.json`: `areas` (`agent`, `paths`) and
+  `integration` (branches nobody claims on).
 - AI layer: one `## Pieces` line in `AGENTS.md` pointing at `COORDINATION.md`. Combo `mobile` includes it.
