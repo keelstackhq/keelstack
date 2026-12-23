@@ -236,10 +236,9 @@ const LOG = ["log", "--no-show-signature"];
 
 /** areas.json as a branch of origin has it (`name`), or as it lies here; null when there is none. */
 function readAreas(root, name) {
-  const ref = `refs/remotes/origin/${name}`;
   const file = join(root, AREAS_FILE);
   const text = name
-    ? git(["show", `${ref}:${AREAS_FILE}`], { soft: true })
+    ? git(["show", `refs/remotes/origin/${name}:${AREAS_FILE}`], { soft: true })
     : existsSync(file) && readFileSync(file, "utf8");
   if (!text) return null;
   try {
@@ -247,7 +246,6 @@ function readAreas(root, name) {
     return {
       areas: areas.map((a) => ({ ...a, paths: a.paths.flatMap(pathsArg) })),
       integration: integration.map(String),
-      at: name ? Number(git([...LOG, "-1", "--format=%ct", ref, "--", AREAS_FILE])) : 0,
     };
   } catch (e) {
     throw new Error(`${AREAS_FILE} ${name ? `on origin/${name}` : "here"}: ${e.message}`, {
@@ -256,37 +254,57 @@ function readAreas(root, name) {
   }
 }
 
+/** The default branch of origin. Many cloud checkouts have no origin/HEAD, so then origin is asked. */
+function defaultBranch() {
+  const head = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { soft: true });
+  if (head) return head.trim().replace(/^origin\//, "");
+  const remote = git(["ls-remote", "--symref", "origin", "HEAD"], { soft: true }) ?? "";
+  return /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(remote)?.[1] ?? "main";
+}
+
 /**
  * The standing areas, and the shared branches nobody claims on. A work branch can be older than the file, so
- * origin decides: the newest version on the default branch and on every integration branch that a version names.
- * The copy here only helps to find those branches, and counts when origin has none.
+ * origin decides: the integration branches that the default branch names, or the default branch itself when
+ * they have no file. Branches that only the copy here names add their areas, they never hide one.
  */
 function readProject(root) {
-  const head = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { soft: true });
-  const main = head?.trim().replace(/^origin\//, "") ?? "main";
+  const main = defaultBranch();
   const here = readAreas(root);
-  // `integration` is the name the file ships with: tried even when nothing here points at it.
-  const names = new Set(["integration", ...(here?.integration ?? []), main]);
-  const shared = new Set(["", "main", main, ...(here?.integration ?? [])]);
-  let newest = null;
-  // A Set also visits the names added on the way.
-  for (const name of names) {
-    const found = readAreas(root, name);
-    if (!found) continue;
-    for (const n of found.integration) {
-      names.add(n);
-      shared.add(n);
+  const onMain = readAreas(root, main);
+  /** The versions on these branches and on every branch those name, by branch. */
+  const follow = (start) => {
+    const names = new Set(start);
+    const found = new Map();
+    // A Set also visits the names added on the way.
+    for (const name of names) {
+      const version = readAreas(root, name);
+      if (!version) continue;
+      found.set(name, version);
+      for (const n of version.integration) names.add(n);
     }
-    // In the same second an integration branch goes before the default branch.
-    if (!newest || found.at > newest.at || (found.at === newest.at && newest.name === main))
-      newest = { ...found, name };
-  }
-  const deciding = newest ?? here;
-  if (!deciding)
+    return found;
+  };
+  let deciding = follow(onMain?.integration ?? []);
+  if (!deciding.size && onMain) deciding.set(main, onMain);
+  for (const [name, version] of follow(here?.integration ?? []))
+    if (name !== main) deciding.set(name, version);
+  // The name the file ships with, when nothing points at a branch that has it.
+  if (!deciding.size) deciding = follow(["integration"]);
+  if (!deciding.size && here) deciding.set("", here);
+  if (!deciding.size)
     console.error(
       `warning: no ${AREAS_FILE} found; standing areas and shared branches are unknown`,
     );
-  return { areas: deciding?.areas ?? [], shared };
+  const versions = [...deciding.values()];
+  const areas = new Map(versions.flatMap((v) => v.areas).map((a) => [JSON.stringify(a), a]));
+  return {
+    areas: [...areas.values()],
+    shared: new Set(
+      ["", "main", main].concat(
+        ...[here, onMain, ...versions].map((version) => version?.integration ?? []),
+      ),
+    ),
+  };
 }
 
 /** The claim commits of a range, parents first. */

@@ -358,17 +358,13 @@ test("a late push does not bring back a claim that somebody took over", () => {
 });
 
 /** Puts areas.json on a branch of origin, from a clone that goes back to its own branch. */
-function publishAreas(cwd, git, branch, areas, minutesAgo = 0) {
+function publishAreas(cwd, git, branch, areas) {
   const own = git(cwd, "branch", "--show-current").trim();
   git(cwd, "checkout", "-q", "-B", branch, "origin/main");
   mkdirSync(join(cwd, "docs/coordination"), { recursive: true });
   writeFileSync(join(cwd, "docs/coordination/areas.json"), JSON.stringify(areas));
   git(cwd, "add", "docs");
-  const at = new Date(Date.now() - minutesAgo * 60_000).toISOString();
-  execFileSync("git", ["commit", "-q", "-m", "areas"], {
-    cwd,
-    env: { ...process.env, ...IDENTITY, GIT_COMMITTER_DATE: at },
-  });
+  git(cwd, "commit", "-q", "-m", "areas");
   git(cwd, "push", "-q", "origin", branch);
   git(cwd, "checkout", "-q", own);
 }
@@ -396,18 +392,33 @@ test("the integration branch decides on areas, not the default branch or an old 
   assert.equal(run(b, "check", "--agent", "codex", "--paths", "ops").status, 1);
 });
 
-test("a leftover integration branch does not hide newer areas", () => {
+test("a leftover integration branch does not hide the areas of the default branch", () => {
   const { a, b, git, run } = clones();
-  publishAreas(a, git, "integration", { integration: ["integration"], areas: [] }, 60);
-  publishAreas(a, git, "main", { integration: ["integration"], areas: ops("codex") }, 30);
+  publishAreas(a, git, "integration", { integration: ["integration"], areas: [] });
+  publishAreas(a, git, "main", { integration: [], areas: ops("codex") });
   const check = () => run(b, "check", "--agent", "ext", "--paths", "ops").status;
-  assert.equal(check(), 1, "the default branch is newer");
-  // The project moved on to a branch that only its own file and this checkout name.
-  publishAreas(a, git, "next", { integration: ["next"], areas: ops("ext") }, 10);
-  assert.equal(check(), 1, "nothing here names the new branch yet");
+  assert.equal(check(), 1);
+  // An old checkout that still names the leftover changes nothing.
+  mkdirSync(join(b, "docs/coordination"), { recursive: true });
+  writeFileSync(join(b, "docs/coordination/areas.json"), '{"integration":["integration"]}');
+  assert.equal(check(), 1);
+});
+
+test("an integration branch that only this checkout names adds its areas", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "integration", { integration: ["integration"], areas: [] });
+  publishAreas(a, git, "main", { integration: ["integration"], areas: [] });
+  publishAreas(a, git, "next", { integration: ["next"], areas: ops("codex") });
   git(b, "pull", "-q", "origin", "next");
-  assert.equal(check(), 0);
-  assert.equal(run(b, "check", "--agent", "codex", "--paths", "ops").status, 1);
+  assert.equal(run(b, "check", "--agent", "ext", "--paths", "ops").status, 1);
+});
+
+test("the default branch is found by any name, also without origin/HEAD", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "develop", { integration: [], areas: ops("codex") });
+  git(join(a, "../o.git"), "symbolic-ref", "HEAD", "refs/heads/develop");
+  git(b, "remote", "set-head", "origin", "-d");
+  assert.equal(run(b, "check", "--agent", "ext", "--paths", "ops").status, 1);
 });
 
 test("a broken areas.json is named with its branch", () => {
