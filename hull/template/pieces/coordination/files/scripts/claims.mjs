@@ -14,12 +14,11 @@ import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HOUR = 3_600_000;
-/** A claim without an open PR ends this long after the last push to its branch. */
+/** A claim without an open PR ends this long after the last commit pushed to its branch. */
 export const TTL_MS = 3 * HOUR;
 /** How long `take` waits before it looks again for a claim pushed at the same moment. */
 const SETTLE_MS = Number(process.env.CLAIMS_SETTLE_MS) || 8_000;
 const AREAS_FILE = "docs/coordination/areas.json";
-const NO_BRANCH = new Set(["main", "HEAD"]);
 
 export const parseIssues = (text) => [
   ...new Set((String(text ?? "").match(/\d+/g) ?? []).map(Number)),
@@ -180,7 +179,7 @@ function git(args, { input, soft } = {}) {
 }
 
 function repoName() {
-  const url = git(["remote", "get-url", "origin"], { soft: true })?.trim() ?? "";
+  const url = git(["config", "--get", "remote.origin.url"], { soft: true })?.trim() ?? "";
   return /github\.com[/:]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url)?.[1] ?? null;
 }
 
@@ -207,11 +206,17 @@ function openPrs() {
   }
 }
 
-function readAreas(root) {
+/** The standing areas, and the shared branches nobody claims on. */
+function readProject(root) {
   const file = join(root, AREAS_FILE);
-  if (!existsSync(file)) return [];
-  const { areas } = JSON.parse(readFileSync(file, "utf8"));
-  return areas.map((a) => ({ ...a, paths: a.paths.flatMap(pathsArg) }));
+  const { areas = [], integration = [] } = existsSync(file)
+    ? JSON.parse(readFileSync(file, "utf8"))
+    : {};
+  const head = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { soft: true });
+  return {
+    areas: areas.map((a) => ({ ...a, paths: a.paths.flatMap(pathsArg) })),
+    shared: new Set(["main", "HEAD", ...integration, head?.trim().replace(/^origin\//, "")]),
+  };
 }
 
 /** Fetches, then reads every claim commit that has not reached main. */
@@ -231,6 +236,7 @@ function load(root) {
   const range = tips.has("main") ? ["--not", "refs/remotes/origin/main"] : [];
   const commits = git([
     "log",
+    "--no-show-signature",
     "--remotes=origin",
     "--topo-order",
     "--reverse",
@@ -248,7 +254,7 @@ function load(root) {
     console.error("warning: open PRs could not be read; only claims on branches are shown");
   return {
     claims: liveClaims({ commits, tips, prs: prs ?? [], now: Date.now() }),
-    areas: readAreas(root),
+    areas: readProject(root).areas,
   };
 }
 
@@ -271,7 +277,7 @@ function push(message, branch, refused = "nothing is claimed; update the branch 
   git(["commit", "--quiet", "--allow-empty", "--only", "--no-verify", "-F", "-"], {
     input: message,
   });
-  const at = Number(git(["log", "-1", "--format=%ct"])) * 1000;
+  const at = Number(git(["log", "-1", "--no-show-signature", "--format=%ct"])) * 1000;
   if (
     git(["push", "--quiet", "-u", "origin", `HEAD:refs/heads/${branch}`], { soft: true }) === null
   ) {
@@ -303,6 +309,8 @@ function main(argv) {
   const f = flags(argv);
   const root = git(["rev-parse", "--show-toplevel"]).trim();
   const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]).trim();
+  if (f.paths !== undefined && git(["rev-parse", "--show-prefix"]).trim())
+    throw new Error("--paths start at the root of the repo: run this there");
   const want = {
     agent: f.agent ?? "unknown",
     branch,
@@ -331,7 +339,8 @@ function main(argv) {
       if (!f.agent) throw new Error("take needs --agent");
       if (!want.paths.length)
         throw new Error("take needs --paths (and --issues, if there are any)");
-      if (NO_BRANCH.has(branch)) throw new Error(`claim on your own work branch, not on ${branch}`);
+      if (readProject(root).shared.has(branch))
+        throw new Error(`claim on your own work branch, not on ${branch}`);
       const before = load(root);
       const found = conflicts(want, before.claims, before.areas);
       if (found.length) return report(found);
@@ -339,7 +348,15 @@ function main(argv) {
       const at = push(formatMessage(want), branch);
       const slow = Date.now() - started > SETTLE_MS;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SETTLE_MS);
-      const after = load(root);
+      let after;
+      try {
+        after = load(root);
+      } catch (e) {
+        throw new Error(
+          `claimed, but not confirmed: run list, then go on or release (${e.message})`,
+          { cause: e },
+        );
+      }
       const winners = lost({ at, branch }, conflicts(want, after.claims), slow);
       if (winners.length) {
         // Only what this call claimed goes back; an earlier claim on the branch stays.
@@ -355,7 +372,16 @@ function main(argv) {
       return 0;
     }
     case "release": {
-      if (NO_BRANCH.has(branch)) throw new Error(`release from your own work branch`);
+      if (f.paths !== undefined)
+        throw new Error("release takes --issues, or nothing to give back the whole claim");
+      // Pushing here would also bring a deleted branch back.
+      const own = load(root).claims.filter(
+        (c) => c.branch === branch && !c.agent.startsWith("PR #"),
+      );
+      if (!own.length) {
+        console.log(`nothing is claimed on ${branch}`);
+        return 0;
+      }
       push(
         formatMessage({
           agent: want.agent,

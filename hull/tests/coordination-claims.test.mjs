@@ -173,8 +173,11 @@ function clones() {
     GIT_COMMITTER_EMAIL: "t@example.com",
   };
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
-  const run = (cwd, ...args) =>
-    spawnSync(process.execPath, [SCRIPT, ...args], { cwd, env, encoding: "utf8" });
+  const run = (cwd, ...args) => {
+    const extra = typeof args.at(-1) === "object" ? args.pop() : {};
+    const options = { cwd, env: { ...env, ...extra }, encoding: "utf8" };
+    return spawnSync(process.execPath, [SCRIPT, ...args], options);
+  };
   const [a, b] = [join(dir, "a"), join(dir, "b")];
   git(dir, "init", "-q", "--bare", "-b", "main", "o.git");
   git(dir, "clone", "-q", "o.git", "a");
@@ -255,4 +258,43 @@ test("extra words, a broken area and the reader's git settings never turn taken 
   const areas = { areas: [{ agent: "codex", paths: ["ops/*.sh"] }] };
   writeFileSync(join(b, "docs/coordination/areas.json"), JSON.stringify(areas));
   assert.equal(run(b, "check", "--paths", "ops/a.sh").status, 2);
+});
+
+test("release gives back issues or the whole claim, and leaves a deleted branch alone", () => {
+  const { a, b, git, run } = clones();
+  assert.equal(run(a, ...take("codex")).status, 0);
+  assert.equal(run(a, "release", "--paths", "apps/web").status, 2);
+  assert.equal(run(b, "check", "--issues", "7").status, 1);
+  git(a, "push", "-q", "origin", ":wp/a");
+  assert.match(run(a, "release").stdout, /nothing is claimed/);
+  assert.equal(git(a, "ls-remote", "--heads", "origin", "wp/a"), "");
+});
+
+test("no claim on a shared branch, no paths from a subfolder", () => {
+  const { a, git, run } = clones();
+  mkdirSync(join(a, "docs/coordination"), { recursive: true });
+  writeFileSync(join(a, "docs/coordination/areas.json"), '{"integration":["dev"],"areas":[]}');
+  git(a, "checkout", "-q", "-b", "dev");
+  assert.equal(run(a, ...take("codex")).status, 2);
+  assert.equal(run(join(a, "docs"), "check", "--paths", "coordination").status, 2);
+});
+
+test("open PRs are read through gh; without it a warning says so", () => {
+  const { a, b, git, run } = clones();
+  const bin = join(a, "bin");
+  mkdirSync(bin);
+  const rows = [
+    { number: 3, head: { ref: "wp/z" }, created_at: "2026-01-01T00:00:00Z", body: "Closes #7" },
+  ];
+  const gh = (body) => writeFileSync(join(bin, "gh"), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  // Fetches stay local while the remote's name is one of GitHub's.
+  git(b, "config", `url.${join(a, "../o.git")}.insteadOf`, "https://github.com/o/r.git");
+  git(b, "config", "remote.origin.url", "https://github.com/o/r.git");
+  const look = () => run(b, "check", "--issues", "7", { PATH: `${bin}:${process.env.PATH}` });
+  gh(`echo '${JSON.stringify(rows)}'`);
+  const taken = look();
+  assert.equal(taken.status, 1, taken.stderr);
+  assert.match(taken.stdout, /PR #3/);
+  gh("exit 1");
+  assert.match(look().stderr, /open PRs could not be read/);
 });

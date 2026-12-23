@@ -33,7 +33,7 @@ A repo worked by more than one agent at a time uses the hull piece `coordination
 
 - Work is claimed through git before it starts (amended 2026-12-23): an empty commit with `Claim-*` lines on the
   agent's own work branch, by `node scripts/claims.mjs take`. An open PR counts as a claim on the issues it closes;
-  the earlier claim wins; a claim without an open PR ends 3 hours after the last push. Labels, comments and private
+  the earlier claim wins; a claim without an open PR ends 3 hours after its newest pushed commit. Labels, comments and private
   lists reserve nothing: in companyos two groups announced the same 26 issues in different places and fixed all of
   them twice, and one of the groups could write neither labels nor comments. Standing areas are in
   `docs/coordination/areas.json`.
