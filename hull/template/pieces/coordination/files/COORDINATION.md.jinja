@@ -116,11 +116,14 @@ node scripts/claims.mjs release --agent <you> --issues 34                     # 
    it lost.
 4. **A claim ends** with `release`, when the branch is deleted, or 3 hours after the newest commit on the pushed branch. An open
    PR keeps it alive. So commit and push at least every 3 hours (`take` again also renews), and release when you drop or close work. After a longer gap the
-   claim is gone for good: `take` again before you go on, somebody else may have the issue by now.
+   claim is gone for good: `take` again before you go on, somebody else may have the issue by now. A takeover ends
+   the old claim (`Claim-Ends` in the new claim commit), so a late push does not bring it back (a rebase would: do not rebase
+   pushed work).
 5. **An open PR counts as a claim** on every issue it closes, also when its author never claimed.
 6. **More files needed** than you claimed: `take` again with the new paths. Work without an issue: `--paths` alone.
 7. **Standing areas** in `docs/coordination/areas.json` belong to one agent until the file changes (a PR to the
-   integration branch). Its new issues are that agent's. Found one? Open the issue and leave it.
+   integration branch). Its new issues are that agent's. Found one? Open the issue and leave it. The script reads the
+   file from the integration branch on origin (the default branch names it), so an old work branch sees the current areas.
 8. **Shared branches** (the integration branch) are listed under `integration` in the same file: the script refuses to
    claim on them. Change the list when the integration branch changes.
 9. Your subagents and child sessions do not read this by themselves: put "claim first, COORDINATION.md section 9" in

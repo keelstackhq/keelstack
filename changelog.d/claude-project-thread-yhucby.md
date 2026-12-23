@@ -1,0 +1,1 @@
+- hull: `coordination` piece: a late push no longer revives a claim that another agent took over (`Claim-Ends`), and `claims.mjs` reads standing areas and shared branches from origin instead of a possibly old work branch.
