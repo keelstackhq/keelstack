@@ -40,7 +40,7 @@ Sources: [hoist README](https://github.com/keelstackhq/keelstack/tree/main/hoist
 Run it in the repo you want to move, as a human or as an agent:
 
 ```bash
-npx -y @keelstackhq/keel@0.29.0 migrate --pr
+npx -y @keelstackhq/keel@0.30.0 migrate --pr
 ```
 
 keel works in its own temporary git worktree made from the remote default branch, so your checkout
