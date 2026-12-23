@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { mkTmp } from "./helpers.mjs";
@@ -55,10 +55,14 @@ test("paths overlap by folder, not by prefix", () => {
 });
 
 test("a folder pattern means the folder, `.` the whole repo", () => {
-  assert.deepEqual(parsePaths("src/**, src/*, ./src/, ., **"), ["src", "."]);
+  assert.deepEqual(parsePaths("src/**, src/*, ./src/, src//, a//b, a/./b, ., **"), [
+    "src",
+    "a/b",
+    ".",
+  ]);
   assert.ok(pathsOverlap(".", "apps/web"));
   assert.deepEqual(pathsArg("app/[id]/page.tsx"), ["app/[id]/page.tsx"]);
-  for (const bad of ["src/*.ts", "/etc", "../x", "a/../b", " , "])
+  for (const bad of ["src/*.ts", "src/{a,b}", "/etc", "../x", " , "])
     assert.throws(() => pathsArg(bad), bad);
 });
 
@@ -223,4 +227,32 @@ test("a refused push claims nothing and keeps staged work", () => {
   assert.equal(run(b, ...take("codex")).status, 2);
   assert.equal(git(b, "log", "--oneline").trim().split("\n").length, 1);
   assert.match(git(b, "status", "--porcelain"), /^A {2}half-done.txt/);
+});
+
+test("a refused release or give-back says that the claim is still live", () => {
+  const { a, b, git, run } = clones();
+  const message = formatMessage({ agent: "codex", branch: "wp/a", issues: [7], paths: ["apps"] });
+  git(a, "commit", "-q", "--allow-empty", "-m", message);
+  // The first push of b goes through, after the one of a; the second is refused.
+  hook(b, `[ -e pushed ] && exit 1; touch pushed; cd "${a}" && git push -q origin wp/a`);
+  const taken = run(b, ...take("claude-ext"));
+  assert.equal(taken.status, 2);
+  assert.match(taken.stdout, /taken: .*wp\/a/);
+  assert.match(taken.stderr, /still live/);
+  const released = run(b, "release");
+  assert.equal(released.status, 2);
+  assert.match(released.stderr, /still live/);
+});
+
+test("extra words, a broken area and the reader's git settings never turn taken into free", () => {
+  const { a, b, git, run } = clones();
+  assert.equal(run(a, ...take("codex")).status, 0);
+  assert.equal(run(b, "check", "--issues", "5", "7").status, 2);
+  assert.equal(run(b, "check", "--paths", "docs", "apps/web").status, 2);
+  git(b, "config", "grep.patternType", "fixed");
+  assert.equal(run(b, "check", "--issues", "7").status, 1);
+  mkdirSync(join(b, "docs/coordination"), { recursive: true });
+  const areas = { areas: [{ agent: "codex", paths: ["ops/*.sh"] }] };
+  writeFileSync(join(b, "docs/coordination/areas.json"), JSON.stringify(areas));
+  assert.equal(run(b, "check", "--paths", "ops/a.sh").status, 2);
 });

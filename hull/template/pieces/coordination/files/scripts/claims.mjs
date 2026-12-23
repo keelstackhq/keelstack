@@ -10,7 +10,7 @@
 // Dependency-free.
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HOUR = 3_600_000;
@@ -30,14 +30,8 @@ export const parsePaths = (text) => [
     String(text ?? "")
       .split(/[\s,]+/)
       .filter(Boolean)
-      // `src/**`, `src/*` and `src/` all mean the folder; `.` is the whole repo.
-      .map(
-        (p) =>
-          p
-            .replace(/^(?:\.\/)+/, "")
-            .replace(/(?:\/|^)\*{1,2}$/, "")
-            .replace(/\/+$/, "") || ".",
-      ),
+      // `src/**`, `src/*`, `src/` and `src//` all mean the folder; `.` is the whole repo.
+      .map((p) => posix.normalize(p.replace(/(^|\/)\*{1,2}$/, "$1")).replace(/(.)\/+$/, "$1")),
   ),
 ];
 
@@ -56,7 +50,7 @@ export function issuesArg(text) {
 export function pathsArg(text) {
   const paths = parsePaths(text);
   const bad = paths.find(
-    (p) => /[*?\\]/.test(p) || p.startsWith("/") || p.split("/").includes(".."),
+    (p) => /[*?{}\\]/.test(p) || p.startsWith("/") || p.split("/").includes(".."),
   );
   if (bad !== undefined || (text !== undefined && !paths.length))
     throw new Error(`--paths takes files and folders of this repo, not '${bad ?? text}'`);
@@ -217,7 +211,7 @@ function readAreas(root) {
   const file = join(root, AREAS_FILE);
   if (!existsSync(file)) return [];
   const { areas } = JSON.parse(readFileSync(file, "utf8"));
-  return areas.map((a) => ({ ...a, paths: a.paths.flatMap(parsePaths) }));
+  return areas.map((a) => ({ ...a, paths: a.paths.flatMap(pathsArg) }));
 }
 
 /** Fetches, then reads every claim commit that has not reached main. */
@@ -240,6 +234,7 @@ function load(root) {
     "--remotes=origin",
     "--topo-order",
     "--reverse",
+    "--basic-regexp",
     "--grep=^Claim-Branch: ",
     "--format=%H%x1f%ct%x1f%B%x1e",
     ...range,
@@ -269,7 +264,9 @@ function report(found) {
   return 1;
 }
 
-function push(message, branch) {
+const STILL_LIVE = "your claim is still live; update the branch and run release";
+
+function push(message, branch, refused = "nothing is claimed; update the branch and try again") {
   // --only: whatever is staged stays staged and does not travel with the claim.
   git(["commit", "--quiet", "--allow-empty", "--only", "--no-verify", "-F", "-"], {
     input: message,
@@ -279,7 +276,7 @@ function push(message, branch) {
     git(["push", "--quiet", "-u", "origin", `HEAD:refs/heads/${branch}`], { soft: true }) === null
   ) {
     git(["reset", "--quiet", "--soft", "HEAD~1"]);
-    throw new Error("the push was refused, nothing is claimed; update the branch and try again");
+    throw new Error(`the push was refused: ${refused}`);
   }
   return at;
 }
@@ -296,6 +293,9 @@ function flags(argv) {
     } else if (a.startsWith("--")) throw new Error(`unknown option ${a}`);
     else out._.push(a);
   }
+  // An unquoted `src/*` or `--issues 5 7` arrives as extra words; dropping them would report "free".
+  if (out._.length > 1)
+    throw new Error(`unexpected '${out._[1]}': separate values with commas and quote patterns`);
   return out;
 }
 
@@ -343,8 +343,13 @@ function main(argv) {
       const winners = lost({ at, branch }, conflicts(want, after.claims), slow);
       if (winners.length) {
         // Only what this call claimed goes back; an earlier claim on the branch stays.
-        push(formatMessage({ ...want, issues: [], paths: [], release: "last" }), branch);
-        return report(winners);
+        report(winners);
+        push(
+          formatMessage({ ...want, issues: [], paths: [], release: "last" }),
+          branch,
+          STILL_LIVE,
+        );
+        return 1;
       }
       console.log(`claimed on ${branch}: ${numbers(want.issues)}  ${want.paths.join(", ")}`);
       return 0;
@@ -358,6 +363,7 @@ function main(argv) {
           release: f.issues ? want.issues : "all",
         }),
         branch,
+        STILL_LIVE,
       );
       console.log("released");
       return 0;
