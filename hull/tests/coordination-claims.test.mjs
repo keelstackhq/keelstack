@@ -50,6 +50,7 @@ test("a claim survives the trip through a commit message", () => {
     agent: "codex",
     issues: [1, 22],
     paths: ["a/b", "c"],
+    ends: [],
     release: null,
   });
   assert.equal(parseMessage("fix: mentions #12\n"), null);
@@ -165,6 +166,15 @@ const hook = (cwd, body) =>
     mode: 0o755,
   });
 
+const IDENTITY = {
+  GIT_CONFIG_GLOBAL: "/dev/null",
+  GIT_CONFIG_NOSYSTEM: "1",
+  GIT_AUTHOR_NAME: "t",
+  GIT_AUTHOR_EMAIL: "t@example.com",
+  GIT_COMMITTER_NAME: "t",
+  GIT_COMMITTER_EMAIL: "t@example.com",
+};
+
 /** An origin with two clones, `a` on wp/a and `b` on wp/b. */
 function clones() {
   const dir = mkTmp("claims-");
@@ -172,12 +182,7 @@ function clones() {
     ...process.env,
     CLAIMS_SETTLE_MS: "300",
     PATH: `${dir}:${process.env.PATH}`,
-    GIT_CONFIG_GLOBAL: "/dev/null",
-    GIT_CONFIG_NOSYSTEM: "1",
-    GIT_AUTHOR_NAME: "t",
-    GIT_AUTHOR_EMAIL: "t@example.com",
-    GIT_COMMITTER_NAME: "t",
-    GIT_COMMITTER_EMAIL: "t@example.com",
+    ...IDENTITY,
   };
   const git = (cwd, ...args) => execFileSync("git", args, { cwd, env, encoding: "utf8" });
   const run = (cwd, ...args) => {
@@ -325,6 +330,113 @@ test("a claim that ran out does not outrank the agent that took over", () => {
   git(a, "tag", "wp/a");
   assert.equal(run(a, ...take("codex")).status, 1, "a tag of the same name changes nothing");
   assert.equal(run(b, ...take("claude-ext")).status, 0);
+});
+
+test("a late push does not bring back a claim that somebody took over", () => {
+  const { a, b, git, run } = clones();
+  const ago = (minutes) => ({
+    GIT_COMMITTER_DATE: new Date(Date.now() - minutes * 60_000).toISOString(),
+  });
+  assert.equal(run(a, ...take("codex"), ago(240)).status, 0);
+  assert.equal(run(b, ...take("claude-ext"), ago(30)).status, 0);
+  // Work that went on locally without a pause of 3 hours, pushed only now.
+  for (const minutes of [180, 120, 60, 5])
+    execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "work"], {
+      cwd: a,
+      env: { ...process.env, ...IDENTITY, ...ago(minutes) },
+    });
+  git(a, "push", "-q", "origin", "wp/a");
+  const { claims } = JSON.parse(run(b, "list", "--json").stdout);
+  assert.deepEqual(
+    claims.map((c) => c.branch),
+    ["wp/b"],
+  );
+  assert.equal(run(b, ...take("claude-ext")).status, 0, "the new holder can renew");
+  assert.equal(run(a, ...take("codex")).status, 1, "the old holder is told");
+  assert.equal(run(b, "release").status, 0);
+  assert.equal(run(a, ...take("codex")).status, 0, "a new claim of the old holder counts");
+});
+
+/** Puts areas.json on a branch of origin, from a clone that goes back to its own branch. */
+function publishAreas(cwd, git, branch, areas) {
+  const own = git(cwd, "branch", "--show-current").trim();
+  git(cwd, "checkout", "-q", "-B", branch, "origin/main");
+  mkdirSync(join(cwd, "docs/coordination"), { recursive: true });
+  writeFileSync(join(cwd, "docs/coordination/areas.json"), JSON.stringify(areas));
+  git(cwd, "add", "docs");
+  git(cwd, "commit", "-q", "-m", "areas");
+  git(cwd, "push", "-q", "origin", branch);
+  git(cwd, "checkout", "-q", own);
+}
+const ops = (agent) => [{ agent, paths: ["ops"] }];
+
+test("a branch older than areas.json still sees the areas and shared branches of origin", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "main", { integration: ["dev"], areas: ops("codex") });
+  const taken = run(b, "check", "--agent", "ext", "--paths", "ops/a.sh");
+  assert.equal(taken.status, 1, taken.stderr);
+  assert.match(taken.stdout, /codex {2}standing area/);
+  assert.equal(taken.stderr, "");
+  git(b, "checkout", "-q", "-b", "dev");
+  const shared = run(b, "take", "--agent", "ext", "--paths", "x");
+  assert.equal(shared.status, 2);
+  assert.match(shared.stderr, /not on dev/);
+});
+
+test("the integration branch decides on areas, not the default branch or an old copy", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "main", { integration: ["dev"], areas: ops("codex") });
+  git(b, "pull", "-q", "origin", "main");
+  publishAreas(a, git, "dev", { integration: ["dev"], areas: ops("ext") });
+  assert.equal(run(b, "check", "--agent", "ext", "--paths", "ops").status, 0);
+  assert.equal(run(b, "check", "--agent", "codex", "--paths", "ops").status, 1);
+});
+
+test("a leftover integration branch does not hide the areas of the default branch", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "integration", { integration: ["integration"], areas: [] });
+  publishAreas(a, git, "main", { integration: [], areas: ops("codex") });
+  const check = () => run(b, "check", "--agent", "ext", "--paths", "ops").status;
+  assert.equal(check(), 1);
+  // An old checkout that still names the leftover changes nothing.
+  mkdirSync(join(b, "docs/coordination"), { recursive: true });
+  writeFileSync(join(b, "docs/coordination/areas.json"), '{"integration":["integration"]}');
+  assert.equal(check(), 1);
+});
+
+test("an integration branch that only this checkout names adds its areas", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "integration", { integration: ["integration"], areas: [] });
+  publishAreas(a, git, "main", { integration: ["integration"], areas: [] });
+  publishAreas(a, git, "next", { integration: ["next"], areas: ops("codex") });
+  git(b, "pull", "-q", "origin", "next");
+  assert.equal(run(b, "check", "--agent", "ext", "--paths", "ops").status, 1);
+});
+
+test("the default branch is found by any name, also without origin/HEAD", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "develop", { integration: [], areas: ops("codex") });
+  git(join(a, "../o.git"), "symbolic-ref", "HEAD", "refs/heads/develop");
+  git(b, "remote", "set-head", "origin", "-d");
+  assert.equal(run(b, "check", "--agent", "ext", "--paths", "ops").status, 1);
+});
+
+test("a broken areas.json is named with its branch", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "main", { areas: 5 });
+  const r = run(b, "check", "--paths", "ops");
+  assert.equal(r.status, 2);
+  assert.match(r.stderr, /areas\.json on origin\/main/);
+});
+
+test("without areas.json anywhere a warning says that areas are unknown", () => {
+  const { a, b, git, run } = clones();
+  const r = run(b, "check", "--paths", "ops");
+  assert.equal(r.status, 0);
+  assert.match(r.stderr, /areas\.json.*unknown/);
+  // The name the piece ships with is tried, although nothing here points at it.
+  publishAreas(a, git, "integration", { integration: ["integration"], areas: ops("codex") });
+  assert.equal(run(b, "check", "--paths", "ops").status, 1);
 });
 
 test("a second look that fails says that the claim is out but not confirmed", () => {

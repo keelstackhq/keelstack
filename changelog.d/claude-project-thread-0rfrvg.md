@@ -1,1 +1,0 @@
-- hull: `coordination` piece (D-035): multi-agent coordination over GitHub issues — `COORDINATION.md`, `.github/labels.json` + `scripts/coordination.mjs labels|check`, issue forms; concept and upkeep in `docs/multi-agent.md`.

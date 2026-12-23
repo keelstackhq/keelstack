@@ -1555,7 +1555,10 @@ Claude) working one repo with GitHub issues as the board. Var `owner` (default `
   commit with `Claim-Agent`, `Claim-Branch`, `Claim-Issues`, `Claim-Paths` (or `Claim-Release: all|last|#n`) lines,
   pushed on the agent's own branch; it counts on that branch only. An open PR (read through `gh api`) counts for the
   issues its body closes. The earlier claim wins; `take` looks again after its push and gives a lost claim back. A claim
-  ends for good when its branch pauses longer than 3 hours without an open PR. Exit 0 free or done, 1 taken, 2 usage or
+  ends for good when its branch pauses longer than 3 hours without an open PR; a `take` that finds such a claim in its
+  way names its commit in `Claim-Ends: <sha>`, so commits pushed late cannot revive it. Exit 0 free or done, 1 taken, 2 usage or
   git error; input it cannot compare is an error, never "free". `areas.json`: `areas` (`agent`, `paths`) and
-  `integration` (branches nobody claims on).
+  `integration` (branches nobody claims on); read from the integration branches on origin that the
+  default branch names, else from the default branch; branches only the working tree names add areas. The working tree's
+  own copy counts when origin has none, and a warning says so when there is no file at all.
 - AI layer: one `## Pieces` line in `AGENTS.md` pointing at `COORDINATION.md`. Combo `mobile` includes it.

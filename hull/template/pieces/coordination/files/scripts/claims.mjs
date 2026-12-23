@@ -74,15 +74,17 @@ export function parseMessage(message) {
     agent: field("Claim-Agent") ?? "unknown",
     issues: parseIssues(field("Claim-Issues")),
     paths: parsePaths(field("Claim-Paths")),
+    ends: field("Claim-Ends")?.match(/\b[0-9a-f]{40,64}\b/g) ?? [],
     release: released === undefined ? null : WHOLE.has(released) ? released : parseIssues(released),
   };
 }
 
-export function formatMessage({ agent, branch, issues = [], paths = [], release }) {
+export function formatMessage({ agent, branch, issues = [], paths = [], ends = [], release }) {
   const lines = [`Claim-Agent: ${agent}`, `Claim-Branch: ${branch}`];
   if (release) lines.push(`Claim-Release: ${WHOLE.has(release) ? release : numbers(release)}`);
   if (issues.length) lines.push(`Claim-Issues: ${numbers(issues)}`);
   if (paths.length) lines.push(`Claim-Paths: ${paths.join(", ")}`);
+  if (ends.length) lines.push(`Claim-Ends: ${ends.join(" ")}`);
   return `chore: ${release ? "release" : "claim"} work\n\n${lines.join("\n")}\n`;
 }
 
@@ -108,9 +110,16 @@ function replay({ name, commits }) {
       held = held
         .map((h) => ({ ...h, issues: h.issues.filter((n) => !back.has(n)), had: h.issues.length }))
         .filter((h) => h.issues.length || !h.had);
-    } else held = [...held, { ...m, at: c.at }];
+    } else held = [...held, { ...m, at: c.at, sha: c.sha }];
   }
-  return held.map(({ agent, branch, issues, paths, at }) => ({ agent, branch, issues, paths, at }));
+  return held.map(({ agent, branch, issues, paths, at, sha }) => ({
+    agent,
+    branch,
+    issues,
+    paths,
+    at,
+    sha,
+  }));
 }
 
 /**
@@ -128,24 +137,35 @@ function unbroken(at, activity, prAt, now, ttl) {
 }
 
 /**
- * The live claims, oldest first.
- * branches: [{ name, commits: [{ at, message }], activity: [time of each commit] }], commits parents first
+ * The live claims, oldest first, and the expired ones.
+ * branches: [{ name, commits: [{ sha, at, message }], activity: [time of each commit] }], commits parents first
  * (a claim and its release can share a second); prs: open ones [{ number, branch, at, body }]. An open PR
  * keeps the claims of its branch alive, and counts even when its author never claimed.
  */
-export function liveClaims({ branches, prs, now, ttl = TTL_MS }) {
+export function sortClaims({ branches, prs, now, ttl = TTL_MS }) {
   const prAt = new Map(prs.map((p) => [p.branch, p.at]));
-  const claims = branches.flatMap((b) =>
-    replay(b).filter((c) => unbroken(c.at, b.activity, prAt.get(b.name), now, ttl)),
+  // Commit times cannot show a late push: a claim that somebody took over stays ended by their commit.
+  const ended = new Set(
+    branches.flatMap((b) => b.commits.flatMap((c) => parseMessage(c.message)?.ends ?? [])),
   );
+  const claims = [];
+  const expired = [];
+  for (const b of branches)
+    for (const c of replay(b)) {
+      const live = !ended.has(c.sha) && unbroken(c.at, b.activity, prAt.get(b.name), now, ttl);
+      (live ? claims : expired).push(c);
+    }
   for (const p of prs) {
     const known = new Set(claims.filter((c) => c.branch === p.branch).flatMap((c) => c.issues));
     const issues = closedBy(p.body).filter((n) => !known.has(n));
     if (issues.length)
       claims.push({ agent: `PR #${p.number}`, branch: p.branch, issues, paths: [], at: p.at });
   }
-  return claims.toSorted((a, b) => a.at - b.at || (a.branch < b.branch ? -1 : 1));
+  claims.sort((a, b) => a.at - b.at || (a.branch < b.branch ? -1 : 1));
+  return { claims, expired };
 }
+
+export const liveClaims = (input) => sortClaims(input).claims;
 
 /** What of `want` ({ agent, branch, issues, paths }) somebody else holds. */
 export function conflicts(want, claims, areas = []) {
@@ -159,7 +179,7 @@ export function conflicts(want, claims, areas = []) {
         ? []
         : want.paths.filter((p) => c.paths.some((q) => pathsOverlap(p, q)));
     if (issues.length || paths.length)
-      out.push({ agent: c.agent, branch: c.branch, at: c.at, issues, paths });
+      out.push({ agent: c.agent, branch: c.branch, at: c.at, sha: c.sha, issues, paths });
   }
   for (const a of areas) {
     if (a.agent === want.agent) continue;
@@ -212,20 +232,80 @@ function openPrs() {
   }
 }
 
-/** The standing areas, and the shared branches nobody claims on. */
-function readProject(root) {
+const LOG = ["log", "--no-show-signature"];
+
+/** areas.json as a branch of origin has it (`name`), or as it lies here; null when there is none. */
+function readAreas(root, name) {
   const file = join(root, AREAS_FILE);
-  const { areas = [], integration = [] } = existsSync(file)
-    ? JSON.parse(readFileSync(file, "utf8"))
-    : {};
-  const head = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { soft: true });
-  return {
-    areas: areas.map((a) => ({ ...a, paths: a.paths.flatMap(pathsArg) })),
-    shared: new Set(["", "main", ...integration, head?.trim().replace(/^origin\//, "")]),
-  };
+  const text = name
+    ? git(["show", `refs/remotes/origin/${name}:${AREAS_FILE}`], { soft: true })
+    : existsSync(file) && readFileSync(file, "utf8");
+  if (!text) return null;
+  try {
+    const { areas = [], integration = [] } = JSON.parse(text);
+    return {
+      areas: areas.map((a) => ({ ...a, paths: a.paths.flatMap(pathsArg) })),
+      integration: integration.map(String),
+    };
+  } catch (e) {
+    throw new Error(`${AREAS_FILE} ${name ? `on origin/${name}` : "here"}: ${e.message}`, {
+      cause: e,
+    });
+  }
 }
 
-const LOG = ["log", "--no-show-signature"];
+/** The default branch of origin. Many cloud checkouts have no origin/HEAD, so then origin is asked. */
+function defaultBranch() {
+  const head = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { soft: true });
+  if (head) return head.trim().replace(/^origin\//, "");
+  const remote = git(["ls-remote", "--symref", "origin", "HEAD"], { soft: true }) ?? "";
+  return /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(remote)?.[1] ?? "main";
+}
+
+/**
+ * The standing areas, and the shared branches nobody claims on. A work branch can be older than the file, so
+ * origin decides: the integration branches that the default branch names, or the default branch itself when
+ * they have no file. Branches that only the copy here names add their areas, they never hide one.
+ */
+function readProject(root) {
+  const main = defaultBranch();
+  const here = readAreas(root);
+  const onMain = readAreas(root, main);
+  /** The versions on these branches and on every branch those name, by branch. */
+  const follow = (start) => {
+    const names = new Set(start);
+    const found = new Map();
+    // A Set also visits the names added on the way.
+    for (const name of names) {
+      const version = readAreas(root, name);
+      if (!version) continue;
+      found.set(name, version);
+      for (const n of version.integration) names.add(n);
+    }
+    return found;
+  };
+  let deciding = follow(onMain?.integration ?? []);
+  if (!deciding.size && onMain) deciding.set(main, onMain);
+  for (const [name, version] of follow(here?.integration ?? []))
+    if (name !== main) deciding.set(name, version);
+  // The name the file ships with, when nothing points at a branch that has it.
+  if (!deciding.size) deciding = follow(["integration"]);
+  if (!deciding.size && here) deciding.set("", here);
+  if (!deciding.size)
+    console.error(
+      `warning: no ${AREAS_FILE} found; standing areas and shared branches are unknown`,
+    );
+  const versions = [...deciding.values()];
+  const areas = new Map(versions.flatMap((v) => v.areas).map((a) => [JSON.stringify(a), a]));
+  return {
+    areas: [...areas.values()],
+    shared: new Set(
+      ["", "main", main].concat(
+        ...[here, onMain, ...versions].map((version) => version?.integration ?? []),
+      ),
+    ),
+  };
+}
 
 /** The claim commits of a range, parents first. */
 const claimLog = (range) =>
@@ -235,13 +315,13 @@ const claimLog = (range) =>
     "--reverse",
     "--basic-regexp",
     "--grep=^Claim-Branch: ",
-    "--format=%ct%x1f%B%x1e",
+    "--format=%H%x1f%ct%x1f%B%x1e",
     ...range,
   ])
     .split("\x1e")
     .map((r) => r.trim().split("\x1f"))
-    .filter((r) => r.length === 2)
-    .map(([at, message]) => ({ at: Number(at) * 1000, message }));
+    .filter((r) => r.length === 3)
+    .map(([sha, at, message]) => ({ sha, at: Number(at) * 1000, message }));
 
 /** Fetches, then reads the claims of every branch that have not reached main. */
 function load(root) {
@@ -272,13 +352,13 @@ function load(root) {
     console.error("warning: open PRs could not be read; claims that look expired are shown too");
   return {
     // Without the PRs nobody can tell whether an old claim still counts, so it does.
-    claims: liveClaims({
+    ...sortClaims({
       branches,
       prs: prs ?? [],
       now: Date.now(),
       ttl: prs === null ? Infinity : TTL_MS,
     }),
-    areas: readProject(root).areas,
+    ...readProject(root),
   };
 }
 
@@ -363,13 +443,15 @@ function main(argv) {
       if (!f.agent) throw new Error("take needs --agent");
       if (!want.paths.length)
         throw new Error("take needs --paths (and --issues, if there are any)");
-      if (readProject(root).shared.has(branch))
-        throw new Error(`claim on your own work branch, not on ${branch || "a detached HEAD"}`);
       const before = load(root);
+      if (before.shared.has(branch))
+        throw new Error(`claim on your own work branch, not on ${branch || "a detached HEAD"}`);
       const found = conflicts(want, before.claims, before.areas);
       if (found.length) return report(found);
       const started = Date.now();
-      const at = push(formatMessage(want), branch);
+      // Their owner may still push later work: this claim says that theirs were over.
+      const ends = conflicts(want, before.expired).map((c) => c.sha);
+      const at = push(formatMessage({ ...want, ends }), branch);
       const slow = Date.now() - started > SETTLE_MS;
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SETTLE_MS);
       let after;

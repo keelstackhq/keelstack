@@ -4,6 +4,12 @@ All notable cross-cutting changes to keelstack (the monorepo root). The format f
 
 ## Unreleased
 
+## 0.30.0 - 2026-12-23
+
+- hull: `coordination` piece (D-035): multi-agent coordination over GitHub issues — `COORDINATION.md`, `.github/labels.json` + `scripts/coordination.mjs labels|check`, issue forms; concept and upkeep in `docs/multi-agent.md`.
+- hull: `coordination` piece (D-035): agents claim issues and files through git before they start (`scripts/claims.mjs list|check|take|release`, `COORDINATION.md` section 9, standing areas in `docs/coordination/areas.json`).
+- hull: `coordination` piece: a late push no longer revives a claim that another agent took over (`Claim-Ends`), and `claims.mjs` reads standing areas and shared branches from origin instead of a possibly old work branch.
+
 ## 0.29.0 - 2026-12-18
 
 - hoist: opt-in proxied (orange-cloud) DNS for a Fly origin (`proxied = true` with `targets = "fly"`: proxied A/AAAA, the `_acme-challenge` CNAME from `fly certs show`, and an origin-lock Transform Rule from `origin_lock_header` / `origin_lock_env`, value from env never printed); `[cloudflare.r2]` CORS (`cors_origins`, `cors_methods`, `cors_headers`, `cors_max_age`, bucket without retention allowed); `[[postgres]]` in system.toml with a read-only `system check --live` of Fly Managed Postgres cluster, databases, roles and secret names.
