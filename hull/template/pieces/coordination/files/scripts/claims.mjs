@@ -28,8 +28,7 @@ export const parseIssues = (text) => [
 export const parsePaths = (text) => [
   ...new Set(
     String(text ?? "")
-      .split(",")
-      .map((p) => p.trim())
+      .split(/[\s,]+/)
       .filter(Boolean)
       // `src/**`, `src/*` and `src/` all mean the folder; `.` is the whole repo.
       .map(

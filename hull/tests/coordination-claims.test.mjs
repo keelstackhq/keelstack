@@ -51,7 +51,7 @@ test("a claim survives the trip through a commit message", () => {
 test("paths overlap by folder, not by prefix", () => {
   assert.ok(pathsOverlap("apps/web/src", "apps/web/src/dm"));
   assert.ok(!pathsOverlap("apps/web/src/dm", "apps/web/src/dms"));
-  assert.deepEqual(parsePaths("./a/, b ,a"), ["a", "b"]);
+  assert.deepEqual(parsePaths("./a/, b ,a c"), ["a", "b", "c"]);
 });
 
 test("a folder pattern means the folder, `.` the whole repo", () => {
