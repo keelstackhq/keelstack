@@ -33,10 +33,12 @@ test("render: files, owner var, ownership classes", async () => {
     ".github/ISSUE_TEMPLATE/config.yml",
     "docs/agents/coordination.md",
     "scripts/coordination.mjs",
+    "scripts/claims.mjs",
   ])
     assert.equal(cls[p], "owned", p);
   assert.equal(cls[".github/labels.json"], "seed");
   assert.equal(cls["docs/coordination/project.md"], "seed");
+  assert.equal(cls["docs/coordination/areas.json"], "seed");
   const labels = readFileSync(join(dir, ".github/labels.json"), "utf8");
   assert.match(labels, /"needs:ada"/);
   assert.match(readFileSync(join(dir, "COORDINATION.md"), "utf8"), /needs:ada/);

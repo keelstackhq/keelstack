@@ -6,5 +6,5 @@ requires = ["base"]
 owner = { prompt = "owner handle for the needs:<owner> label", default = "owner", pattern = "^[a-z][a-z0-9-]*$" }
 
 [files]
-owned = ["COORDINATION.md", ".github/ISSUE_TEMPLATE/work-package.yml", ".github/ISSUE_TEMPLATE/follow-up.yml", ".github/ISSUE_TEMPLATE/config.yml", "docs/agents/coordination.md", "scripts/coordination.mjs"]
-seed = [".github/labels.json", "docs/coordination/project.md"]
+owned = ["COORDINATION.md", ".github/ISSUE_TEMPLATE/work-package.yml", ".github/ISSUE_TEMPLATE/follow-up.yml", ".github/ISSUE_TEMPLATE/config.yml", "docs/agents/coordination.md", "scripts/coordination.mjs", "scripts/claims.mjs"]
+seed = [".github/labels.json", "docs/coordination/project.md", "docs/coordination/areas.json"]

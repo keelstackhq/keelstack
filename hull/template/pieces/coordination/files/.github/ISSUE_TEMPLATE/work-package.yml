@@ -1,5 +1,5 @@
 name: Work package
-description: One unit of work for one agent (COORDINATION.md). The orchestrator assigns it.
+description: One unit of work for one agent (COORDINATION.md). The orchestrator assigns it, or a free agent claims it.
 title: "WP: "
 labels: ["type:wp", "status:triage"]
 body:

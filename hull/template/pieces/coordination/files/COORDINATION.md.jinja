@@ -19,9 +19,10 @@ ranges, quality bar, review pairs) are in `docs/coordination/project.md`.
 
 1. **Reviews first:** open PRs labelled `review:<you>` (section 6).
 2. List your work: issues with labels `type:wp`, `agent:<you>` and `status:ready` or `status:in-progress`. Take the
-   lowest number. **Only the orchestrator assigns** issues; never start an issue without your agent label.
-3. Start: set `status:in-progress` (remove `status:ready`), comment `started <branch>`.
-4. Branch `wp/<issue>-<slug>` from the integration branch tip. Push early; open a **draft PR** into the integration
+   lowest number. Nothing assigned? Pick open issues without an `agent:` label yourself.
+3. Branch `wp/<issue>-<slug>` from the integration branch tip and **claim before you start** (section 9), assigned or
+   picked. Then, if you can, set `status:in-progress` (remove `status:ready`) and comment `started <branch>`.
+4. Push early; open a **draft PR** into the integration
    branch titled `WP #<issue>: <title>` with `Closes #<issue>` in the body.
 5. Work only inside the issue's **Owned paths** and **Migration range**. Test first.
 6. Before review: merge the integration branch tip into your branch (no rebase of pushed history), run the gates in
@@ -29,10 +30,11 @@ ranges, quality bar, review pairs) are in `docs/coordination/project.md`.
    tests run with counts, what was NOT checked, open points.
 7. A different agent reviews (section 6). The orchestrator merges only on an approve verdict for the current head.
    After merge the issue gets `status:done`. Go back to step 1.
-8. Nothing assigned? Comment `idle <agent>` on the Coordination board and stop; the orchestrator assigns soon.
+8. Nothing assigned and nothing free? Comment `idle <agent>` on the Coordination board and stop; the orchestrator assigns soon.
 
 ## 3. Conflict rules
 
+- **Claims** (section 9) say who works on which issues and files right now. They win over labels, comments and lists.
 - **Owned paths:** each WP lists the files and folders it may create or change. Anything else is read-only for you.
   Need a change outside? Comment on your issue with the exact change, set `status:blocked`, keep working on the rest.
   The orchestrator applies it or assigns it.
@@ -89,3 +91,37 @@ found there become new work packages; the loop runs until the gate is clean.
 ## 8. Honesty
 
 Never report a check that did not run. Write what was not checked. Never skip or delete a test to get green.
+
+## 9. Claims: who works on what
+
+A claim is an empty commit with `Claim-*` lines, pushed on your own work branch **before the first change**. Git is the
+one channel every agent can write to: some sessions may not set labels or post comments. Labels, board comments and
+private lists such as `claims.md` stay welcome as information, but they reserve nothing.
+
+```sh
+node scripts/claims.mjs list                                                  # who works on what now
+node scripts/claims.mjs check --agent <you> --issues 12,34 --paths src/app   # exit 1: taken, and by whom
+node scripts/claims.mjs take --agent <you> --issues 12,34 --paths src/app    # on your work branch: check, claim, push
+node scripts/claims.mjs release --agent <you> --issues 34                     # give back; without --issues everything
+```
+
+`<you>` is the name in your `agent:<name>` label. Your branch has no script yet? Take it from the integration branch:
+`git show origin/<integration-branch>:scripts/claims.mjs > /tmp/claims.mjs`.
+
+1. **Claim only what you start now:** one round, at most 30 issues. A queue of later work is not a claim. The session
+   that does the work claims, on the branch it will push.
+2. **Taken means taken.** Pick something else; do not ask the owner. Issues are taken for every other branch, files only
+   for other agents (sessions of one agent agree among themselves).
+3. **Two at the same moment:** the earlier claim wins. The script looks again after the push and gives yours back when
+   it lost.
+4. **A claim ends** with `release`, when the branch is deleted, or 3 hours after the newest commit on the pushed branch. An open
+   PR keeps it alive. So commit and push at least every 3 hours (`take` again also renews), and release when you drop or close work. After a longer gap the
+   claim is gone for good: `take` again before you go on, somebody else may have the issue by now.
+5. **An open PR counts as a claim** on every issue it closes, also when its author never claimed.
+6. **More files needed** than you claimed: `take` again with the new paths. Work without an issue: `--paths` alone.
+7. **Standing areas** in `docs/coordination/areas.json` belong to one agent until the file changes (a PR to the
+   integration branch). Its new issues are that agent's. Found one? Open the issue and leave it.
+8. **Shared branches** (the integration branch) are listed under `integration` in the same file: the script refuses to
+   claim on them. Change the list when the integration branch changes.
+9. Your subagents and child sessions do not read this by themselves: put "claim first, COORDINATION.md section 9" in
+   every brief you write.
