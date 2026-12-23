@@ -150,6 +150,11 @@ test("the earlier claim wins; after a slow push any other claim wins", () => {
   assert.equal(lost(mine, other(10, "wp/a"), false).length, 1);
 });
 
+const hook = (cwd, body) =>
+  writeFileSync(join(cwd, ".git/hooks/pre-push"), `#!/bin/sh\nunset GIT_DIR\n${body}\n`, {
+    mode: 0o755,
+  });
+
 /** An origin with two clones, `a` on wp/a and `b` on wp/b. */
 function clones() {
   const dir = mkTmp("claims-");
@@ -176,11 +181,7 @@ function clones() {
   assert.equal(run(a, ...take("codex")).status, 2, "not on main");
   git(a, "checkout", "-q", "-b", "wp/a");
   git(b, "checkout", "-q", "-b", "wp/b");
-  const hook = (cwd, body) =>
-    writeFileSync(join(cwd, ".git/hooks/pre-push"), `#!/bin/sh\nunset GIT_DIR\n${body}\n`, {
-      mode: 0o755,
-    });
-  return { a, b, git, run, hook };
+  return { a, b, git, run };
 }
 
 test("two clones: the second is told who holds the issue, and gets it after the release", () => {
@@ -199,7 +200,7 @@ test("two clones: the second is told who holds the issue, and gets it after the 
 });
 
 test("a claim that lost the race is given back", () => {
-  const { a, b, git, run, hook } = clones();
+  const { a, b, git, run } = clones();
   // The other agent committed earlier, and its push lands between our look and our push.
   const message = formatMessage({ agent: "codex", branch: "wp/a", issues: [7], paths: ["apps"] });
   git(a, "commit", "-q", "--allow-empty", "-m", message);
@@ -215,7 +216,7 @@ test("a claim that lost the race is given back", () => {
 });
 
 test("a refused push claims nothing and keeps staged work", () => {
-  const { b, git, run, hook } = clones();
+  const { b, git, run } = clones();
   hook(b, "exit 1");
   writeFileSync(join(b, "half-done.txt"), "x");
   git(b, "add", "half-done.txt");
