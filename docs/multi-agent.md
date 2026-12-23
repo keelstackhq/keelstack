@@ -20,7 +20,7 @@ default branch, after a maturity gate.
 | --- | --- | --- |
 | Owner (a human) | answers `needs:<owner>` questions via the orchestrator, merges the final PR | gets pinged by workers |
 | Orchestrator | writes and assigns WPs, triages new issues, picks reviewers, merges approved PRs, keeps the board | merges without an approve on the current head |
-| Worker (`agent:<name>`) | takes its lowest assigned WP, builds it test first, reviews others' PRs, opens issues for found work | starts an unassigned WP, edits outside owned paths, merges |
+| Worker (`agent:<name>`) | claims its lowest assigned WP or a free one, builds it test first, reviews others' PRs, opens issues for found work | starts work it has not claimed, edits outside owned paths, merges |
 
 ## The building blocks
 
@@ -29,14 +29,19 @@ default branch, after a maturity gate.
    `agent:<name>` (who builds), `review:<name>` (who reviews), `verdict:approve|changes`, `needs:<owner>`.
 3. **Ownership:** each WP lists owned paths and a migration number range; anything else needs a `status:blocked`
    comment and the orchestrator. Shared files (lockfiles, root manifests, router lists) only get appended lines.
-4. **Cross review:** a fixed author → reviewer table; the reviewer runs the gates on the PR head and posts one
+4. **Claims:** before any work an agent runs `node scripts/claims.mjs take`, which pushes an empty commit with
+   `Claim-*` lines on its own branch. Every agent can push its branch, not every agent can write labels or comments.
+   Open PRs count as claims, the earlier claim wins, an idle one ends after 3 hours, and
+   `docs/coordination/areas.json` holds standing areas. Agents that keep their own brief need the line "claim first"
+   in it.
+5. **Cross review:** a fixed author → reviewer table; the reviewer runs the gates on the PR head and posts one
    `VERDICT: APPROVE|CHANGES` comment with the head SHA, what ran with counts and `BLOCKER`/`MINOR` findings. Only
    blockers stop a merge; `MINOR` findings become issues.
-5. **New issues by anyone:** an agent that finds work nobody owns opens an issue (`type:wp` + `status:triage`, forms
+6. **New issues by anyone:** an agent that finds work nobody owns opens an issue (`type:wp` + `status:triage`, forms
    **Work package** / **Follow-up**) instead of fixing it on the side; the orchestrator triages it within one loop.
-6. **One escalation path:** `QUESTION FOR OWNER:` + options + recommendation + label; the worker keeps going on the
+7. **One escalation path:** `QUESTION FOR OWNER:` + options + recommendation + label; the worker keeps going on the
    recommended option where it can be undone; the orchestrator relays and answers `ANSWER FROM OWNER:`.
-7. **Maturity gate:** before the integration branch goes to the default branch: specs done everywhere, independent
+8. **Maturity gate:** before the integration branch goes to the default branch: specs done everywhere, independent
    design, security and performance reviews, e2e green. Gaps become new WPs; the loop runs until it is clean.
 
 ## Start it in a repo

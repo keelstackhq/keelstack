@@ -19,7 +19,7 @@ A repo worked by more than one agent at a time uses the hull piece `coordination
 - GitHub issues are the board: one `type:wp` issue per work package, labels `status:*`, `agent:<name>`,
   `review:<name>`, `verdict:*`, `needs:<owner>`; a pinned "Coordination board" issue. Labels are data
   (`.github/labels.json`), synced by `node scripts/coordination.mjs labels`; never deleted by it.
-- Only the orchestrator assigns; every agent may open issues (`type:wp` + `status:triage`) for work it finds outside
+- The orchestrator assigns; an agent without an assignment may pick unassigned issues (amended 2026-12-23). Every agent may open issues (`type:wp` + `status:triage`) for work it finds outside
   its package, and reviewers open their `MINOR` findings as issues. The orchestrator triages each within one loop.
 - A work package names its owned paths and migration range; everything else is read-only for it. Shared files are
   append-only. One branch and one draft PR per package into one integration branch.
@@ -30,6 +30,13 @@ A repo worked by more than one agent at a time uses the hull piece `coordination
 - The PR to the default branch waits for a maturity gate, each item checked by an agent that did not build the area.
 - `COORDINATION.md` (protocol) is owned by the piece and changes only upstream in keelstack;
   `docs/coordination/project.md` (branch, gates, shared files, ranges, review pairs, maturity gate) is the repo's own.
+
+- Work is claimed through git before it starts (amended 2026-12-23): an empty commit with `Claim-*` lines on the
+  agent's own work branch, by `node scripts/claims.mjs take`. An open PR counts as a claim on the issues it closes;
+  the earlier claim wins; a claim without an open PR ends 3 hours after the last push. Labels, comments and private
+  lists reserve nothing: in companyos two groups announced the same 26 issues in different places and fixed all of
+  them twice, and one of the groups could write neither labels nor comments. Standing areas are in
+  `docs/coordination/areas.json`.
 
 ## Consequences
 

@@ -178,6 +178,7 @@ Files (owned):
 - `.github/ISSUE_TEMPLATE/config.yml`
 - `docs/agents/coordination.md`
 - `scripts/coordination.mjs`
+- `scripts/claims.mjs`
 
 Files (shared):
 
@@ -187,6 +188,7 @@ Files (seed):
 
 - `.github/labels.json`
 - `docs/coordination/project.md`
+- `docs/coordination/areas.json`
 
 ## docs
 

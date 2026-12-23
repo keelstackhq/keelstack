@@ -1,0 +1,354 @@
+#!/usr/bin/env node
+// Who works on what, readable by every agent without a message (COORDINATION.md section 9).
+//   list    [--json]                                        live claims and standing areas
+//   check   --issues 1,2 --paths a,b [--agent x]            exit 1 when one of them is taken
+//   take    --agent x --issues 1,2 --paths a,b              check, then claim on the current branch
+//   release [--agent x] [--issues 1,2]                      give back (no --issues: the whole claim)
+// Exit: 0 free or done, 1 taken, 2 usage or git error.
+// A claim is an empty commit with `Claim-*` trailers, pushed on the agent's own work branch. Every agent
+// can push its own branch; not every agent can write labels or comments, so those are never the claim.
+// Dependency-free.
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const HOUR = 3_600_000;
+/** A claim without an open PR ends this long after the last push to its branch. */
+export const TTL_MS = 3 * HOUR;
+/** How long `take` waits before it looks again for a claim pushed at the same moment. */
+const SETTLE_MS = Number(process.env.CLAIMS_SETTLE_MS ?? 8_000);
+const AREAS_FILE = "docs/coordination/areas.json";
+const NO_BRANCH = new Set(["main", "HEAD"]);
+
+export const parseIssues = (text) => [
+  ...new Set((String(text ?? "").match(/\d+/g) ?? []).map(Number)),
+];
+
+export const parsePaths = (text) => [
+  ...new Set(
+    String(text ?? "")
+      .split(",")
+      .map((p) => p.trim().replace(/^\.\//, "").replace(/\/+$/, ""))
+      .filter(Boolean),
+  ),
+];
+
+/** Same file or folder, or one inside the other. */
+export const pathsOverlap = (a, b) => a === b || a.startsWith(`${b}/`) || b.startsWith(`${a}/`);
+
+/** Releases without issue numbers: everything of the branch, or only its latest claim. */
+const WHOLE = new Set(["all", "last"]);
+
+/** The claim or release a commit message carries, else null. */
+export function parseMessage(message) {
+  const field = (name) => new RegExp(`^${name}:[ \\t]*(.+)$`, "m").exec(message)?.[1].trim();
+  const branch = field("Claim-Branch");
+  if (!branch) return null;
+  const released = field("Claim-Release");
+  return {
+    branch,
+    agent: field("Claim-Agent") ?? "unknown",
+    issues: parseIssues(field("Claim-Issues")),
+    paths: parsePaths(field("Claim-Paths")),
+    release: released === undefined ? null : WHOLE.has(released) ? released : parseIssues(released),
+  };
+}
+
+export function formatMessage({ agent, branch, issues = [], paths = [], release }) {
+  const lines = [`Claim-Agent: ${agent}`, `Claim-Branch: ${branch}`];
+  if (release) lines.push(`Claim-Release: ${WHOLE.has(release) ? release : numbers(release)}`);
+  if (issues.length) lines.push(`Claim-Issues: ${numbers(issues)}`);
+  if (paths.length) lines.push(`Claim-Paths: ${paths.join(", ")}`);
+  return `chore: ${release ? "release" : "claim"} work\n\n${lines.join("\n")}\n`;
+}
+
+const numbers = (list) => list.map((n) => `#${n}`).join(" ");
+
+/** The issues a PR body closes. */
+export const closedBy = (body) =>
+  [...String(body ?? "").matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+#(\d+)/gi)].map(
+    (m) => Number(m[1]),
+  );
+
+/**
+ * The live claims, oldest first.
+ * commits: [{ sha, at, message }], tips: Map(branch -> time of its last commit),
+ * prs: open ones [{ number, branch, at, body }]. An open PR counts even when its author never claimed.
+ */
+export function liveClaims({ commits, tips, prs, now, ttl = TTL_MS }) {
+  const open = new Set(prs.map((p) => p.branch));
+  const byBranch = new Map();
+  const seen = new Set();
+  for (const c of commits.toSorted((a, b) => a.at - b.at || (a.sha < b.sha ? -1 : 1))) {
+    // Stacked and integration branches carry the same commit again.
+    if (seen.has(c.sha)) continue;
+    seen.add(c.sha);
+    const m = parseMessage(c.message);
+    if (!m) continue;
+    const held = byBranch.get(m.branch) ?? [];
+    if (m.release === "all") byBranch.set(m.branch, []);
+    else if (m.release === "last") byBranch.set(m.branch, held.slice(0, -1));
+    else if (m.release) {
+      const back = new Set(m.release);
+      byBranch.set(
+        m.branch,
+        held
+          .map((h) => ({ ...h, issues: h.issues.filter((n) => !back.has(n)) }))
+          .filter((h, i) => h.issues.length || !held[i].issues.length),
+      );
+    } else
+      byBranch.set(m.branch, [
+        ...held,
+        { agent: m.agent, branch: m.branch, issues: m.issues, paths: m.paths, at: c.at },
+      ]);
+  }
+  const claims = [];
+  for (const [branch, held] of byBranch) {
+    const tip = tips.get(branch);
+    if (tip === undefined || (!open.has(branch) && now - tip > ttl)) continue;
+    claims.push(...held);
+  }
+  for (const p of prs) {
+    const known = new Set(claims.filter((c) => c.branch === p.branch).flatMap((c) => c.issues));
+    const issues = closedBy(p.body).filter((n) => !known.has(n));
+    if (issues.length)
+      claims.push({ agent: `PR #${p.number}`, branch: p.branch, issues, paths: [], at: p.at });
+  }
+  return claims.toSorted((a, b) => a.at - b.at || (a.branch < b.branch ? -1 : 1));
+}
+
+/** What of `want` ({ agent, branch, issues, paths }) somebody else holds. */
+export function conflicts(want, claims, areas = []) {
+  const out = [];
+  for (const c of claims) {
+    if (c.branch === want.branch) continue;
+    const issues = want.issues.filter((n) => c.issues.includes(n));
+    // Sessions of one agent agree on files among themselves; an issue is still taken only once.
+    const paths =
+      c.agent === want.agent
+        ? []
+        : want.paths.filter((p) => c.paths.some((q) => pathsOverlap(p, q)));
+    if (issues.length || paths.length)
+      out.push({ agent: c.agent, branch: c.branch, at: c.at, issues, paths });
+  }
+  for (const a of areas) {
+    if (a.agent === want.agent) continue;
+    const paths = want.paths.filter((p) => a.paths.some((q) => pathsOverlap(p, q)));
+    if (paths.length)
+      out.push({ agent: a.agent, branch: "standing area", at: 0, issues: [], paths });
+  }
+  return out;
+}
+
+/**
+ * The conflicts that make a pushed claim lose. The earlier claim wins, by time and then branch name.
+ * After a slow push the other side may already have looked and not seen this claim, so then it wins.
+ */
+export const lost = (mine, found, slow) =>
+  found.filter((f) => slow || f.at < mine.at || (f.at === mine.at && f.branch < mine.branch));
+
+function git(args, { input, soft } = {}) {
+  const r = spawnSync("git", args, { encoding: "utf8", input, maxBuffer: 1 << 28 });
+  if (r.status === 0) return r.stdout;
+  if (soft) return null;
+  throw new Error(`git ${args[0]} failed: ${(r.stderr || String(r.error ?? "")).trim()}`);
+}
+
+function repoName() {
+  const url = git(["remote", "get-url", "origin"], { soft: true })?.trim() ?? "";
+  return /github\.com[/:]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url)?.[1] ?? null;
+}
+
+/** Open PRs, or null when GitHub cannot be read (the claims on branches still count). */
+function openPrs() {
+  const repo = repoName();
+  if (!repo) return null;
+  const all = [];
+  for (let page = 1; ; page++) {
+    const r = spawnSync("gh", ["api", `repos/${repo}/pulls?state=open&per_page=100&page=${page}`], {
+      encoding: "utf8",
+      maxBuffer: 1 << 28,
+    });
+    if (r.status !== 0) return null;
+    const rows = JSON.parse(r.stdout);
+    for (const p of rows)
+      all.push({
+        number: p.number,
+        branch: p.head.ref,
+        at: Date.parse(p.created_at),
+        body: p.body,
+      });
+    if (rows.length < 100) return all;
+  }
+}
+
+function readAreas(root) {
+  const file = join(root, AREAS_FILE);
+  if (!existsSync(file)) return [];
+  const { areas } = JSON.parse(readFileSync(file, "utf8"));
+  return areas.map((a) => ({ ...a, paths: a.paths.flatMap(parsePaths) }));
+}
+
+/** Fetches, then reads every claim commit that has not reached main. */
+function load(root) {
+  git(["fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
+  const tips = new Map(
+    git([
+      "for-each-ref",
+      "--format=%(refname:lstrip=3) %(committerdate:unix)",
+      "refs/remotes/origin",
+    ])
+      .trim()
+      .split("\n")
+      .map((l) => l.split(" "))
+      .map(([name, at]) => [name, Number(at) * 1000]),
+  );
+  const range = tips.has("main") ? ["--not", "refs/remotes/origin/main"] : [];
+  const commits = git([
+    "log",
+    "--remotes=origin",
+    "--grep=^Claim-Branch: ",
+    "--format=%H%x1f%ct%x1f%B%x1e",
+    ...range,
+  ])
+    .split("\x1e")
+    .map((r) => r.trim().split("\x1f"))
+    .filter((r) => r.length === 3)
+    .map(([sha, at, message]) => ({ sha, at: Number(at) * 1000, message }));
+  const prs = openPrs();
+  if (prs === null)
+    console.error("warning: open PRs could not be read; only claims on branches are shown");
+  return {
+    claims: liveClaims({ commits, tips, prs: prs ?? [], now: Date.now() }),
+    areas: readAreas(root),
+  };
+}
+
+const clock = (at) => (at ? `${new Date(at).toISOString().slice(0, 16)}Z` : "standing");
+
+const describe = (c) =>
+  [clock(c.at), c.agent, c.branch, numbers(c.issues), c.paths.join(", ")]
+    .filter(Boolean)
+    .join("  ");
+
+function report(found) {
+  for (const c of found) console.log(`taken: ${describe(c)}`);
+  return 1;
+}
+
+function push(message, branch) {
+  // --only: whatever is staged stays staged and does not travel with the claim.
+  git(["commit", "--quiet", "--allow-empty", "--only", "--no-verify", "-F", "-"], {
+    input: message,
+  });
+  const at = Number(git(["log", "-1", "--format=%ct"])) * 1000;
+  if (
+    git(["push", "--quiet", "-u", "origin", `HEAD:refs/heads/${branch}`], { soft: true }) === null
+  ) {
+    git(["reset", "--quiet", "--soft", "HEAD~1"]);
+    throw new Error("the push was refused, nothing is claimed; update the branch and try again");
+  }
+  return at;
+}
+
+function flags(argv) {
+  const out = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === "--json") out.json = true;
+    else if (["--agent", "--issues", "--paths"].includes(a)) {
+      const v = argv[++i];
+      if (v === undefined || v.startsWith("--")) throw new Error(`${a} needs a value`);
+      out[a.slice(2)] = v;
+    } else if (a.startsWith("--")) throw new Error(`unknown option ${a}`);
+    else out._.push(a);
+  }
+  return out;
+}
+
+function main(argv) {
+  const f = flags(argv);
+  const root = git(["rev-parse", "--show-toplevel"]).trim();
+  const branch = git(["rev-parse", "--abbrev-ref", "HEAD"]).trim();
+  const want = {
+    agent: f.agent ?? "unknown",
+    branch,
+    issues: parseIssues(f.issues),
+    paths: parsePaths(f.paths),
+  };
+  switch (f._[0]) {
+    case "list": {
+      const { claims, areas } = load(root);
+      if (f.json) console.log(JSON.stringify({ claims, areas }, null, 2));
+      else {
+        for (const c of claims) console.log(describe(c));
+        for (const a of areas) console.log(`standing  ${a.agent}  ${a.paths.join(", ")}`);
+      }
+      return 0;
+    }
+    case "check": {
+      if (!want.issues.length && !want.paths.length) throw new Error("name --issues or --paths");
+      const { claims, areas } = load(root);
+      const found = conflicts(want, claims, areas);
+      if (found.length) return report(found);
+      console.log("free");
+      return 0;
+    }
+    case "take": {
+      if (!f.agent) throw new Error("take needs --agent");
+      if (!want.paths.length)
+        throw new Error("take needs --paths (and --issues, if there are any)");
+      if (NO_BRANCH.has(branch)) throw new Error(`claim on your own work branch, not on ${branch}`);
+      const before = load(root);
+      const found = conflicts(want, before.claims, before.areas);
+      if (found.length) return report(found);
+      const started = Date.now();
+      const at = push(formatMessage(want), branch);
+      const slow = Date.now() - started > SETTLE_MS;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, SETTLE_MS);
+      const after = load(root);
+      const winners = lost({ at, branch }, conflicts(want, after.claims), slow);
+      if (winners.length) {
+        // Only what this call claimed goes back; an earlier claim on the branch stays.
+        push(formatMessage({ ...want, issues: [], paths: [], release: "last" }), branch);
+        return report(winners);
+      }
+      console.log(`claimed on ${branch}: ${numbers(want.issues)}  ${want.paths.join(", ")}`);
+      return 0;
+    }
+    case "release": {
+      if (NO_BRANCH.has(branch)) throw new Error(`release from your own work branch`);
+      push(
+        formatMessage({
+          agent: want.agent,
+          branch,
+          release: f.issues ? want.issues : "all",
+        }),
+        branch,
+      );
+      console.log("released");
+      return 0;
+    }
+    default:
+      throw new Error("usage: claims.mjs list | check | take | release (see the top of the file)");
+  }
+}
+
+const isMain = () => {
+  const entry = process.argv[1];
+  if (!entry) return false;
+  try {
+    return realpathSync(entry) === realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return false;
+  }
+};
+if (isMain()) {
+  try {
+    process.exitCode = main(process.argv.slice(2));
+  } catch (e) {
+    console.error(e.message);
+    process.exitCode = 2;
+  }
+}
