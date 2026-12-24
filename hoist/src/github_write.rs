@@ -128,16 +128,29 @@ fn execute_github_plain(http: &Http, d: &Desired, change: &Change) -> Result<(),
             match put {
                 Ok(_) => {}
                 // The plan has no required reviewers (private repo): still create the
-                // environment and its branch policy, then report the gap. Only a 422 that
-                // says so; any other 422 is a real error.
-                Err(HttpError::Rejected {
-                    status: 422,
-                    message,
-                    ..
-                }) if *release && reviewers_unavailable(&message) => {
+                // environment and its branch policy, then report the gap. Never when it may
+                // have reviewers now: a PUT without them would remove them. `exists` may be
+                // stale, so read it again.
+                Err(err) if *release && reviewers_unavailable(&err) => {
+                    let live = match http.get_json(&env) {
+                        Ok(Fetched::Ok(live)) if !has_reviewers(&live) => Some(live),
+                        Ok(Fetched::NotFound) => None,
+                        _ => {
+                            return Err(HoistError::Network(format!(
+                                "{err}; not retried without reviewers: environment `{name}` has \
+                                 required reviewers, or could not be read"
+                            )));
+                        }
+                    };
                     body.as_object_mut().map(|o| o.remove("reviewers"));
+                    if let Some(live) = live {
+                        carry_live(&live, &mut body);
+                    }
                     send(http, Method::Put, &env, &body)?;
-                    limited = Some(message);
+                    limited = Some(match err {
+                        HttpError::Rejected { message, .. } => message,
+                        err => err.to_string(),
+                    });
                 }
                 Err(err) => return Err(err.into()),
             }
@@ -218,6 +231,18 @@ fn carry_back(http: &Http, env: &str, body: &mut Value) -> Result<(), HoistError
             )));
         }
     };
+    carry_live(&live, body);
+    Ok(())
+}
+
+fn has_reviewers(live: &Value) -> bool {
+    live["protection_rules"]
+        .as_array()
+        .is_some_and(|rules| rules.iter().any(|r| r["type"] == "required_reviewers"))
+}
+
+/// Copy the settings a PUT would reset from the environment `live` into `body`.
+fn carry_live(live: &Value, body: &mut Value) {
     let rules = live["protection_rules"]
         .as_array()
         .cloned()
@@ -250,13 +275,27 @@ fn carry_back(http: &Http, env: &str, body: &mut Value) -> Result<(), HoistError
             _ => {}
         }
     }
-    Ok(())
 }
 
-/// Whether a 422 on the environment PUT says the plan allows no required reviewers.
-fn reviewers_unavailable(message: &str) -> bool {
+/// Whether the environment PUT failed with a 422 that says the plan allows no required reviewers:
+/// GitHub's "Failed to create the environment protection rule. Please ensure the billing plan
+/// supports the required reviewers protection rule.", or a like text. A 422 about a reviewer (an
+/// unknown user) is not one.
+fn reviewers_unavailable(err: &HttpError) -> bool {
+    let HttpError::Rejected {
+        status: 422,
+        message,
+        ..
+    } = err
+    else {
+        return false;
+    };
     let m = message.to_lowercase();
-    m.contains("reviewer") || m.contains("protection rule")
+    let plan = m.contains("billing plan")
+        || m.contains("not available on this plan")
+        || m.contains("protection rules are not available for this repository")
+        || plan_limited(message);
+    plan && (m.contains("reviewer") || m.contains("protection rule"))
 }
 
 /// Who approves the release environment, resolved in the apply preflight before any write:
