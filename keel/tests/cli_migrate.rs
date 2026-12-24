@@ -1004,6 +1004,34 @@ fn a_failed_fetch_is_exit_3_with_a_fix_and_never_a_stale_base() {
 }
 
 #[test]
+fn only_a_branch_base_becomes_the_pr_base() {
+    for (base, want) in [
+        ("sha", "main"),
+        ("v0", "main"),
+        ("main", "main"),
+        ("origin/dev", "dev"),
+    ] {
+        let env = Env::new(&ALL);
+        git(&env.repo, &["tag", "v0"]);
+        git(&env.repo, &["push", "-q", "origin", "main:dev"]);
+        git(&env.repo, &["fetch", "-q", "origin"]);
+        let sha = env.head();
+        let base = if base == "sha" { sha.as_str() } else { base };
+        let (code, v) = env.run_untouched("ok", &["--to", "0.23.0", "--pr", "--base", base]);
+        assert_eq!(code, 5, "{base}: {v}");
+        let create = env
+            .calls()
+            .into_iter()
+            .find(|c| c.starts_with("gh api -X POST repos/owner/name/pulls"))
+            .unwrap_or_else(|| panic!("no PR for {base}: {v}"));
+        assert!(
+            create.contains(&format!("-f base={want} ")),
+            "{base}: {create}"
+        );
+    }
+}
+
+#[test]
 fn a_feature_branch_ahead_of_origin_with_nothing_to_migrate_opens_no_pr() {
     let env = Env::new(&ALL);
     let (code, _) = env.run("ok", &["--to", "0.23.0", "--pr"]);
