@@ -1,0 +1,1 @@
+- keel: `up` no longer fails before the first Fly certificate exists (`fly certs list`), a failed `git ls-remote` or an unreadable PR answer is an error, and `KEEL_TOOL_TIMEOUT_SECS` covers every tool call (`git push`/`commit`, `npm install` default to 3600 s).

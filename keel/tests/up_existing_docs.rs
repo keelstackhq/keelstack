@@ -53,9 +53,9 @@ case "$name $*" in
     fi
     env '{"items":[],"missing":0}';;
   "fly auth whoami"*) echo '{"email":"a@b.c"}';;
-  "fly status"*|"fly certs show"*)
+  "fly status"*|"fly certs list"*)
     [ "$KEEL_SCENARIO" = done ] || [ -f "$KEEL_LOG/fly_setup" ] || { echo "Error: app not found" >&2; exit 1; }
-    echo '{}';;
+    echo '[{"Hostname":"app.example.com"}]';;
   "fly ips list"*) echo '[{"Address":"1.2.3.4","Type":"v4"},{"Address":"2a09::1","Type":"v6"}]';;
   "gh run list"*) echo '[{"status":"completed","conclusion":"success","url":"https://github.com/owner/name/actions/runs/1","headSha":"c0ffee1"}]';;
   curl*) printf 200;;
