@@ -5,6 +5,8 @@ use clap::{Args, Parser, Subcommand};
 
 pub mod adopt;
 pub mod advice;
+mod advice_check;
+pub mod advice_sources;
 pub mod answer;
 pub mod approve;
 pub mod ask;
@@ -392,6 +394,11 @@ impl Command {
             Command::Lesson(LessonCmd::Triage(_)) => "lesson triage",
             Command::Advice(AdviceCmd::Build(_)) => "advice build",
             Command::Advice(AdviceCmd::Show(_)) => "advice show",
+            Command::Advice(AdviceCmd::Check(_)) => "advice check",
+            Command::Advice(AdviceCmd::Sources(AdviceSourcesCmd::Check(_))) => {
+                "advice sources check"
+            }
+            Command::Advice(AdviceCmd::Sources(AdviceSourcesCmd::Add(_))) => "advice sources add",
             Command::Hook(HookCmd::PreToolUse) => "hook pre-tool-use",
             Command::Hook(HookCmd::PostToolUse) => "hook post-tool-use",
             Command::Hook(HookCmd::SessionStart) => "hook session-start",
@@ -1066,6 +1073,61 @@ pub enum AdviceCmd {
     Build(AdviceBuildArgs),
     /// Print the rules of the use cases of these paths; no arguments: all active ones.
     Show(AdviceShowArgs),
+    /// Check the config, budget and evidence rules of this repo, with its waivers.
+    Check(AdviceCheckArgs),
+    /// The source registry under `advice/` (keelstack monorepo; needs the network).
+    #[command(subcommand)]
+    Sources(AdviceSourcesCmd),
+}
+
+#[derive(Debug, Args)]
+pub struct AdviceCheckArgs {
+    /// JSON object `{metric: number}` for the budget rules.
+    #[arg(long, value_name = "FILE")]
+    pub metrics: Option<PathBuf>,
+    /// The PR body, for the evidence rules.
+    #[arg(long, value_name = "FILE")]
+    pub pr_body: Option<PathBuf>,
+    /// The base of the changed files for the evidence rules (default: origin/main).
+    #[arg(long, value_name = "REF")]
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AdviceSourcesCmd {
+    /// Fetch every source; report changed, failed and stale ones.
+    Check(AdviceSourcesCheckArgs),
+    /// Fetch a URL once and add it to a topic.
+    Add(AdviceSourcesAddArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct AdviceSourcesCheckArgs {
+    /// Rewrite the `hash` line of each fetched source.
+    #[arg(long)]
+    pub update: bool,
+    /// Days after which a rule or a source counts as stale.
+    #[arg(long, value_name = "DAYS", default_value_t = 180)]
+    pub max_age: u32,
+}
+
+#[derive(Debug, Args)]
+pub struct AdviceSourcesAddArgs {
+    /// https URL of the source.
+    pub url: String,
+    #[arg(long)]
+    pub topic: String,
+    /// kebab-case, unique in the topic.
+    #[arg(long)]
+    pub id: String,
+    #[arg(long)]
+    pub title: Option<String>,
+    /// URL to hash instead of the page.
+    #[arg(long)]
+    pub feed: Option<String>,
+    /// standard, vendor (default), tool or incident.
+    #[arg(long)]
+    pub kind: Option<String>,
 }
 
 #[derive(Debug, Args)]

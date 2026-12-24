@@ -93,5 +93,7 @@ Nothing merges until the owner merges. `--dry-run` writes nothing.
 ## Sources
 
 - This file: https://keelstack.dev/agents.md
+- Before you write code: https://keelstack.dev/advice.md (security and performance rules).
+- In a bosun repo: `bosun advice show <paths>`; MUST rules bind.
 - One scenario each: https://keelstack.dev/docs/start/a.md to f.md
 - hull adopt guide at the pinned hull release: {{ks.link.hull}}/docs/adopt.md

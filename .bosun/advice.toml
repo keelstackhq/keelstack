@@ -1,0 +1,15 @@
+# Where each advice use case lives in this repo, plus waivers and budget overrides.
+# Rules: advice/ (`bosun advice show <paths>`, `bosun advice check`).
+# Schema: docs/superpowers/specs/2026-12-24-agent-advice-design.md.
+
+[use]
+rust-cli = ["bosun/**", "splice/**", "hoist/**", "berth/**", "keel/**"]
+files-proc = ["bosun/**", "splice/**", "hoist/**", "berth/**", "keel/**", "hoard/**"]
+rust-service = ["hoard/src/**"]
+public-http = ["hoard/src/**"]
+auth = ["hoard/src/**"]
+astro-site = ["site/**"]
+web-ui = ["site/**"]
+release = [".github/workflows/release*.yml", "hoist/**", "scripts/release-pr.sh", "scripts/bump-version.sh"]
+secrets = ["hoist/**", "docs/secrets.md", "system.toml"]
+llm-feature = ["bosun/src/cli/review_ci.rs"]

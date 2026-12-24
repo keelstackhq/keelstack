@@ -14,6 +14,7 @@ One monorepo for the keelstackhq tools (D-023). Agents write all the code; bosun
 | `berth/` | per-agent workspaces | `keel-berth` |
 | `keel/` | bootstrap CLI | `keelstack-cli` (binary `keel`) |
 | `site/` | landing page (keelstack.dev), own pnpm workspace; every fact on it is generated from the folders above (D-024) | `pnpm --dir site run ci` |
+| `advice/` | security and performance rules for agents, compiled by bosun (`bosun advice`) | `cargo run -p keel-bosun -- advice build --check` |
 | `decisions/` | org decisions, read in place: `decisions/DECISIONS.md` | `bash decisions/scripts/check-index.sh` |
 
 Root only: `Cargo.toml` (workspace, version, pins), `Cargo.lock`, `rust-toolchain.toml`,
@@ -64,6 +65,14 @@ folders and has one required check, `ci-ok` (D-007: run it locally first, push o
   `preact/compat` (CSR only), Astro via `@astrojs/react` islands + `@cascivo/astro`; another UI
   library, Tailwind or CSS-in-JS needs a decision.
 - All other decisions: `decisions/DECISIONS.md`. Change one with a PR to `decisions/` (D-002).
+
+## Advice (security, performance)
+
+- Rules live in `advice/` (D-036). Before changing code run `bosun advice show <paths>`.
+- MUST rules bind. A rule that cannot hold needs a waiver in `.bosun/advice.toml` (reason and
+  expiry), never a silent skip.
+- List rule ids under `Advice:` in the PR. Security beats performance.
+- To add a source: `/advice <url>`, or follow `advice/CLAUDE.md`.
 
 ## Where notes live
 

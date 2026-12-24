@@ -446,6 +446,9 @@ type Unit = readonly [file: string, slug: string | undefined, text: string];
 /** The build in units of one docs page each: llms-full.txt is split into its pages' sections. */
 const builtUnits = (): Unit[] =>
   builtFiles().flatMap(([f, src]): Unit[] => {
+    // Byte-for-byte copies of advice/dist (agents.test.ts): their source links and `${{ }}`
+    // examples are rule text, not site docs.
+    if (/^dist[/\\](advice|security|performance)\.md$/.test(f)) return [];
     if (!f.endsWith("llms-full.txt")) return [[f, slugOf(f), src]];
     const starts: [string, number][] = [];
     let pos = 0;

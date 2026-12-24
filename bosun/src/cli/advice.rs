@@ -1,11 +1,12 @@
-//! `bosun advice build|show`: reads `advice/` and `.bosun/advice.toml`; the logic is in
+//! `bosun advice` (check and sources have their own modules): reads `advice/` and `.bosun/advice.toml`; the logic is in
 //! `core::advice`.
 
 use std::path::Path;
 
 use serde_json::json;
 
-use super::{AdviceBuildArgs, AdviceCmd, AdviceShowArgs};
+use super::{AdviceBuildArgs, AdviceCmd, AdviceShowArgs, AdviceSourcesCmd};
+use super::{advice_check, advice_sources};
 use crate::cli::gate::repo_root;
 use crate::core::advice::{self, Index, RepoConfig, TopicFiles};
 use crate::output::{BosunError, CmdResult, Outcome};
@@ -21,6 +22,13 @@ pub fn run(dir: Option<&Path>, cmd: &AdviceCmd, json: bool) -> CmdResult {
     match cmd {
         AdviceCmd::Build(a) => build(&root, a),
         AdviceCmd::Show(a) => show(&root, a, json),
+        AdviceCmd::Check(a) => advice_check::run(dir.unwrap_or(Path::new(".")), &root, a),
+        AdviceCmd::Sources(AdviceSourcesCmd::Check(a)) => {
+            advice_sources::check(&root, a, &advice_sources::http)
+        }
+        AdviceCmd::Sources(AdviceSourcesCmd::Add(a)) => {
+            advice_sources::add(&root, a, &advice_sources::http)
+        }
     }
 }
 
@@ -98,6 +106,15 @@ pub fn load_config(repo_root: &Path) -> Result<RepoConfig, BosunError> {
         .map_err(|e| invalid(format!("{CONFIG}: {e}")))
 }
 
+/// The tracked files of the repo.
+pub fn tracked(root: &Path) -> Result<Vec<String>, BosunError> {
+    Ok(crate::gates::git(root, &["ls-files", "-z"])?
+        .split('\0')
+        .filter(|p| !p.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
 fn build(root: &Path, args: &AdviceBuildArgs) -> CmdResult {
     let dir = root.join(DIR);
     if !dir.join("usecases.toml").is_file() {
@@ -171,12 +188,7 @@ fn show(root: &Path, args: &AdviceShowArgs, as_json: bool) -> CmdResult {
         ));
     }
     let mut ids = if args.paths.is_empty() && args.usecases.is_empty() {
-        let tracked = crate::gates::git(root, &["ls-files", "-z"])?;
-        let tracked: Vec<String> = tracked
-            .split('\0')
-            .filter(|p| !p.is_empty())
-            .map(str::to_string)
-            .collect();
+        let tracked = tracked(root)?;
         advice::active_usecases(&index, &cfg, &tracked)
     } else {
         let paths: Vec<String> = args

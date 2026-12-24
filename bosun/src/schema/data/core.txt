@@ -25,7 +25,7 @@ review-pack = {pr: int, not_shown: [str], tasks: [{..}], unsized_tasks: [int], t
     changed_files: int, chunks: [[str]], delta_fallback: str | null, delta_not_in_pr: [str],
     delta_not_in_pr_count: int, drift: {actual: int, planned: int} | null, files: [{filename: str,
     status: str, additions: int, deletions: int, patch: str | null}], instructions: str,
-    review_md: str | null, lessons: [str], ucs: [str], untrusted: [str], task: {..} | null,
+    review_md: str | null, advice_rules: str | null, lessons: [str], ucs: [str], untrusted: [str], task: {..} | null,
     bundle_tasks: [{..}], followups: [{id: str, pr: int | null, text: str}], followups_more: int, note?: str, required_checks: [{context: str, state: str}] | null,
     gate_stamps: {tree: str, present: [str], missing: [str]} | null, chunk_count: int,
     verdict_skeleton: {pr: int, head_sha: str, verdict: str, confidence: num, findings: [any],

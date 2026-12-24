@@ -468,3 +468,12 @@ test("crates/common stays plain (no .jinja): a rename would read as a deleted te
   assert.ok(existsSync(join(BASE, "crates/common/src/lib.rs")));
   assert.ok(existsSync(join(BASE, "Cargo.lock")));
 });
+
+test("AGENTS.md tells agents to read the advice rules before changing code", async () => {
+  const { dir } = await render(["base"]);
+  const text = await readFile(join(dir, "AGENTS.md"), "utf8");
+  assert.match(text, /^## Advice \(security, performance\)$/m);
+  assert.match(text, /`bosun advice show <paths>`[^\n]*https:\/\/keelstack\.dev\/advice\.md/);
+  assert.match(text, /\.bosun\/advice\.toml[\s\S]*never a\s+silent skip/);
+  assert.match(text, /Security beats performance/);
+});

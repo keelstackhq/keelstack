@@ -19,14 +19,12 @@ Packages call `vp build/test/lint/fmt/pack` (Turbo caches); never `vp run`.
 
 ## Rules
 
-- Test first, then implement; verify with real output before saying done. Tests: `*.test.ts` beside
-  source, from `vite-plus/test`; one package: `pnpm --filter <name> test`.
+- Test first, then implement; verify with real output before saying done. Tests: `*.test.ts` beside source, from `vite-plus/test`; one package: `pnpm --filter <name> test`.
 - One task per change; no drive-by refactors; docs-only PRs need no changelog/progress fragment.
 - Versions: exact pins in the `pnpm-workspace.yaml` catalog; `catalog:` in packages.
 - Template-owned files (configs, workflows, `.claude/`) change via `splice update --all`; local changes go
   in seed files, `docs/agents/project.md` or a package's `AGENTS.md`.
-- Never print, read or commit secrets (`.env*`, keys). Releases are tag pushes by a human: never publish,
-  push tags or push the default branch; use a PR.
+- Never print, read or commit secrets (`.env*`, keys). Releases are tag pushes by a human: never publish, push tags or push the default branch; use a PR.
 - Guard hook: a rail, not a sandbox; real fix: a server-side branch ruleset. See `docs/agents/guard.md`.
 - A hook `ask` is a denial in unattended runs: use the alternative its reason names.
 - At most 2-3 parallel agents, disjoint files; note next steps in `docs/agents/project.md`.
@@ -106,6 +104,10 @@ cascivo (D-030): `@cascivo/react`, `--cascivo-*` tokens; no other UI library or 
 decision. Components: https://cascivo.com/llms.txt, MCP `npx cascivo mcp init`, skills
 `npx skills add cascivo/cascivo --skill '*' -y`.
 {% endif %}
+## Advice (security, performance)
+
+Before changing code run `bosun advice show <paths>` (no bosun: https://keelstack.dev/advice.md). MUST rules bind; waiver in `.bosun/advice.toml` (reason, expiry), never a silent skip. List rule ids under `Advice:` in the PR. Security beats performance.
+
 ## Where to look
 
 - `docs/agents/project.md`: repo-specific notes; read first.

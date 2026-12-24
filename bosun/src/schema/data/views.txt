@@ -25,6 +25,16 @@ digest = {summary: {since: str, merged: [{pr: int, title: str, merged_at: str | 
     dropped: [{pr: int, why: str}], raises: [{epic: int, usd: int, key_id: str, message: str,
     sig: str}], refused: [{raise: {epic: int, usd: int}, why: str}], unknown: [str]};
 advice build = {version: str, written: [str]};
+advice check = {failed: {count: int, items: [{rule: str, text: str, detail: str}]},
+    waived: {count: int, items: [{rule: str, text: str, detail: str}]},
+    skipped: {count: int, items: [{rule: str, text: str, detail: str}]}, passed: {count: int}};
+advice sources check = {attention: bool,
+    changed: [{id: str, topic: str, url: str, rules: [str]}],
+    new: [{id: str, topic: str, url: str, rules: [str]}],
+    failed: [{id: str, topic: str, url: str, status: str}],
+    stale_rules: [{id: str, date: str}], stale_sources: [{id: str, date: str}]};
+advice sources add = {source: {id: str, title: str, url: str, feed: str, kind: str,
+    checked: str, hash: str, topic: str}};
 advice show = {markdown?: str, rules?: [{id: str, level: str, applies: [str], rule: str,
     why: str, sources: [str], reviewed: str, stacks: [str], status: str, check: {kind: str, ..},
     topic: str}]};

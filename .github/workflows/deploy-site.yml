@@ -41,6 +41,7 @@ on:
     branches: [main]
     paths:
       - site/**
+      - advice/**
       - bosun/**
       - splice/**
       - hull/**

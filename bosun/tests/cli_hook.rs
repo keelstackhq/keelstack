@@ -168,7 +168,7 @@ fn denied(o: &Out) -> String {
 
 fn allowed(o: &Out) {
     assert_eq!(o.code, 0, "{}", o.stderr);
-    assert_eq!(o.stdout, "", "allow prints nothing");
+    assert!(common::only_advice(&o.stdout), "allow: {}", o.stdout);
 }
 
 #[test]

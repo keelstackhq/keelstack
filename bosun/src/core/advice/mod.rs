@@ -2,7 +2,9 @@
 //! use case selection, validation and the generated documents. The files are read by
 //! `cli::advice`.
 
+pub mod check;
 mod render;
+pub mod sources;
 #[cfg(test)]
 mod tests;
 mod validate;

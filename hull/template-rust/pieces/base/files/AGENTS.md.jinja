@@ -47,6 +47,10 @@ Also: `cargo fmt --all` (format), `cargo nextest run -p <crate>` (one crate),
   in `crates/<name>/docs/restore.md`.
 {% endif %}{% if "fly" in pieces %}- fly: `Dockerfile`, `fly.toml`, `scripts/fly-setup.sh`, deploy workflow; read `docs/fly.md` first.
 {% endif %}
+## Advice (security, performance)
+
+Before changing code run `bosun advice show <paths>` (no bosun: https://keelstack.dev/advice.md). MUST rules bind; waiver in `.bosun/advice.toml` (reason, expiry), never a silent skip. List rule ids under `Advice:` in the PR. Security beats performance.
+
 ## Where to look
 
 - `docs/agents/project.md`: repo-specific notes; read first.

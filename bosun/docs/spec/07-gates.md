@@ -278,3 +278,5 @@ repeat-lock warning and this one are joined; any deny wins.
 `ready`: no change.
 
 `review-verdict` (D-028): `[review] block_on` does not change the single verdict's own status (only a blocker, a request for changes or an escalation blocks it, as before); it changes which records count as clean for approval (section 8, "Review flow"). The `main-open` status text is `main is red (#N) (warning): ...` and passes when `[main_health] block = false` (section 9).
+
+Advice in the pack: `advice_rules` is the section "Advice rules for this diff" (null when empty): the active rules of the use cases of all the PR's files and the repo's waivers, at most 12 KiB (`should` rules are dropped first), read at the PR's base from `advice/dist/advice.json` (else the embedded index) and `.bosun/advice.toml`.

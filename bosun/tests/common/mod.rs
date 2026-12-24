@@ -135,6 +135,19 @@ pub mod npm;
 pub mod schema_check;
 pub mod stamps;
 
+/// True when a hook printed nothing but advice rules (`hook pre-tool-use` pushes them on an
+/// edit): no decision and no other note.
+pub fn only_advice(stdout: &str) -> bool {
+    stdout.is_empty()
+        || serde_json::from_str::<Value>(stdout).is_ok_and(|v| {
+            let h = &v["hookSpecificOutput"];
+            h.as_object().is_some_and(|o| o.len() == 2)
+                && h["additionalContext"]
+                    .as_str()
+                    .is_some_and(|c| c.starts_with("Advice for ") || c.starts_with("also read: "))
+        })
+}
+
 /// One empty directory per test process (not a git repo, no .bosun/).
 pub fn empty_dir() -> std::path::PathBuf {
     static DIR: std::sync::OnceLock<std::path::PathBuf> = std::sync::OnceLock::new();

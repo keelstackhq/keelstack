@@ -21,7 +21,8 @@ expect() {
   fi
 }
 
-everything="bosun splice hull hoist hoard berth keel decisions site"
+everything="advice bosun splice hull hoist hoard berth keel decisions site"
+expect "advice/security/rules/any.toml" "advice bosun keel site"
 expect "bosun/src/main.rs" "bosun keel site"
 expect "splice/src/lib.rs" "splice hull keel site"
 expect "hoist/src/lib.rs" "hoist keel site"
@@ -80,21 +81,21 @@ r="$(GITHUB_OUTPUT='' CHANGED="berth/src/x.rs" bash "$here/affected.sh" | grep '
 
 # No base: every folder.
 got="$(GITHUB_OUTPUT='' PR_BASE='' QUEUE_BASE='' PUSH_BEFORE=0000000000000000000000000000000000000000 bash "$here/affected.sh" | grep -c '=true$')"
-[ "$got" = 11 ] || { echo "FAIL: zero SHA should affect all (9 folders + rust + all), got $got"; fail=1; }
+[ "$got" = 12 ] || { echo "FAIL: zero SHA should affect all (10 folders + rust + all), got $got"; fail=1; }
 
 # Every folder runs on a push to main, a merge queue run, a schedule and a manual run: main health
 # reads each folder's latest real result, and a skipped job is no result (bosun spec §9).
 for ev in push merge_group schedule workflow_dispatch; do
   got="$(GITHUB_EVENT_NAME=$ev GITHUB_OUTPUT='' CHANGED="bosun/src/main.rs" bash "$here/affected.sh" | grep -c '=true$')"
-  [ "$got" = 11 ] || { echo "FAIL: $ev should affect every folder, got $got =true lines"; fail=1; }
+  [ "$got" = 12 ] || { echo "FAIL: $ev should affect every folder, got $got =true lines"; fail=1; }
   got="$(GITHUB_EVENT_NAME=$ev GITHUB_OUTPUT='' PR_BASE='' QUEUE_BASE='' PUSH_BEFORE=HEAD bash "$here/affected.sh" | grep -c '=true$')"
-  [ "$got" = 11 ] || { echo "FAIL: $ev with a base should affect every folder, got $got"; fail=1; }
+  [ "$got" = 12 ] || { echo "FAIL: $ev with a base should affect every folder, got $got"; fail=1; }
 done
 echo "ok: push/merge_group/schedule/workflow_dispatch -> every folder"
 
 # depends_on comes from .bosun/bosun.toml (the one source): hull depends on splice and hoard,
 # keel calls bosun, splice and hoist; site reads every tool folder.
-for want in 'depends_on = ["splice", "hoard"]' 'depends_on = ["bosun", "splice", "hoist"]' 'depends_on = ["bosun", "splice", "hull", "hoist", "hoard", "berth", "keel"]'; do
+for want in 'depends_on = ["splice", "hoard"]' 'depends_on = ["bosun", "splice", "hoist"]' 'depends_on = ["advice", "bosun", "splice", "hull", "hoist", "hoard", "berth", "keel"]' 'depends_on = ["advice"]'; do
   grep -qxF "$want" "$here/../../.bosun/bosun.toml" ||
     { echo "FAIL: .bosun/bosun.toml should hold: $want"; fail=1; }
 done
@@ -102,7 +103,7 @@ expect ".bosun/bosun.toml" "$everything"
 
 # A fixture config: a transitive chain (keel -> berth -> bosun) and a comment are read.
 fixture() {
-  for d in bosun splice hull hoist hoard berth keel decisions site; do
+  for d in advice bosun splice hull hoist hoard berth keel decisions site; do
     printf '[[folders]]\npath = "%s"\n' "$d"
     case "$d" in
       berth) echo 'depends_on = ["bosun"] # comment' ;;

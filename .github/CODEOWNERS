@@ -97,6 +97,7 @@ bunfig.toml              @urbanisierung
 /REVIEW.md               @urbanisierung
 /docs/lessons.toml       @urbanisierung
 /docs/agents/            @urbanisierung
+/advice/                 @urbanisierung
 /src/core/session_rules.rs @urbanisierung
 /src/core/session_rules/ @urbanisierung
 /src/hooks/session_rules.rs @urbanisierung

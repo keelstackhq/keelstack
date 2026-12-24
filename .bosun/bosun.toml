@@ -78,8 +78,14 @@ budget_feature = "warn"
 
 # Monorepo folders (D-023, spec §3): CI check `ci-<path>`; a red folder blocks only PRs that touch
 # it or a folder that depends on it.
+# Security and performance rules (advice/CLAUDE.md), compiled by bosun.
+[[folders]]
+path = "advice"
+
+# bosun embeds the compiled rules.
 [[folders]]
 path = "bosun"
+depends_on = ["advice"]
 
 [[folders]]
 path = "splice"
@@ -112,4 +118,4 @@ path = "decisions"
 # ci-site. affected.sh reads this line too (keep it on one line).
 [[folders]]
 path = "site"
-depends_on = ["bosun", "splice", "hull", "hoist", "hoard", "berth", "keel"]
+depends_on = ["advice", "bosun", "splice", "hull", "hoist", "hoard", "berth", "keel"]
