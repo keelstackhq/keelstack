@@ -8,7 +8,7 @@ use crate::app::{App, default_ref};
 use crate::cli::stamps;
 use crate::config::{CONFIG_FILE, Config};
 use crate::gates::{self, Request, integrity};
-use crate::github::{Github, Pull};
+use crate::github::{Github, Pull, b64, http};
 use crate::output::BosunError;
 
 fn io_err(what: &str, e: std::io::Error) -> BosunError {
@@ -151,12 +151,28 @@ impl Drop for Private {
     }
 }
 
-/// Fetch settings: verify objects, https only (`file` for the test source), no credentials, no stalls.
+/// Fetch settings: verify objects, https only (`file` for the test source), no credentials, no
+/// stalls, no background process (gc) that outlives the fetch with its environment.
 const FETCH_CONFIG: &str = concat!(
     "transfer.fsckObjects=true fetch.fsckObjects=true protocol.allow=never protocol.https.allow=always ",
     "protocol.file.allow=user credential.helper= core.askPass=/bin/false ",
-    "http.lowSpeedLimit=1000 http.lowSpeedTime=60"
+    "http.lowSpeedLimit=1000 http.lowSpeedTime=60 gc.auto=0 maintenance.auto=false"
 );
+
+/// The one-shot credential of a private repo's fetch: variables for that one git child (never argv,
+/// disk or `.git/config`), an `Authorization` header git sends to `url` only. The GitHub client's
+/// token; `None` without one.
+fn credential(url: &str) -> Option<[(&'static str, String); 3]> {
+    let basic = b64::encode(format!("x-access-token:{}", http::token()?).as_bytes());
+    Some([
+        ("GIT_CONFIG_COUNT", "1".into()),
+        ("GIT_CONFIG_KEY_0", format!("http.{url}.extraHeader")),
+        (
+            "GIT_CONFIG_VALUE_0",
+            format!("Authorization: Basic {basic}"),
+        ),
+    ])
+}
 
 /// Exit 5 when a `.cargo` exists in any parent of the repo or of the gate's new HOME, CARGO_HOME
 /// or TMPDIR (so also `/tmp` and `/`): cargo reads those, and a runner there would run code.
@@ -202,25 +218,43 @@ pub fn verify(app: &App, pull: &Pull) -> Result<Vec<String>, BosunError> {
     let url = (std::env::var("BOSUN_GIT_URL")
         .ok()
         .filter(|_| cfg!(debug_assertions)))
-    .unwrap_or(host);
+    .unwrap_or_else(|| host.clone());
+    // Debug builds only: the tests' git host. No other URL than `host` ever gets the token.
+    let fake = cfg!(debug_assertions) && url.starts_with("http://127.0.0.1:");
+    let cred = (!public && (url == host || fake))
+        .then(|| credential(&url))
+        .flatten();
     gates::git(&repo, &["init", "-q"])?;
     let mut args: Vec<&str> = FETCH_CONFIG.split(' ').flat_map(|c| ["-c", c]).collect();
+    if fake {
+        args.extend(["-c", "protocol.http.allow=always"]);
+    }
+    if cred.is_some() {
+        // A redirect must not carry the credential to another host.
+        args.extend(["-c", "http.followRedirects=false"]);
+    }
     args.extend(["fetch", "-q", "--no-tags", &url, head, &pull.base_sha]);
-    let got = public
-        && gates::git(&repo, &args).is_ok()
+    // Only this call sees the credential; git's own error text is dropped. The checkout and the
+    // gates below run the head's code or filters and get the isolated environment without it.
+    let env = cred.as_ref().map_or(&[][..], |c| &c[..]);
+    let got = (public || cred.is_some())
+        && gates::git_env(&repo, &args, env).is_ok()
         && [head, &pull.base_sha]
             .iter()
             .all(|s| stamps::tree_of(&repo, s).is_some());
     if !got {
-        let why = if public {
-            "cannot be fetched anonymously"
+        let (why, needs) = if public {
+            ("cannot be fetched anonymously", "a public repo")
         } else {
-            "is in a private repo"
+            (
+                "is in a private repo and cannot be fetched with the GitHub token",
+                "a GITHUB_TOKEN that can read the repo's contents over git",
+            )
         };
         return Err(BosunError::needs_human(
             format!("PR #{n} {why}, so its gates cannot run"),
             format!(
-                "bosun merge needs a public repo; the owner merges PR #{n} on GitHub once the checks are green"
+                "bosun merge needs {needs}; the owner merges PR #{n} on GitHub once the checks are green"
             ),
         ));
     }
