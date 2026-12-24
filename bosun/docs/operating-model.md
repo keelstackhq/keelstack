@@ -34,7 +34,12 @@ widen them on measured evidence, never on confidence or on agents agreeing with 
    locally (`bosun gate`), opens a draft (`bosun pr`) and gets a fresh-reviewer verdict.
 3. **Agents never merge, tag or force-push.** The PreToolUse hook (merge-lock in
    `src/core/guard.rs`) denies it in shell commands and in the GitHub MCP merge and auto-merge
-   tools. bosun only turns on auto-merge.
+   tools. bosun only turns on auto-merge. The same hook denies their API twins (`gh api`, `curl`,
+   GraphQL, MCP): dispatches, deployment approvals, secrets, variables, rulesets, branch
+   protection, environments and releases; a contents write without a literal, non-default
+   `branch`; a non-GET GitHub API path the shell builds (`$`, backtick); and an approving review
+   (`COMMENT` and `REQUEST_CHANGES` pass). Allowed run trigger: `signer.yml` on the default branch,
+   the call `bosun approve --via-signer` returns.
    **Owner switch "agents open PRs".** Agents open their own PRs: `bosun pr` (a planned task) or
    `bosun pr --one-off` (an unplanned fix), and in cloud sessions, where `gh api` is the only
    GitHub route, `gh api -X POST repos/<owner>/<repo>/pulls -f title=... -f head=<branch> -f

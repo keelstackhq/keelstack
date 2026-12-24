@@ -1,0 +1,3 @@
+- bosun: the guard reads GitHub API calls through split quotes, backslashes, line continuations and percent-encoding, and refuses a non-GET API path the shell builds (`$`, backtick).
+- bosun: the guard refuses the `gh api`, `curl`, GraphQL and MCP twins of owner steps: dispatches, deployment approvals, secrets, variables, rulesets, protection, environments, releases, and contents writes without a literal non-default branch.
+- bosun: the guard refuses approving reviews (`gh pr review --approve`, REST, GraphQL, MCP); COMMENT and REQUEST_CHANGES pass.
