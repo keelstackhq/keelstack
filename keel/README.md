@@ -34,7 +34,7 @@ Node 24+ (checked in preflight).
 Global flags: `-C DIR` (checkout, default `.`), `--json`, `-v`. `up` and `plan` also take
 `--repo`, `--template rust|ts|SOURCE`, `--template-ref REF`, `--pieces ID[:NAME],...`, `--plan FILE`, `--wait SECS`,
 `--token-stdin`, `--confirm ID` (record a human step as done: `agent-env`, `dns`, `backup`, or any checklist id hoist cannot read back, such as `npm-trust:<pkg>` or `crates-trust:<crate>`; stored in `[confirmed] steps`).
-`KEEL_POLL_SECS` sets the gate poll interval; `KEEL_TOOL_TIMEOUT_SECS` (default 600) kills a `hoist`, `fly-setup.sh` or `smoke.sh` call that runs longer; every other tool call is killed after 600 s.
+`KEEL_POLL_SECS` sets the gate poll interval; `KEEL_TOOL_TIMEOUT_SECS` kills any tool call that runs longer; unset, calls are killed after 600 s (`git push`, `git commit` and `npm install`: 3600 s).
 
 ## Steps
 

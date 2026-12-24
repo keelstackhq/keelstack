@@ -162,6 +162,28 @@ pub const PIPE_GRACE: Duration = Duration::from_secs(10);
 /// interactive (the PAT prompt and `keel owner` do not go through it).
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
+/// The longer default for calls that run the user's own hooks or download packages.
+pub const LONG_TIMEOUT: Duration = Duration::from_secs(3600);
+
+/// `KEEL_TOOL_TIMEOUT_SECS`: a positive number of seconds.
+pub fn parse_timeout_secs(v: Option<&str>) -> Option<u64> {
+    v.and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|n| *n > 0)
+}
+
+/// The timeout of a call that sets none: `env` (`KEEL_TOOL_TIMEOUT_SECS`) when valid, else
+/// [`LONG_TIMEOUT`] for `git push`, `git commit` and `npm install`, else [`DEFAULT_TIMEOUT`].
+fn default_timeout(cmd: &Cmd, env: Option<&str>) -> Duration {
+    if let Some(secs) = parse_timeout_secs(env) {
+        return Duration::from_secs(secs);
+    }
+    let sub = cmd.args.first().map(String::as_str);
+    match (cmd.program.as_str(), sub) {
+        ("git", Some("push" | "commit")) | ("npm", Some("install")) => LONG_TIMEOUT,
+        _ => DEFAULT_TIMEOUT,
+    }
+}
+
 fn effective_timeout(cmd: &Cmd) -> Duration {
     #[cfg(test)]
     if cmd.timeout.is_none()
@@ -169,7 +191,10 @@ fn effective_timeout(cmd: &Cmd) -> Duration {
     {
         return t;
     }
-    cmd.timeout.unwrap_or(DEFAULT_TIMEOUT)
+    cmd.timeout.unwrap_or_else(|| {
+        let env = std::env::var("KEEL_TOOL_TIMEOUT_SECS").ok();
+        default_timeout(cmd, env.as_deref())
+    })
 }
 
 #[cfg(test)]
@@ -724,6 +749,21 @@ mod tests {
         let out = SystemRunner.run(&c);
         assert_eq!(out.code, 4);
         assert_eq!(out.stdout, "hello");
+    }
+
+    #[test]
+    fn slow_user_steps_get_an_hour_and_the_env_overrides_every_default() {
+        let t = |p: &str, a: &[&str], env| default_timeout(&Cmd::new(p, a), env).as_secs();
+        assert_eq!(t("git", &["push", "origin", "x"], None), 3600);
+        assert_eq!(t("git", &["commit", "-m", "x"], None), 3600);
+        assert_eq!(t("npm", &["install", "-g", "x"], None), 3600);
+        assert_eq!(t("git", &["status"], None), 600);
+        assert_eq!(t("npm", &["view", "x"], None), 600);
+        assert_eq!(t("git", &["push"], Some("45")), 45);
+        assert_eq!(t("gh", &["api"], Some("7200")), 7200);
+        for bad in ["", "0", "-3", "soon"] {
+            assert_eq!(t("gh", &["api"], Some(bad)), 600, "{bad}");
+        }
     }
 
     #[test]

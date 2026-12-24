@@ -363,9 +363,7 @@ pub fn run_with(
 
 /// `KEEL_TOOL_TIMEOUT_SECS`: a positive number of seconds, else the default (600).
 fn tool_timeout_secs(v: Option<&str>) -> u64 {
-    v.and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(ctx::DEFAULT_TOOL_TIMEOUT_SECS)
+    exec::parse_timeout_secs(v).unwrap_or(ctx::DEFAULT_TOOL_TIMEOUT_SECS)
 }
 
 #[cfg(test)]

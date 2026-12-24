@@ -79,14 +79,15 @@ impl Step for Deploy {
         }
         let repo = repo(cx)?;
         let mut missing = Vec::new();
+        let cert = format!("certificate for {}", f.host);
         match fly::app_exists(cx.runner, &cx.dir, &f.app) {
-            Ok(true) => {}
-            Ok(false) => missing.push(format!("fly app {}", f.app)),
-            Err(e) => return Ok(Check::Failed(e)),
-        }
-        match fly::cert_exists(cx.runner, &cx.dir, &f.app, &f.host) {
-            Ok(true) => {}
-            Ok(false) => missing.push(format!("certificate for {}", f.host)),
+            Ok(true) => match fly::cert_exists(cx.runner, &cx.dir, &f.app, &f.host) {
+                Ok(true) => {}
+                Ok(false) => missing.push(cert),
+                Err(e) => return Ok(Check::Failed(e)),
+            },
+            // No app, so no certificate to look up.
+            Ok(false) => missing.extend([format!("fly app {}", f.app), cert]),
             Err(e) => return Ok(Check::Failed(e)),
         }
         match gh::secret_exists(cx.runner, &repo, "production", "FLY_API_TOKEN") {
@@ -190,7 +191,10 @@ pub(crate) mod tests {
         FakeRunner::new()
             .on(&["fly", "auth", "whoami"], Out::ok("{}"))
             .on(&["fly", "status"], Out::ok("{}"))
-            .on(&["fly", "certs", "show"], Out::ok("{}"))
+            .on(
+                &["fly", "certs", "list"],
+                Out::ok(r#"[{"Hostname":"app.example.com"}]"#),
+            )
             .on(
                 &[
                     "gh",
@@ -241,7 +245,7 @@ pub(crate) mod tests {
             .on(&["fly", "auth", "whoami"], Out::ok("{}"))
             .on(&["fly", "status"], Out::with(1, "", "Error: app not found"))
             .on(
-                &["fly", "certs", "show"],
+                &["fly", "certs", "list"],
                 Out::with(1, "", "Error: certificate not found"),
             )
             .on(&["gh", "api"], Out::with(1, "", "gh: Not Found (HTTP 404)"));
@@ -315,7 +319,7 @@ pub(crate) mod tests {
             "{c:?}"
         );
         let c = broken(
-            &["fly", "certs", "show"],
+            &["fly", "certs", "list"],
             "Error: could not resolve host: api.fly.io",
         );
         assert!(matches!(c, Check::Failed(_)), "{c:?}");

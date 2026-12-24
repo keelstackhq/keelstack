@@ -18,16 +18,19 @@ pub fn logged_in(r: &dyn Runner, dir: &Path) -> bool {
 
 /// What flyctl prints (lowercased) for a resource that is not there. Anything else it fails with
 /// (network, auth, API error) says nothing about the resource.
-const NOT_FOUND: [&str; 5] = [
+const NOT_FOUND: [&str; 6] = [
     "not found",
     "could not find",
     "could not resolve app",
     "could not resolve certificate",
     "http 404",
+    "status: 404",
 ];
 
-fn exists(r: &dyn Runner, dir: &Path, args: &[&str]) -> Result<bool, String> {
-    let c = Cmd::new("fly", args).dir(dir);
+/// `fly status --app APP --json` exits 0: the app exists. A not-found failure means it does not;
+/// any other failure is an error.
+pub fn app_exists(r: &dyn Runner, dir: &Path, app: &str) -> Result<bool, String> {
+    let c = Cmd::new("fly", &["status", "--app", app, "--json"]).dir(dir);
     let o = r.run(&c);
     if o.code == 0 {
         return Ok(true);
@@ -40,14 +43,29 @@ fn exists(r: &dyn Runner, dir: &Path, args: &[&str]) -> Result<bool, String> {
     }
 }
 
-/// `fly status --app APP --json` exits 0: the app exists.
-pub fn app_exists(r: &dyn Runner, dir: &Path, app: &str) -> Result<bool, String> {
-    exists(r, dir, &["status", "--app", app, "--json"])
+/// Whether any object in `v` has a `Hostname` (any case) equal to `host`.
+fn lists_host(v: &Value, host: &str) -> bool {
+    match v {
+        Value::Array(a) => a.iter().any(|v| lists_host(v, host)),
+        Value::Object(o) => o.iter().any(|(k, v)| {
+            (k.eq_ignore_ascii_case("hostname")
+                && v.as_str().is_some_and(|h| h.eq_ignore_ascii_case(host)))
+                || lists_host(v, host)
+        }),
+        _ => false,
+    }
 }
 
-/// `fly certs show HOST --app APP --json` exits 0: the certificate exists.
+/// `fly certs list --app APP --json` names `host`: the certificate exists. Call it only for an
+/// existing app: every failure is an error.
 pub fn cert_exists(r: &dyn Runner, dir: &Path, app: &str, host: &str) -> Result<bool, String> {
-    exists(r, dir, &["certs", "show", host, "--app", app, "--json"])
+    let c = Cmd::new("fly", &["certs", "list", "--app", app, "--json"]).dir(dir);
+    let o = r.run(&c);
+    if o.code != 0 {
+        return Err(super::failure(&c, &o));
+    }
+    let v = super::json(&o).ok_or_else(|| super::not_json(&c))?;
+    Ok(lists_host(&v, host))
 }
 
 /// Addresses from `fly ips list --app APP --json`: a JSON array of `{Address, Type}`. `v4` is the
@@ -133,6 +151,7 @@ pub fn set_gh_secret(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::exec::FakeRunner;
 
     #[test]
     fn dedicated_v4_wins_else_shared_v4_is_the_a_target() {
@@ -162,6 +181,34 @@ mod tests {
                 .stdin
                 .is_some()
         );
+    }
+
+    #[test]
+    fn a_cert_is_found_by_its_hostname_in_certs_list() {
+        let ask = |o: Out| {
+            let r = FakeRunner::new().on(&["fly", "certs", "list", "--app", "a", "--json"], o);
+            cert_exists(&r, Path::new("."), "a", "h.io")
+        };
+        assert_eq!(ask(Out::ok(r#"[{"Hostname":"H.io"}]"#)), Ok(true));
+        assert_eq!(
+            ask(Out::ok(r#"{"certificates":[{"hostname":"h.io"}]}"#)),
+            Ok(true)
+        );
+        assert_eq!(ask(Out::ok(r#"[{"Hostname":"www.h.io"}]"#)), Ok(false));
+        assert_eq!(ask(Out::ok("[]")), Ok(false));
+        assert!(ask(Out::ok("oops")).is_err());
+        assert!(ask(Out::with(1, "", "Error: certificate not found")).is_err());
+    }
+
+    #[test]
+    fn a_status_404_means_the_app_is_missing_other_errors_do_not() {
+        let ask = |err: &str| {
+            let r = FakeRunner::new().on(&["fly", "status"], Out::with(1, "", err));
+            app_exists(&r, Path::new("."), "a")
+        };
+        assert_eq!(ask("Error: request failed (status: 404)"), Ok(false));
+        assert!(ask("Error: request failed (status: 500)").is_err());
+        assert!(ask("Error: unauthorized").is_err());
     }
 
     #[test]
