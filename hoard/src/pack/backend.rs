@@ -200,18 +200,35 @@ impl PackBackend {
     /// Uploads the file at `path` as `key` unless `key` exists (then [`PackError::Exists`]).
     /// Returns the number of bytes uploaded.
     pub async fn upload(&self, key: &str, path: &Path) -> Result<u64, PackError> {
+        self.upload_new_key(key, path).await.map_err(|(e, _)| e)
+    }
+
+    /// [`Self::upload`]; the flag says that the key could not be reserved for a transient
+    /// reason, so nothing was uploaded and a caller with single-use keys may try another one.
+    /// (`CreateCacheEntry` itself is not repeated: after a lost reply "the key exists" would
+    /// be indistinguishable from success.)
+    pub(crate) async fn upload_new_key(
+        &self,
+        key: &str,
+        path: &Path,
+    ) -> Result<u64, (PackError, bool)> {
+        let fail = |e: GhaError| (PackError::from(e), false);
         match self {
             Self::Github {
                 client, version, ..
             } => {
-                let Some(url) = client.create_entry(key, version).await? else {
-                    return Err(PackError::Exists);
+                let reserved = client.create_entry(key, version).await.map_err(|e| {
+                    let transient = e.is_transient();
+                    (PackError::from(e), transient)
+                })?;
+                let Some(url) = reserved else {
+                    return Err((PackError::Exists, false));
                 };
-                let n = client.upload_blocks(&url, path).await?;
-                client.finalize(key, version, n).await?;
+                let n = client.upload_blocks(&url, path).await.map_err(fail)?;
+                client.finalize(key, version, n).await.map_err(fail)?;
                 Ok(n)
             }
-            Self::Store(op) => upload_to_store(op, key, path).await,
+            Self::Store(op) => upload_to_store(op, key, path).await.map_err(|e| (e, false)),
         }
     }
 

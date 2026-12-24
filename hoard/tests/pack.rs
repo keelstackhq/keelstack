@@ -596,8 +596,8 @@ async fn gha_backend_errors_carry_no_url() {
         .await
         .unwrap();
 
-    // 500 from the blob.
-    mock.fail_next_blob_get(500, 1);
+    // 500 from the blob, on every attempt.
+    mock.fail_next_blob_get(500, 3);
     let Err(PackError::Other(msg)) = backend.read_range("turbo-pack/v1/k-1", 0, 5).await else {
         panic!("expected Other")
     };
@@ -1303,4 +1303,19 @@ async fn gha_concurrent_reads_of_one_pack_share_one_failed_lookup() {
     );
     assert!(a.is_err() && b.is_err() && c.is_err());
     assert_eq!(lookups_of(&mock, "turbo-pack/v1/a"), 1);
+}
+
+#[tokio::test]
+async fn writer_retries_a_failed_reservation_under_a_new_key() {
+    let (mock, backend) = gha().await;
+    let n = names("", &[]);
+    let w = writer_over(backend, n.clone());
+    w.reader.wait_loaded().await;
+    mock.fail_next_twirp(500, 1);
+    assert_eq!(w.put("aa", &data(b'a', 700)).await, Accepted::Spooled);
+    let d = w.writer.drain(Duration::from_secs(30)).await;
+    assert_eq!((d.packs, d.dropped, d.index_written), (1, 0, true));
+    assert_eq!(w.snap().put_errors, 0);
+    let r = w.fresh_reader().await;
+    assert_eq!(&*r.loaded().await.get("aa").unwrap().pack, n.pack_key(2));
 }

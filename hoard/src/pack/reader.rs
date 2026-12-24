@@ -14,6 +14,7 @@ use super::backend::PackBackend;
 use super::index::{Entry, MAX_DECODED, PackIndex};
 use super::names::PackNames;
 use crate::envelope::{EnvelopeError, Header, MAX_HEADER_LEN, PREFIX_LEN, decode_header};
+use crate::gha_twirp::{ATTEMPTS, backoff};
 use crate::redact::redacted;
 use crate::server::body::ExactLength;
 use crate::store::BodyStream;
@@ -171,31 +172,43 @@ impl PackReader {
             return Ok(PackGet::Miss);
         };
         let loc = &entry.loc;
-        let stream = match self
-            .backend
-            .read_range(&entry.pack, loc.offset, loc.len)
-            .await
-        {
-            Ok(Some(s)) => s,
-            Ok(None) => {
-                warn!(
-                    "pack {} was not found; its artifacts are misses",
-                    entry.pack
-                );
-                lock(&self.missing).insert(entry.pack.to_string());
-                return Ok(PackGet::Miss);
-            }
-            Err(e) => {
-                warn!("cannot read pack {}: {}", entry.pack, redacted(&e));
-                return Err(ReadFailed);
-            }
-        };
-        let (header, header_len, rest) = match read_header(stream).await {
-            Ok(Some(x)) => x,
-            Ok(None) => return Ok(self.mark_corrupt(hash)),
-            Err(e) => {
-                warn!("cannot read pack {}: {}", entry.pack, redacted(&e));
-                return Err(ReadFailed);
+        let mut attempt = 0;
+        // Nothing has gone to the client before the header is read, so a body that breaks
+        // off until then is requested again (failed requests are retried by the client).
+        let (header, header_len, rest) = loop {
+            let stream = match self
+                .backend
+                .read_range(&entry.pack, loc.offset, loc.len)
+                .await
+            {
+                Ok(Some(s)) => s,
+                Ok(None) => {
+                    warn!(
+                        "pack {} was not found; its artifacts are misses",
+                        entry.pack
+                    );
+                    lock(&self.missing).insert(entry.pack.to_string());
+                    return Ok(PackGet::Miss);
+                }
+                Err(e) => {
+                    warn!("cannot read pack {}: {}", entry.pack, redacted(&e));
+                    return Err(ReadFailed);
+                }
+            };
+            match read_header(stream).await {
+                Ok(Some(x)) => break x,
+                Ok(None) => return Ok(self.mark_corrupt(hash)),
+                // `UnexpectedEof` is a truncated pack: it would end the same way again.
+                Err(e)
+                    if e.kind() != std::io::ErrorKind::UnexpectedEof && attempt + 1 < ATTEMPTS =>
+                {
+                    backoff(attempt).await;
+                    attempt += 1;
+                }
+                Err(e) => {
+                    warn!("cannot read pack {}: {}", entry.pack, redacted(&e));
+                    return Err(ReadFailed);
+                }
             }
         };
         if header.hash.as_deref() != Some(hash)

@@ -305,6 +305,12 @@ All backends go through one OpenDAL `Operator` (`services-ghac`, `services-s3`, 
   error or log line contains a URL. `CreateCacheEntry` `ok: false` (or HTTP 409) means the key
   exists: success. A `429` (or a blob `503`) is a storage error like any other: `vp` warns
   and exits 0.
+- Retries (Vite+ archives and packs): a request that fails with a `5xx` or a transport error (not
+  a timeout, `429` or blob `503`) is made at most 3 times, with a jittered pause of about 100 ms,
+  then 200 ms. Only repeatable requests: the URL lookup, Put Block, Put Block List, `Finalize`, the
+  blob GETs (only until bytes go to the client). `CreateCacheEntry` is never repeated for one
+  key (after a lost reply, "exists" would read as success); a pack upload whose reservation
+  failed that way is tried again under a new key, at most 3 keys.
 - Rate limits: 200 uploads/min, 1,500 downloads/min per repo. On `429`, pause all uploads for
   `Retry-After` seconds (default 60, at most 600; a pause is only ever extended), count `rate_limited`, keep
   serving reads. One warning is logged when the pause starts, not one per skipped upload.

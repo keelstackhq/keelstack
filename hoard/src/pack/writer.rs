@@ -31,6 +31,7 @@ use super::index::{Loc, MAX_ENTRIES, MAX_PACKS, MAX_UNUSED, PackIndex};
 use super::names::PackNames;
 use super::reader::PackReader;
 use crate::envelope::{Header, encode_header};
+use crate::gha_twirp::{ATTEMPTS, backoff};
 use crate::ratelimit::RateGate;
 use crate::redact::redacted;
 use crate::server::body::ExactLength;
@@ -605,6 +606,7 @@ async fn upload_pack(inner: &Arc<Inner>, pack: &SealedPack) {
         finish();
         return;
     };
+    let mut failed_reservations = 0;
     loop {
         loop {
             let wait = inner.gate.remaining_pause(std::time::Instant::now());
@@ -615,7 +617,7 @@ async fn upload_pack(inner: &Arc<Inner>, pack: &SealedPack) {
         }
         let n = inner.seq_pack.fetch_add(1, Ordering::Relaxed) + 1;
         let key = inner.names.pack_key(n);
-        match inner.backend.upload(&key, &pack.path).await {
+        match inner.backend.upload_new_key(&key, &pack.path).await {
             Ok(_) => {
                 stats.puts.fetch_add(items, Ordering::Relaxed);
                 stats.bytes_up.fetch_add(pack.bytes, Ordering::Relaxed);
@@ -633,14 +635,19 @@ async fn upload_pack(inner: &Arc<Inner>, pack: &SealedPack) {
                 pack.uploaded.store(true, Ordering::Relaxed);
                 finish();
             }
-            Err(PackError::RateLimited { retry_after }) => {
+            Err((PackError::RateLimited { retry_after }, _)) => {
                 stats.throttled.fetch_add(1, Ordering::Relaxed);
                 inner
                     .gate
                     .on_rate_limited(std::time::Instant::now(), inner.pause.or(retry_after));
                 continue;
             }
-            Err(e) => {
+            Err((_, true)) if failed_reservations + 1 < ATTEMPTS => {
+                backoff(failed_reservations).await;
+                failed_reservations += 1;
+                continue;
+            }
+            Err((e, _)) => {
                 warn!(error = %redacted(&e), "cannot upload a pack; {items} artifacts not cached");
                 stats.put_errors.fetch_add(items, Ordering::Relaxed);
                 finish();
