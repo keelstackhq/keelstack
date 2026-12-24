@@ -215,18 +215,22 @@ const COUNTED_FIX: &str =
 
 /// The verdict's PR; exit 3 when the verdict is for another head than the current one.
 pub(crate) fn current_pull(gh: &dyn Github, verdict: &Verdict) -> Result<Pull, BosunError> {
-    let n = verdict.pr;
+    pull_at(gh, verdict.pr, &verdict.head_sha)
+}
+
+/// PR `n`, exit 3 unless `head` is its head.
+pub(crate) fn pull_at(gh: &dyn Github, n: u64, head: &str) -> Result<Pull, BosunError> {
     let pull = gh.get_pull(n)?.ok_or_else(|| {
         BosunError::error(
             format!("PR #{n} does not exist"),
             "check the number in the verdict",
         )
     })?;
-    if pull.head_sha != verdict.head_sha {
+    if pull.head_sha != head {
         return Err(BosunError::conflict(
             format!(
-                "stale verdict for {}; PR #{n} is now at {}",
-                verdict.head_sha, pull.head_sha
+                "stale verdict for {head}; PR #{n} is now at {}",
+                pull.head_sha
             ),
             format!("review the new head: run `bosun review-pack {n}` again"),
         ));
@@ -618,9 +622,18 @@ pub(crate) fn record(
         verdict.summary()
     };
     let w = GateWriter::for_ctx(gh, &app.ctx);
-    w.post(&verdict.head_sha, CONTEXT, state, &description)?;
     let human = format!("Review verdict: {}.", verdict.summary());
-    w.add_record(n, &format!("{human}\n\n{}", bound_line(&record, applied)))?;
+    let line = format!("{human}\n\n{}", bound_line(&record, applied));
+    // A newer push cancels the review workflow at any point: its record comes first, so a cut run
+    // leaves no green status without one. (`risk-check` withdraws a failed `apply`.)
+    let ci = session == CI_SESSION;
+    if ci {
+        w.add_record(n, &line)?;
+    }
+    w.post(&verdict.head_sha, CONTEXT, state, &description)?;
+    if !ci {
+        w.add_record(n, &line)?;
+    }
 
     let target = if verdict.escalate_risk {
         Some(State::NeedsHuman)

@@ -460,18 +460,20 @@ fn review_runs_base_code_with_the_secret_and_skips_without_review_ci() {
             "review.yml must not run on {other}"
         );
     }
-    // One checkout, of the base commit, without a stored token.
+    // One checkout in each job that builds bosun, of the base commit, without a stored token.
     let refs: Vec<&str> = yaml
         .lines()
         .filter(|l| l.trim_start().starts_with("ref:"))
         .collect();
     assert_eq!(
-        refs,
-        ["          ref: ${{ github.event.pull_request.base.sha }}"],
+        refs, ["          ref: ${{ github.event.pull_request.base.sha }}"; 2],
         "{yaml}"
     );
-    assert_eq!(yaml.matches("actions/checkout@").count(), 1);
-    assert!(yaml.contains("persist-credentials: false"));
+    assert_eq!(yaml.matches("actions/checkout@").count(), 2);
+    assert_eq!(yaml.matches("persist-credentials: false").count(), 2);
+    // The head sha appears once: data for the record step, which compares it, never a ref.
+    let head = "          HEAD: ${{ github.event.pull_request.head.sha }}\n";
+    assert_eq!(yaml.matches(head).count(), 1, "{yaml}");
     for bad in [
         "head.sha",
         "head.ref",
@@ -482,48 +484,74 @@ fn review_runs_base_code_with_the_secret_and_skips_without_review_ci() {
         "git fetch",
     ] {
         // rust-cache's `save-if` names refs/heads/main, not a PR ref.
-        let text = yaml.replace("${{ github.ref == 'refs/heads/main' }}", "");
+        let text = yaml
+            .replace("${{ github.ref == 'refs/heads/main' }}", "")
+            .replace(head, "");
         assert!(!text.contains(bad), "review.yml mentions {bad}");
     }
     // With review CI on, non-draft, same-repo PRs by the repo's own people: exactly these.
-    let cond = &yaml[yaml.find("    if: >-\n").unwrap()..yaml.find("    environment:").unwrap()];
-    let terms: Vec<&str> = cond
-        .lines()
-        .skip(1)
-        .filter(|l| !l.trim_start().starts_with('#'))
-        .map(|l| l.trim().trim_end_matches(" &&"))
-        .collect();
-    assert_eq!(
-        terms,
-        [
-            "vars.BOSUN_REVIEW_CI == 'true'",
-            "github.event.pull_request.draft == false",
-            "github.event.pull_request.head.repo.full_name == github.repository",
-            "contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.pull_request.author_association)",
-        ],
-        "{cond}"
-    );
+    // On every job; `post` also runs after a failed review (a red gate), not after a cancel.
+    let (jobs, _) = jobs_of(&yaml);
+    let ids: Vec<&str> = jobs.iter().map(|(id, _)| id.as_str()).collect();
+    assert_eq!(ids, ["preflight", "review", "post"]);
+    for (id, job) in &jobs {
+        let cond = job[job.find("    if: >-\n").unwrap()..].lines().skip(1);
+        let mut terms: Vec<&str> = cond
+            .take_while(|l| l.starts_with("      "))
+            .map(|l| l.trim().trim_end_matches(" &&"))
+            .collect();
+        if id == "post" {
+            assert_eq!(
+                terms.drain(..2).collect::<Vec<_>>(),
+                ["!cancelled()", "needs.preflight.result == 'success'"]
+            );
+        }
+        assert_eq!(
+            terms,
+            [
+                "vars.BOSUN_REVIEW_CI == 'true'",
+                "github.event.pull_request.draft == false",
+                "github.event.pull_request.head.repo.full_name == github.repository",
+                "contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.pull_request.author_association)",
+            ],
+            "{id}"
+        );
+    }
     // The key lives in an environment limited to main.
-    assert!(yaml.contains("\n    environment: review\n"), "{yaml}");
-    assert_eq!(yaml.matches("permissions:").count(), 1);
-    let perms = &yaml[yaml.find("\npermissions:\n").unwrap()..yaml.find("\njobs:").unwrap()];
-    let granted: Vec<&str> = perms
-        .lines()
-        .skip(2)
-        .filter(|l| l.starts_with("  ") && !l.trim_start().starts_with('#'))
-        .collect();
+    assert!(jobs[1].1.contains("\n    environment: review\n"), "{yaml}");
+    // No job gets a scope by default; the review job writes only issues (the spend record).
+    assert!(yaml.contains("\npermissions: {}\n"), "{yaml}");
+    assert_eq!(yaml.matches("permissions:").count(), 4);
+    assert!(jobs[0].1.contains("    permissions: {}\n"));
+    let granted = |job: &str| -> Vec<String> {
+        let rest = &job[job.find("    permissions:\n").unwrap()..];
+        let lines = rest.lines().skip(1);
+        let scopes = lines.take_while(|l| l.starts_with("      "));
+        scopes.map(|l| l.trim().to_string()).collect()
+    };
     assert_eq!(
-        granted,
+        granted(&jobs[1].1),
         [
-            "  contents: read",
-            "  issues: write",
-            "  pull-requests: write",
-            "  statuses: write"
+            "checks: read",
+            "contents: read",
+            "issues: write",
+            "pull-requests: read",
+            "statuses: read"
         ]
     );
-    // The secret appears once, in the env of the step that runs review-ci.
-    assert_eq!(yaml.matches("secrets.").count(), 1, "{yaml}");
-    let step = &yaml[yaml.find("- name: bosun review-ci").unwrap()..];
+    assert_eq!(
+        granted(&jobs[2].1),
+        [
+            "contents: read",
+            "issues: write",
+            "pull-requests: write",
+            "statuses: write"
+        ]
+    );
+    // The key appears once, in the env of the step that runs review-ci.
+    assert_eq!(yaml.matches("secrets.ANTHROPIC").count(), 1, "{yaml}");
+    let step = &jobs[1].1[jobs[1].1.find("- name: bosun review-ci\n").unwrap()..];
+    let step = &step[..step.find("\n      - ").unwrap()];
     assert!(step.contains("ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}"));
     let scripts = run_scripts(&yaml);
     assert!(!scripts.is_empty());
@@ -532,14 +560,23 @@ fn review_runs_base_code_with_the_secret_and_skips_without_review_ci() {
     }
     // Without review CI the job does not run: no status at all, never a success; with it,
     // review-ci posts the status, and nothing else posts one.
-    let review = scripts
+    let review: Vec<&String> = scripts
         .iter()
-        .find(|s| s.contains("review-ci \"$PR\""))
-        .expect("a script runs review-ci");
+        .filter(|s| s.contains("review-ci \"$PR\""))
+        .collect();
+    assert_eq!(review.len(), 2, "one reviews, one records");
     for bad in ["statuses", "curl", "gh ", "verdict post", "verdict comment"] {
-        assert!(!review.contains(bad), "only review-ci posts: {bad}");
+        assert!(
+            !scripts.iter().any(|s| s.contains(bad)),
+            "only review-ci posts: {bad}"
+        );
     }
-    builds_bosun_from_the_checkout(&yaml);
+    // Both jobs build the same way (`the_build_step_fails_closed` runs the first).
+    for (_, job) in &jobs[1..] {
+        builds_bosun_from_the_checkout(job);
+    }
+    let build = |i: usize| run_scripts(build_step(&jobs[i].1)).remove(0);
+    assert_eq!(build(1), build(2));
 }
 
 fn ci_yaml() -> String {
@@ -1632,9 +1669,15 @@ fn app_job_problems(file: &str, id: &str, yaml: &str, job: &str) -> Vec<String> 
                 .map(str::trim)
                 .filter(|l| l.starts_with("permission-"))
                 .collect();
-            // The App writes check runs; in checks mode (spec §15 step 7) verdict.yml's `verdict`
-            // job's App also writes the verdict record comment, and no other job asks for more.
-            let allowed: &[&str] = if file == "verdict.yml" && id == "verdict" {
+            // The App writes check runs; in checks mode (spec §15 step 7) the App of verdict.yml's
+            // `verdict` and review.yml's `post` also writes the verdict record comment
+            // (`preflight` proves that token can be minted), and no other job asks for more.
+            let records = [
+                ("verdict.yml", "verdict"),
+                ("review.yml", "preflight"),
+                ("review.yml", "post"),
+            ];
+            let allowed: &[&str] = if records.contains(&(file, id)) {
                 &[
                     "permission-checks: write",
                     "permission-pull-requests: write",
@@ -1686,7 +1729,12 @@ fn the_gate_jobs_get_the_app_token_and_nothing_else_does() {
     ];
     // Root only (the channel's signer still runs a pinned release without `gate ci-ok`): the
     // job that posts the gate App's ci-ok for the CI signer (spec §8), before `sign`.
-    let root_only = [("signer.yml", "mirror")];
+    // And review mode b (spec §7), which the channel does not ship.
+    let root_only = [
+        ("signer.yml", "mirror"),
+        ("review.yml", "preflight"),
+        ("review.yml", "post"),
+    ];
     let mut problems = Vec::new();
     let mut found = Vec::new();
     for (path, yaml) in all_workflows() {
