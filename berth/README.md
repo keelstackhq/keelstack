@@ -106,7 +106,7 @@ host = "localhost"          # port = 5432, user = "..." (optional)
 
 [db]                        # compose: one compose project per task
 provider = "compose"
-services = ["db"]           # docker compose up --detach --wait; project = "<repo>-<h>-<task>" by default (<h> = 6 hex chars of the checkout path)
+services = ["db"]           # docker compose up --detach --wait; project = "<repo>-<h>-<task>" by default (<h> = 6 hex chars of the checkout path); your own `project` must contain {task}
 url = "postgres://postgres@localhost:{port.db}/app"   # optional
 ```
 

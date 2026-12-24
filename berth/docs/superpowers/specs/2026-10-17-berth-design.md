@@ -176,9 +176,11 @@ timeout_secs = 900              # [teardown] has the same keys; runs before remo
 the wrong provider (`template` sqlite/postgres, `path` sqlite, `name`/`host`/`port`/`user`
 postgres, `services`/`project` compose); sqlite without `template`; sqlite `template`/`path`
 empty, absolute or containing `..`; `env` not `""` or `[A-Z_][A-Z0-9_]*` or reserved; bad characters
-in `host`, `user`, a postgres `template` or `services`; `timeout_secs = 0`; `[env]` setting the
+in `host`, `user`, a postgres `template` or `services`; a `project` without `{task}` or
+`{task_snake}` (`down` removes the project's volumes, so tasks must not share one); `[env]` setting the
 `[db].env` variable (use `[db].url`), `COMPOSE_PROJECT_NAME` with compose (use `[db].project`) or
 `TURBO_API`/`TURBO_TOKEN`/`TURBO_TEAM` with `remote = "hoard"`; unknown `[cache]` keys or values.
+`timeout_secs` of `[setup]`, `[teardown]` and `[db]` must be 1 to 604800 (a week), else exit 3.
 
 No `[copy]` but a `.worktreeinclude` file → its patterns are used (confirm format at plan time).
 `.worktreeinclude` matches that git does not ignore are `skipped` (Claude Code behaviour); `[copy]`
@@ -373,7 +375,8 @@ the process dies, and the holder sidecar is overwritten by the next holder.
 - Candidates come from the main checkout only: `git ls-files --others -z` (ignored and untracked),
   matched against `[copy].include` globs. Directories are not copied; symlinks are refused (a link
   could point anywhere); files over `max_bytes` are refused.
-- Copy byte-for-byte (temp file + rename, mode kept, never via a string); an existing target file
+- Copy byte-for-byte (a new temp file with mode 0600 that is never an existing file or link, then the source's
+  mode, then link into place; never via a string); an existing target file
   is left alone (`skipped`).
 - Output names paths and counts only. Contents and hashes never reach stdout, stderr, `--json`,
   the manifest or logs. A test injects a canary value and asserts it appears nowhere (§13).
