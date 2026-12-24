@@ -137,7 +137,7 @@
    "kind": "secret",
    "key": "ANTHROPIC_API_KEY",
    "action": "ok",
-   "reason": "optional: only with BOSUN_REVIEW_CI = true",
+   "reason": "optional: turns CI review on",
    "source": "hoist.toml"
   },
   {

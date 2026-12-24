@@ -763,6 +763,8 @@ A wait of more than 60 s is not slept: the call fails at once and names the time
 `HOIST_MAX_SLEEP_MS` caps every sleep. When an attempt without a clear answer (transport error, 502, 503,
 504) is followed by a 4xx, the call fails with that 4xx but still counts as ambiguous (§8.3): the first
 attempt may have taken effect.
+Two such answers mean done: a 404 to the retried `DELETE` of a DNS record, a release asset, an environment
+policy or the crates.io publish token, and a 401 to the retried revoke of that token.
 
 ## 8. Auth and secrets
 

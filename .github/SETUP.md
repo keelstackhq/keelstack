@@ -39,7 +39,7 @@ Computer steps first, then phone steps. Typical first run:
 | phone | `npm-trust:<package>` | trusted publisher on every npm package: the bosun, splice, hoist, berth and keel launchers and their platform packages (workflow `release.yml`), the cargo-deny packages (workflow `cargo-deny-npm.yml`); environment `release` (https://www.npmjs.com/package/<package>/access). npm provenance needs a public repository |
 
 bosun's `[review] mode = "ci"` is set: `hoist secrets set ANTHROPIC_API_KEY` is the one step that turns
-review.yml on, for every PR push. Without the key a separate session reviews each PR. Off switch:
+review.yml on, for every PR push (it posts with the gate App, so without the App its job `preflight` is red). Without the key a separate session reviews each PR. Off switch:
 `gh variable set BOSUN_REVIEW_CI --repo keelstackhq/keelstack --body false`.
 
 ## Appendix: what `keel up` does

@@ -69,7 +69,7 @@ fn a_revoke_is_done_when_its_retry_finds_the_token_rejected() {
     let delete = "DELETE /api/v1/trusted_publishing/tokens";
     for (first, then, done) in [
         (503, 401, true),
-        (503, 403, true),
+        (503, 403, false),
         (503, 404, true),
         (403, 403, false),
         (401, 401, false),

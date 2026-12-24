@@ -89,14 +89,10 @@ pub struct CratesTokenGuard {
 impl CratesTokenGuard {
     fn send(http: &Http) -> Result<(), HoistError> {
         match http.delete(TOKENS) {
-            // The retry authenticates with the token that the first attempt revoked.
+            // The retry authenticates with the token that the first attempt revoked. A 403 can
+            // also be a rate limit or a block, so it stays an error: the token may be live.
             Err(HttpError::Unauthorized {
                 ambiguous: true, ..
-            })
-            | Err(HttpError::Rejected {
-                status: 403,
-                ambiguous: true,
-                ..
             }) => Ok(()),
             sent => Ok(sent.map(|_| ())?),
         }

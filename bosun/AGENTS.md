@@ -35,8 +35,8 @@ the one JSON object it prints (`ok`, `exit_code`, `data`, `error.fix`, `next`). 
    session, its subagents or its relay does not count, so there the reviewer session posts its own
    verdict with `bosun verdict comment --from -`. You get that review yourself, for the first head and
    again after every push, and never ask a person for it: while the `review` run of the head is
-   queued or running, wait for its verdict; when it is skipped (no API key), failed or posted no verdict (a diff over
-   `max_diff_bytes`), make the `create_session` call `bosun review-loop <pr>` returns, or, without that
+   queued or running, wait for its verdict; when it ended without one (no API key: its job `post` is
+   skipped; a failure; a diff over `max_diff_bytes`), make the `create_session` call `bosun review-loop <pr>` returns, or, without that
    tool, send its prompt to your coordinator, which starts the session. The reviewer reads the pack and
    returns the verdict JSON, listing every chunk number of the pack in `chunks_reviewed` (a
    missing one is refused). The reviewer's final message is only the verdict JSON and it writes no
