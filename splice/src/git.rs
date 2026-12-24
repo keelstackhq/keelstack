@@ -73,13 +73,23 @@ impl Git {
                 .args(["fetch", "--quiet", "--tags", "--prune", "origin"]);
             run(cmd, "fetch")?;
         } else {
-            if let Some(parent) = mirror.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
+            let parent = mirror.parent().unwrap_or_else(|| Path::new("."));
+            std::fs::create_dir_all(parent)?;
+            // Clone beside the mirror and rename: an interrupted or concurrent clone must never
+            // be read as a mirror. Dropping `work` removes whatever was not renamed away.
+            let work = tempfile::Builder::new()
+                .prefix(".splice-mirror-")
+                .tempdir_in(parent)?;
             let mut cmd = command();
             cmd.args(["clone", "--quiet", "--mirror", "--", url])
-                .arg(mirror);
+                .arg(work.path());
             run(cmd, "clone --mirror")?;
+            if let Err(e) = std::fs::rename(work.path(), mirror) {
+                // Lost the race: another process renamed its complete clone into place first.
+                if !mirror.join("HEAD").exists() {
+                    return Err(e.into());
+                }
+            }
         }
         Ok(())
     }

@@ -128,6 +128,8 @@ proxies and SSH config just work. Every call sets `-c core.autocrlf=false -c cor
   immutable extracted tree per commit at `trees/<sha256(url)[..16]>/<commit>/`, created with
   `git --git-dir <mirror> --work-tree <tmp> checkout <commit> -- .` using a temporary
   `GIT_INDEX_FILE`, then renamed into place. A present tree is reused with no network access.
+  A new mirror is cloned into a temporary sibling and renamed into place; a process that loses
+  that race uses the winner's mirror, so a partial clone is never read.
 - **Tracked channels** (`channel add --track BRANCH`, channels spec §3): `update --channel`
   resolves the branch head (tags ignored) and records `0.0.0+g<sha7>`. Tracked versions are never
   compared (semver orders build metadata as text): no downgrade check, and no migrations
