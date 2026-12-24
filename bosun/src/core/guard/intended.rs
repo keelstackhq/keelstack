@@ -74,7 +74,7 @@ fn parse_only(w: &[&str]) -> bool {
 /// a test keeps the hash in step with the file).
 pub const BUMP_SCRIPT: (&str, &str) = (
     "scripts/bump-version.sh",
-    "33ccc530cb28c89bf75a4b8458016f4716cb61c625955b87386c23068e08247a",
+    "8ace2152216d06c1bf8e9faa5195d5da4b6e3b74e0dd970d4580428473adac43",
 );
 
 /// Whether `text` is the pinned script of an allow (`bump-version`); other allows pin none.

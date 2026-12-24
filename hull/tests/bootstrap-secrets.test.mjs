@@ -57,7 +57,7 @@ test("the tools assertion fires in hull's ci workflow only, and ci.yml still ins
     "GITHUB_WORKFLOW is ci.yml's name",
   );
   assert.match(ci, /sops-v3\.13\.3/);
-  assert.match(ci, /age-v1\.3\.\d+/);
+  assert.match(ci, /age-v1\.4\.\d+/);
 });
 
 const keyOf = (s) => s.replace(/[^A-Za-z0-9]/g, "_");
