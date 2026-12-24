@@ -14,6 +14,51 @@ fn command() -> Command {
     cmd
 }
 
+/// Config pairs that keep a network git call from hanging: abort an HTTP transfer under 1 byte/s
+/// for 60 s (a server still packing sends keepalives), and never let ssh prompt. Each is added
+/// only where the user set nothing, in git config or the environment.
+fn network_defaults(
+    configured: impl Fn(&str) -> bool,
+    env: impl Fn(&str) -> bool,
+) -> Vec<&'static str> {
+    let mut out = Vec::new();
+    if !env("GIT_HTTP_LOW_SPEED_LIMIT") && !configured("http.lowSpeedLimit") {
+        out.push("http.lowSpeedLimit=1");
+    }
+    if !env("GIT_HTTP_LOW_SPEED_TIME") && !configured("http.lowSpeedTime") {
+        out.push("http.lowSpeedTime=60");
+    }
+    if !env("GIT_SSH_COMMAND") && !env("GIT_SSH") && !configured("core.sshCommand") {
+        out.push("core.sshCommand=ssh -o BatchMode=yes");
+    }
+    out
+}
+
+/// [`command`] for a call that talks to a remote, with `git_dir` when it has one.
+fn network_command(git_dir: Option<&Path>) -> Command {
+    let base = || {
+        let mut cmd = command();
+        if let Some(dir) = git_dir {
+            cmd.arg("--git-dir").arg(dir);
+        }
+        cmd
+    };
+    let defaults = network_defaults(
+        |key| {
+            base()
+                .args(["config", "--get", key])
+                .output()
+                .is_ok_and(|o| o.status.success())
+        },
+        |var| std::env::var_os(var).is_some(),
+    );
+    let mut cmd = base();
+    for pair in defaults {
+        cmd.args(["-c", pair]);
+    }
+    cmd
+}
+
 fn run(mut cmd: Command, what: &str) -> Result<Output, SpliceError> {
     let out = cmd.output().map_err(|e| {
         SpliceError::Env(format!(
@@ -40,7 +85,7 @@ impl Git {
     /// Tags of a remote as `(tag, sha)`, in git's order. The peeled sha (the commit) is
     /// preferred over an annotated tag object's sha.
     pub fn ls_remote_tags(url: &str) -> Result<Vec<(String, String)>, SpliceError> {
-        let mut cmd = command();
+        let mut cmd = network_command(None);
         cmd.args(["ls-remote", "--tags", "--", url]);
         let out = run(cmd, "ls-remote")?;
         let mut tags: Vec<(String, String)> = Vec::new();
@@ -67,10 +112,8 @@ impl Git {
     /// Create a bare mirror of `url` at `mirror`, or bring an existing one up to date.
     pub fn ensure_mirror(url: &str, mirror: &Path) -> Result<(), SpliceError> {
         if mirror.join("HEAD").exists() {
-            let mut cmd = command();
-            cmd.arg("--git-dir")
-                .arg(mirror)
-                .args(["fetch", "--quiet", "--tags", "--prune", "origin"]);
+            let mut cmd = network_command(Some(mirror));
+            cmd.args(["fetch", "--quiet", "--tags", "--prune", "origin"]);
             run(cmd, "fetch")?;
         } else {
             let parent = mirror.parent().unwrap_or_else(|| Path::new("."));
@@ -80,7 +123,7 @@ impl Git {
             let work = tempfile::Builder::new()
                 .prefix(".splice-mirror-")
                 .tempdir_in(parent)?;
-            let mut cmd = command();
+            let mut cmd = network_command(None);
             cmd.args(["clone", "--quiet", "--mirror", "--", url])
                 .arg(work.path());
             run(cmd, "clone --mirror")?;
@@ -292,5 +335,33 @@ impl Git {
             .args(paths);
         run(cmd, "commit")?;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn defaults(configured: &[&str], env: &[&str]) -> Vec<&'static str> {
+        network_defaults(|k| configured.contains(&k), |v| env.contains(&v))
+    }
+
+    const LIMIT: &str = "http.lowSpeedLimit=1";
+    const TIME: &str = "http.lowSpeedTime=60";
+    const SSH: &str = "core.sshCommand=ssh -o BatchMode=yes";
+
+    #[test]
+    fn network_defaults_apply_only_where_the_user_set_nothing() {
+        assert_eq!(defaults(&[], &[]), [LIMIT, TIME, SSH]);
+        assert_eq!(defaults(&["http.lowSpeedLimit"], &[]), [TIME, SSH]);
+        assert_eq!(defaults(&[], &["GIT_HTTP_LOW_SPEED_TIME"]), [LIMIT, SSH]);
+        assert_eq!(
+            defaults(&["http.lowSpeedTime"], &["GIT_HTTP_LOW_SPEED_LIMIT"]),
+            [SSH]
+        );
+        for var in ["GIT_SSH", "GIT_SSH_COMMAND"] {
+            assert_eq!(defaults(&[], &[var]), [LIMIT, TIME], "{var}");
+        }
+        assert_eq!(defaults(&["core.sshCommand"], &[]), [LIMIT, TIME]);
     }
 }

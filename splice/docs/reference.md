@@ -51,6 +51,11 @@ A git source URL must not carry a credential (exit 2): no userinfo on `https://`
 records the source, so a lock that already has one fails every command: remove it from `source`.
 `ssh://git@host/…` and `git@host:o/r` are fine. Use a git credential helper.
 
+Fetching never waits for input or forever: an HTTP transfer under 1 byte/s for 60 s is aborted and
+ssh runs with `-o BatchMode=yes` (load your key into an agent). Your own `http.lowSpeedLimit` /
+`http.lowSpeedTime` (or `GIT_HTTP_LOW_SPEED_*`) and `core.sshCommand` / `GIT_SSH_COMMAND` /
+`GIT_SSH` take precedence.
+
 **Untagged commits.** A repo rendered with `--ref <branch|sha>` records version `0.0.0+g<sha7>`.
 `splice update --ref <branch|sha>` moves it to a later commit; the target must be a git
 descendant of the locked commit (exit 2 otherwise, `--force` overrides). Without `--ref`, such a

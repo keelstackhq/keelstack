@@ -130,6 +130,10 @@ proxies and SSH config just work. Every call sets `-c core.autocrlf=false -c cor
   `GIT_INDEX_FILE`, then renamed into place. A present tree is reused with no network access.
   A new mirror is cloned into a temporary sibling and renamed into place; a process that loses
   that race uses the winner's mirror, so a partial clone is never read.
+- **No hanging on the network:** splice's `ls-remote`, `clone` and `fetch` abort an HTTP transfer
+  slower than 1 byte/s for 60 s (`http.lowSpeedLimit`, `http.lowSpeedTime`) and run ssh with
+  `-o BatchMode=yes`. Each applies only when unset: the two `http.*` keys in git config or
+  `GIT_HTTP_LOW_SPEED_LIMIT`/`_TIME`; `core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`.
 - **Tracked channels** (`channel add --track BRANCH`, channels spec §3): `update --channel`
   resolves the branch head (tags ignored) and records `0.0.0+g<sha7>`. Tracked versions are never
   compared (semver orders build metadata as text): no downgrade check, and no migrations
