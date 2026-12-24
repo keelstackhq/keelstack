@@ -91,7 +91,9 @@ fn entry_item(main: &Path, entry: &Entry, registered: &BTreeSet<PathBuf>) -> Ite
             format!("unregistered: not a worktree of this repo; run berth down {task}"),
         );
     }
-    let tree = match git::dirty(&entry.path) {
+    let dirty = git::dirty(&entry.path)
+        .and_then(|dirty| Ok(dirty || git::hidden_edit(&entry.path)?.is_some()));
+    let tree = match dirty {
         Ok(true) => "dirty",
         Ok(false) => "clean",
         Err(_) => "dirty ?",

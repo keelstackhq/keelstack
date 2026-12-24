@@ -385,3 +385,95 @@ fn a_worktree_without_its_git_file_is_not_judged_by_the_main_checkout() {
     assert!(item(&v, "a").1.contains(".git"), "{v}");
     assert!(dir.join("work.txt").exists());
 }
+
+/// `git update-index --skip-worktree` and `--assume-unchanged` hide edits from `git status`.
+#[test]
+fn edits_hidden_by_index_flags_are_kept() {
+    for flag in ["skip-worktree", "assume-unchanged"] {
+        let fx = world();
+        let dir = wt(&fx, "a");
+        let mark = format!("--{flag}");
+        git(&dir, &["update-index", &mark, ".gitignore"]);
+        let v = json(&berth(&fx, &["ls", "--json"]));
+        assert!(item(&v, "a").1.contains("clean"), "{v}");
+        write(&dir, ".gitignore", ".env\nmine\n");
+        let v = json(&berth(&fx, &["ls", "--json"]));
+        assert!(item(&v, "a").1.contains("dirty"), "{v}");
+        let out = berth(&fx, &["down", "a", "--json"]);
+        let v = json(&out);
+        assert_eq!(out.status.code(), Some(1), "{flag}: {v}");
+        let reason = item(&v, "a").1;
+        let undo = format!("git update-index --no-{flag} .gitignore");
+        assert!(reason.contains(&undo), "{reason}");
+        assert!(dir.join(".gitignore").exists());
+        // The way out: the same content as the index is no edit, flagged or not.
+        write(&dir, ".gitignore", ".env\n");
+        let out = berth(&fx, &["down", "a"]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    }
+}
+
+/// Paths `git hash-object --stdin-paths` needs quoted, and a file replaced by a directory.
+// Unix-only: Windows forbids these file names.
+#[cfg(unix)]
+#[test]
+fn hidden_edits_are_found_under_odd_names() {
+    let names = ["\"quoted\"", "new\nline", "back\\slash", "caf\u{e9}"];
+    for edited in names {
+        let fx = world();
+        let dir = wt(&fx, "a");
+        for name in names {
+            write(&dir, name, "x");
+            git(&dir, &["add", "--", name]);
+        }
+        git(&dir, &["commit", "-q", "-m", "names"]);
+        for name in names {
+            git(&dir, &["update-index", "--skip-worktree", "--", name]);
+        }
+        let dirty = || berth::git::hidden_edit(&dir).unwrap().is_some();
+        assert!(!dirty(), "{edited:?}");
+        write(&dir, edited, "y");
+        assert!(dirty(), "{edited:?}");
+        fs::remove_file(dir.join(edited)).unwrap();
+        assert!(!dirty(), "a missing file is no work");
+        write(&dir, &format!("{edited}/f"), "y");
+        assert!(dirty(), "{edited:?} as a directory");
+    }
+}
+
+/// Outside the cone every file is skip-worktree and absent: no work.
+#[test]
+fn a_sparse_checkout_is_clean() {
+    let fx = Fixture::new();
+    fx.config(&fx.repo, "", "");
+    write(&fx.repo, "in/a.txt", "a");
+    write(&fx.repo, "out/b.txt", "b");
+    git(&fx.repo, &["add", "in", "out"]);
+    git(&fx.repo, &["commit", "-q", "-m", "dirs"]);
+    up(&fx, "a");
+    git(
+        &wt(&fx, "a"),
+        &["sparse-checkout", "set", "--cone", "--sparse-index", "in"],
+    );
+    assert!(!wt(&fx, "a").join("out").exists());
+    let out = berth(&fx, &["down", "a"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+}
+
+/// "delete the directory" is only right for a `.git` that is gone; otherwise git knows better.
+#[test]
+fn an_unreadable_git_file_shows_the_error_of_git() {
+    let fx = world();
+    let dir = wt(&fx, "a");
+    let old = fs::read_to_string(dir.join(".git")).unwrap();
+    fs::write(dir.join(".git"), "gitdir: /nowhere/at/all\n").unwrap();
+    let out = berth(&fx, &["down", "a", "--json"]);
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(1), "{v}");
+    let reason = item(&v, "a").1;
+    assert!(reason.contains("/nowhere/at/all"), "{reason}");
+    assert!(!reason.contains("delete the directory"), "{reason}");
+    fs::write(dir.join(".git"), old).unwrap();
+    let out = berth(&fx, &["down", "a"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+}

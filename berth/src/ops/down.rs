@@ -85,14 +85,8 @@ impl Risk {
 /// uncommitted changes, or a HEAD no ref has. Of a missing directory git still knows the HEAD.
 pub(crate) fn work_at_risk(main: &Path, wt: &WorktreeInfo) -> Result<Option<Risk>, BerthError> {
     if wt.path.exists() {
-        if !git::is_toplevel(&wt.path)? {
-            return Ok(Some(Risk {
-                forcible: false,
-                ..Risk::new(
-                    format!("{} has no readable .git", wt.path.display()),
-                    "save what you need from it, delete the directory, then run berth down again",
-                )
-            }));
+        if let Some(risk) = unreadable(&wt.path) {
+            return Ok(Some(risk));
         }
         if let Some(name) = git::operation_in_progress(&wt.path)? {
             return Ok(Some(Risk::new(
@@ -103,8 +97,51 @@ pub(crate) fn work_at_risk(main: &Path, wt: &WorktreeInfo) -> Result<Option<Risk
         if git::dirty(&wt.path)? {
             return Ok(Some(Risk::new("uncommitted changes", "commit them")));
         }
+        if let Some(edit) = git::hidden_edit(&wt.path)? {
+            return Ok(Some(hidden(&edit)));
+        }
     }
     lost_head(main, wt)
+}
+
+/// A checkout git cannot judge, so nobody knows what is in it.
+fn unreadable(path: &Path) -> Option<Risk> {
+    let shown = path.display();
+    let (what, fix) = match std::fs::symlink_metadata(path.join(".git")) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => (
+            format!("{shown} has no .git"),
+            "save what you need from it, delete the directory, then run berth down again",
+        ),
+        _ => match git::is_toplevel(path) {
+            Ok(true) => return None,
+            Ok(false) => (
+                format!("git does not take {shown}/.git for a repository"),
+                "try git worktree repair in the main checkout, then run berth down again",
+            ),
+            Err(err) => (
+                format!(
+                    "git cannot read {shown}: {}",
+                    err.reason()
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                ),
+                "fix that, then run berth down again",
+            ),
+        },
+    };
+    Some(Risk {
+        forcible: false,
+        ..Risk::new(what, fix)
+    })
+}
+
+fn hidden(edit: &git::HiddenEdit) -> Risk {
+    let git::HiddenEdit { path, clear } = edit;
+    Risk::new(
+        format!("uncommitted changes that git status hides in {path}"),
+        format!("run git update-index {clear} {path} and commit them"),
+    )
 }
 
 /// `berth down --force <task>` with what it would discard: `--force` skips the work check.

@@ -421,12 +421,126 @@ pub fn dirty(wt: &Path) -> Result<bool, BerthError> {
     Ok(!run(wt, &args)?.is_empty())
 }
 
-/// Whether `dir` itself is the top of a readable checkout. False when its `.git` is gone, even
-/// inside another checkout, where git would answer for that one.
+/// A tracked file whose edits `git status` does not show, because of an index flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenEdit {
+    pub path: String,
+    /// The `git update-index` option that clears the flag.
+    pub clear: &'static str,
+}
+
+/// One entry of `git ls-files -v -s`: its tag (`S` skip-worktree, lower case assume-unchanged),
+/// mode, object id and path relative to the worktree.
+struct IndexEntry {
+    tag: u8,
+    mode: String,
+    oid: String,
+    path: Vec<u8>,
+}
+
+fn index_entries(wt: &Path) -> Result<Vec<IndexEntry>, BerthError> {
+    let raw = run(wt, &["ls-files", "-v", "-s", "-z"])?;
+    let mut out = Vec::new();
+    for line in raw.split(|b| *b == 0).filter(|l| !l.is_empty()) {
+        // `<tag> <mode> <oid> <stage>\t<path>`
+        let parsed = line.iter().position(|b| *b == b'\t').and_then(|tab| {
+            let head = text(&line[..tab]);
+            let mut head = head.split(' ');
+            Some(IndexEntry {
+                tag: *head.next()?.as_bytes().first()?,
+                mode: head.next()?.to_string(),
+                oid: head.next()?.to_string(),
+                path: line[tab + 1..].to_vec(),
+            })
+        });
+        out.push(parsed.ok_or_else(|| BerthError::Git {
+            args: "ls-files -v -s -z".into(),
+            stderr: format!("unexpected output `{}`", text(line)),
+        })?);
+    }
+    Ok(out)
+}
+
+/// The first file marked skip-worktree or assume-unchanged that differs from the index. A missing
+/// one is no edit: a sparse checkout marks every file it leaves out.
+pub fn hidden_edit(wt: &Path) -> Result<Option<HiddenEdit>, BerthError> {
+    let edit = |e: &IndexEntry| HiddenEdit {
+        path: String::from_utf8_lossy(&e.path).into_owned(),
+        clear: if e.tag.eq_ignore_ascii_case(&b'S') {
+            "--no-skip-worktree"
+        } else {
+            "--no-assume-unchanged"
+        },
+    };
+    let mut files = Vec::new();
+    let mut input = Vec::new();
+    for e in index_entries(wt)? {
+        if e.tag != b'S' && !e.tag.is_ascii_lowercase() {
+            continue;
+        }
+        let path = wt.join(path_from_git(&e.path)?);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if e.mode == "160000" {
+            if path.join(".git").exists()
+                && (text(&run(&path, &["rev-parse", "HEAD"])?) != e.oid || dirty(&path)?)
+            {
+                return Ok(Some(edit(&e)));
+            }
+        } else if meta.is_symlink() {
+            let target = fs::read_link(&path).map_err(|err| io_err(&path, err))?;
+            let args = [OsStr::new("hash-object"), OsStr::new("--stdin")];
+            let target = target.into_os_string().into_encoded_bytes();
+            let out = exec(wt, &args, Some(target))?;
+            if !out.status.success() {
+                return Err(failure(&args, &out));
+            }
+            if e.mode != "120000" || text(&out.stdout) != e.oid {
+                return Ok(Some(edit(&e)));
+            }
+        } else if meta.is_file() {
+            // C-quoted: git unquotes a line that starts with `"`, and a path may hold a newline.
+            input.push(b'"');
+            for b in &e.path {
+                match b {
+                    b'\n' => input.extend_from_slice(b"\\n"),
+                    b'"' | b'\\' => input.extend_from_slice(&[b'\\', *b]),
+                    _ => input.push(*b),
+                }
+            }
+            input.extend_from_slice(b"\"\n");
+            files.push(e);
+        } else {
+            return Ok(Some(edit(&e)));
+        }
+    }
+    if files.is_empty() {
+        return Ok(None);
+    }
+    // Applies the clean filters (line endings, LFS), like `git status` would.
+    let args = [OsStr::new("hash-object"), OsStr::new("--stdin-paths")];
+    let out = exec(wt, &args, Some(input))?;
+    if !out.status.success() {
+        return Err(failure(&args, &out));
+    }
+    let hashes = text(&out.stdout);
+    let mut hashes = hashes.lines();
+    Ok(files
+        .iter()
+        .find(|e| hashes.next() != Some(e.oid.as_str()))
+        .map(edit))
+}
+
+/// Whether `dir` itself is the top of a checkout; false inside another checkout, where git would
+/// answer for that one. An error is git's own reason why it cannot read `dir`.
 pub fn is_toplevel(dir: &Path) -> Result<bool, BerthError> {
     let args = [OsStr::new("rev-parse"), OsStr::new("--show-prefix")];
     let out = exec(dir, &args, None)?;
-    Ok(out.status.success() && text(&out.stdout).is_empty())
+    if !out.status.success() {
+        return Err(failure(&args, &out));
+    }
+    Ok(text(&out.stdout).is_empty())
 }
 
 /// The multi-step git operation `wt` is in the middle of, if any.

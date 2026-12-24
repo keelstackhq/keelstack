@@ -393,7 +393,7 @@ is kept. Also refused without `--force`: a rebase, `git am`, merge, cherry-pick,
 progress, and a HEAD that no branch, tag or other shared ref contains ("keep it with git branch
 <name> <sha>"), even when the worktree directory is gone, since git still records its HEAD. With
 `--force` such a HEAD is named on stderr. A directory whose `.git` is missing is refused: git
-cannot remove it. All of this is checked again after teardown (exit 3, the entry stays `removing`).
+cannot remove it; when git cannot read a `.git` that is there, the refusal shows git's error. All of this is checked again after teardown (exit 3, the entry stays `removing`).
 `--delete-branch` deletes it only if it is merged into `base` (else refused, exit 1). "Merged"
 means the branch is an ancestor of `base`, or, with git >= 2.38, `git merge-tree --write-tree
 <base> <branch>` succeeds and yields base's own tree, i.e. every change of the branch is already
@@ -430,8 +430,10 @@ by --force)").
 or database drop, but not work: everything plain `down` refuses for the sake of work is refused
 here too, and git never gets `--force`. Under the repo lock it first checks that the entry is still broken; if another berth
 repaired it meanwhile it is refused. Only the user's own `--force` deletes work.
-"Uncommitted" ignores `status.showUntrackedFiles` and `diff.ignoreSubmodules`, and is checked
-again after teardown.
+"Uncommitted" ignores `status.showUntrackedFiles` and `diff.ignoreSubmodules`, includes edits to
+files marked skip-worktree or assume-unchanged (compared with the index by content; a missing one,
+as in a sparse checkout, is no edit), and is checked again after teardown. `ls` shows such a
+worktree as dirty.
 
 **gc** `[--dry-run] [--delete-branch]`: removes finished tasks, each exactly as `berth down <task>`
 (same locks, refusals, teardown and database drop; never `--force`; `--delete-branch` is passed
