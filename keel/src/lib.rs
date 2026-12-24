@@ -272,6 +272,11 @@ pub fn run_with(
                 "`keel preflight` has its own report: call keel::preflight_gate".into(),
             ));
         }
+        Command::Completions { .. } => {
+            return Err(KeelError::Usage(
+                "`keel completions` only prints a script: call keel::cli::completions".into(),
+            ));
+        }
         Command::Owner(_) => {
             return Err(KeelError::Usage(
                 "`keel owner` runs bosun directly: call keel::run_owner".into(),

@@ -40,8 +40,11 @@ keel [-C DIR] [--json] [-v] up     [--repo OWNER/NAME] [--template rust|ts|SOURC
 keel [-C DIR] [--json] [-v] plan   (same flags as up; writes nothing)
 keel [-C DIR] [--json] [-v] doctor
 keel [-C DIR] [--json] [-v] preflight
+keel [--json] completions bash|zsh|fish|elvish|powershell
 ```
 
+- `completions SHELL`: print the shell completion script to stdout, exit 0; reads and writes nothing
+  else. With `--json`: `{version, command:"completions", ok, exit_code, text}`.
 - `-C DIR`: the repo checkout (default `.`).
 - `--repo`, `--template`, `--pieces`, `--plan`: written to `keel.toml` on the first run. Later runs
   read `keel.toml`; a flag that disagrees with it is a usage error (exit 2, names the key).

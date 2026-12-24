@@ -29,6 +29,7 @@ Node 24+ (checked in preflight).
 - `keel owner [--dry-run] [-- ARGS]`: the owner's one command; runs `bosun owner setup` (inherited stdio, bosun's exit code; exit 3 if bosun is missing).
 - `keel preflight`: read-only checks (token scopes, admin, plan and visibility, legacy sources, tools, drift); exit 5 on a block, with the choices. It also runs first in `up`, `plan` and `migrate`.
 - `keel migrate`: move an existing repo to a keelstack release in one step (below).
+- `keel completions <bash|zsh|fish|elvish|powershell>`: print the shell completion script (e.g. `keel completions bash > ~/.local/share/bash-completion/completions/keel`).
 
 Global flags: `-C DIR` (checkout, default `.`), `--json`, `-v`. `up` and `plan` also take
 `--repo`, `--template rust|ts|SOURCE`, `--template-ref REF`, `--pieces ID[:NAME],...`, `--plan FILE`, `--wait SECS`,
