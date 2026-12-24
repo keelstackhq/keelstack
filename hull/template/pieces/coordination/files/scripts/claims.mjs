@@ -74,7 +74,7 @@ export function parseMessage(message) {
     agent: field("Claim-Agent") ?? "unknown",
     issues: parseIssues(field("Claim-Issues")),
     paths: parsePaths(field("Claim-Paths")),
-    ends: field("Claim-Ends")?.match(/\b[0-9a-f]{40,64}\b/g) ?? [],
+    ends: endsOf(message),
     release: released === undefined ? null : WHOLE.has(released) ? released : parseIssues(released),
   };
 }
@@ -89,6 +89,12 @@ export function formatMessage({ agent, branch, issues = [], paths = [], ends = [
 }
 
 const numbers = (list) => list.map((n) => `#${n}`).join(" ");
+
+/** The claims a message ends. A squash commit carries the messages of several claims. */
+const endsOf = (message) =>
+  [...message.matchAll(/^Claim-Ends:(.*)$/gm)].flatMap(
+    (m) => m[1].match(/\b[0-9a-f]{40,64}\b/g) ?? [],
+  );
 
 /** The issues a PR body closes. */
 export const closedBy = (body) =>
@@ -140,14 +146,13 @@ function unbroken(at, activity, prAt, now, ttl) {
  * The live claims, oldest first, and the expired ones.
  * branches: [{ name, commits: [{ sha, at, message }], activity: [time of each commit] }], commits parents first
  * (a claim and its release can share a second); prs: open ones [{ number, branch, at, body }]. An open PR
- * keeps the claims of its branch alive, and counts even when its author never claimed.
+ * keeps the claims of its branch alive, and counts even when its author never claimed. ends: claims (sha) that
+ * a takeover ended, also one whose own branch is gone by now.
  */
-export function sortClaims({ branches, prs, now, ttl = TTL_MS }) {
+export function sortClaims({ branches, prs, now, ttl = TTL_MS, ends = [] }) {
   const prAt = new Map(prs.map((p) => [p.branch, p.at]));
   // Commit times cannot show a late push: a claim that somebody took over stays ended by their commit.
-  const ended = new Set(
-    branches.flatMap((b) => b.commits.flatMap((c) => parseMessage(c.message)?.ends ?? [])),
-  );
+  const ended = new Set(ends);
   const claims = [];
   const expired = [];
   for (const b of branches)
@@ -209,7 +214,10 @@ function repoName() {
   return /github\.com[/:]([^/\s]+\/[^/\s]+?)(?:\.git)?\/?$/.exec(url)?.[1] ?? null;
 }
 
-/** Open PRs, or null when GitHub cannot be read (the claims on branches still count). */
+/**
+ * Open PRs of this repo's own branches, or null when GitHub cannot be read (the claims on branches still count).
+ * Anybody can open a PR from a fork, so those reserve nothing.
+ */
 function openPrs() {
   const repo = repoName();
   if (!repo) return null;
@@ -221,13 +229,16 @@ function openPrs() {
     });
     if (r.status !== 0) return null;
     const rows = JSON.parse(r.stdout);
-    for (const p of rows)
+    for (const p of rows) {
+      // The base names this repo also after a rename; a deleted fork has no head repo.
+      if (p.head.repo?.full_name !== p.base.repo.full_name) continue;
       all.push({
         number: p.number,
         branch: p.head.ref,
         at: Date.parse(p.created_at),
         body: p.body,
       });
+    }
     if (rows.length < 100) return all;
   }
 }
@@ -254,12 +265,13 @@ function readAreas(root, name) {
   }
 }
 
-/** The default branch of origin. Many cloud checkouts have no origin/HEAD, so then origin is asked. */
+/** The default branch of origin. The local origin/HEAD is missing or old in many checkouts, so origin is asked. */
 function defaultBranch() {
-  const head = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { soft: true });
-  if (head) return head.trim().replace(/^origin\//, "");
   const remote = git(["ls-remote", "--symref", "origin", "HEAD"], { soft: true }) ?? "";
-  return /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(remote)?.[1] ?? "main";
+  const asked = /^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(remote)?.[1];
+  if (asked) return asked;
+  const head = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { soft: true });
+  return head?.trim().replace(/^origin\//, "") ?? "main";
 }
 
 /**
@@ -267,8 +279,7 @@ function defaultBranch() {
  * origin decides: the integration branches that the default branch names, or the default branch itself when
  * they have no file. Branches that only the copy here names add their areas, they never hide one.
  */
-function readProject(root) {
-  const main = defaultBranch();
+function readProject(root, main) {
   const here = readAreas(root);
   const onMain = readAreas(root, main);
   /** The versions on these branches and on every branch those name, by branch. */
@@ -285,6 +296,8 @@ function readProject(root) {
     return found;
   };
   let deciding = follow(onMain?.integration ?? []);
+  // The default branch is always shared; when it lists itself, its older areas still do not count.
+  deciding.delete(main);
   if (!deciding.size && onMain) deciding.set(main, onMain);
   for (const [name, version] of follow(here?.integration ?? []))
     if (name !== main) deciding.set(name, version);
@@ -307,14 +320,14 @@ function readProject(root) {
   };
 }
 
-/** The claim commits of a range, parents first. */
-const claimLog = (range) =>
+/** The commits of a range that have this claim line, parents first. */
+const claimLog = (range, line = "Claim-Branch") =>
   git([
     ...LOG,
     "--topo-order",
     "--reverse",
     "--basic-regexp",
-    "--grep=^Claim-Branch: ",
+    `--grep=^${line}: `,
     "--format=%H%x1f%ct%x1f%B%x1e",
     ...range,
   ])
@@ -323,13 +336,14 @@ const claimLog = (range) =>
     .filter((r) => r.length === 3)
     .map(([sha, at, message]) => ({ sha, at: Number(at) * 1000, message }));
 
-/** Fetches, then reads the claims of every branch that have not reached main. */
+/** Fetches, then reads the claims of every branch that have not reached the default branch. */
 function load(root) {
   git(["fetch", "--quiet", "--prune", "origin", "+refs/heads/*:refs/remotes/origin/*"]);
   const names = new Set(
     git(["for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin"]).trim().split("\n"),
   );
-  const range = names.has("main") ? ["--not", "refs/remotes/origin/main"] : [];
+  const main = defaultBranch();
+  const range = names.has(main) ? ["--not", `refs/remotes/origin/${main}`] : [];
   const claiming = new Set(
     claimLog(["--remotes=origin", ...range])
       .map((c) => parseMessage(c.message)?.branch)
@@ -351,14 +365,17 @@ function load(root) {
   if (prs === null)
     console.error("warning: open PRs could not be read; claims that look expired are shown too");
   return {
+    prsRead: prs !== null,
     // Without the PRs nobody can tell whether an old claim still counts, so it does.
     ...sortClaims({
       branches,
       prs: prs ?? [],
       now: Date.now(),
       ttl: prs === null ? Infinity : TTL_MS,
+      // Everywhere: the branch of a takeover may be merged and deleted by now.
+      ends: claimLog(["--remotes=origin"], "Claim-Ends").flatMap((c) => endsOf(c.message)),
     }),
-    ...readProject(root),
+    ...readProject(root, main),
   };
 }
 
@@ -373,6 +390,9 @@ function report(found) {
   for (const c of found) console.log(`taken: ${describe(c)}`);
   return 1;
 }
+
+const unknown = (issues) =>
+  `cannot tell whether ${numbers(issues)} is taken by an open PR: no claim on a branch holds it, look at the PRs`;
 
 const STILL_LIVE = "your claim is still live; update the branch and run release";
 
@@ -433,9 +453,10 @@ function main(argv) {
     }
     case "check": {
       if (!want.issues.length && !want.paths.length) throw new Error("name --issues or --paths");
-      const { claims, areas } = load(root);
+      const { claims, areas, prsRead } = load(root);
       const found = conflicts(want, claims, areas);
       if (found.length) return report(found);
+      if (!prsRead && want.issues.length) throw new Error(unknown(want.issues));
       console.log("free");
       return 0;
     }
@@ -448,6 +469,8 @@ function main(argv) {
         throw new Error(`claim on your own work branch, not on ${branch || "a detached HEAD"}`);
       const found = conflicts(want, before.claims, before.areas);
       if (found.length) return report(found);
+      // Not every agent has gh, so this one may still claim, but it is told.
+      if (!before.prsRead && want.issues.length) console.error(`warning: ${unknown(want.issues)}`);
       const started = Date.now();
       // Their owner may still push later work: this claim says that theirs were over.
       const ends = conflicts(want, before.expired).map((c) => c.sha);

@@ -145,7 +145,7 @@ test("release.yml: every job has a timeout", async () => {
     detect: 15,
     advisories: 15,
     build: 30,
-    publish: 20,
+    publish: 45,
     prepare: 15,
   };
   assert.deepEqual(Object.keys(wf.jobs).sort(), Object.keys(want).sort());

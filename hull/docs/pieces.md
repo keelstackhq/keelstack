@@ -32,6 +32,7 @@ Files (shared):
 Files (seed):
 
 - `src/**`
+- `public/**`
 - `CLAUDE.md`
 
 Merge strategies:
@@ -409,6 +410,7 @@ Files (shared):
 Files (seed):
 
 - `src/**`
+- `public/**`
 - `index.html`
 - `CLAUDE.md`
 

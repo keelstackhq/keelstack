@@ -81,7 +81,17 @@ test("every step after detect is guarded by the deploy output", () => {
 });
 
 test("job env carries the PR number and the turbo scm range only", () => {
-  assert.deepEqual(Object.keys(job.env).sort(), ["PR_NUMBER", "TURBO_SCM_BASE", "TURBO_SCM_HEAD"]);
+  assert.deepEqual(Object.keys(job.env).sort(), [
+    "GIT_CONFIG_COUNT",
+    "GIT_CONFIG_KEY_0",
+    "GIT_CONFIG_VALUE_0",
+    "PR_NUMBER",
+    "TURBO_SCM_BASE",
+    "TURBO_SCM_HEAD",
+  ]);
+  // blobless clone without a stored token: rename detection must not fetch blobs
+  assert.equal(job.env.GIT_CONFIG_KEY_0, "diff.renames");
+  assert.equal(job.env.GIT_CONFIG_VALUE_0, false);
   assert.equal(job.env.PR_NUMBER, "${{ github.event.pull_request.number }}");
   assert.match(job.env.TURBO_SCM_BASE, /pull_request\.base\.sha/);
   assert.match(job.env.TURBO_SCM_HEAD, /github\.sha/);
@@ -228,7 +238,7 @@ test("preview-deploy without secrets: Cloudflare secrets from environment previe
 
 test("preview-deploy with secrets: hoist secrets action, SHA-pinned, env preview, explicit keys", () => {
   const d = stepsOf(withSecrets).at(-1);
-  assert.match(d.uses, /^keelstackhq\/hoist\/secrets@[0-9a-f]{40}$/);
+  assert.match(d.uses, /^keelstackhq\/keelstack\/hoist\/secrets@[0-9a-f]{40}$/);
   assert.equal(d.with.env, "preview");
   assert.equal(d.with.keys, "CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID");
   assert.equal(d.with.run, "node .github/scripts/preview.mjs deploy");
@@ -242,7 +252,7 @@ test("preview-deploy with secrets: hoist secrets action, SHA-pinned, env preview
   assert.equal(withSecrets.jobs.deploy.environment, "preview");
   assert.doesNotMatch(JSON.stringify(withSecrets), /secrets\.CLOUDFLARE/);
   const src = SECRETS_SRC.split("\n").find((l) => l.includes("hoist/secrets@"));
-  assert.match(src, /@85cb17573f8a835a577bce1fdaa653ffca5723b1 # v0\.5\.0$/);
+  assert.match(src, /@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4 # v0\.30\.0$/);
 });
 
 test("deployable pieces document previews, not a one-time first deploy", async () => {

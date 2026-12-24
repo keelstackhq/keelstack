@@ -19,7 +19,7 @@ function checkJob(job, idVar, keyName, perms) {
   const raw = readFileSync(path(job.__file), "utf8");
   assert.match(
     raw,
-    /uses: actions\/create-github-app-token@[0-9a-f]{40} # v3\.4\.0/,
+    /uses: actions\/create-github-app-token@[0-9a-f]{40} # v3\.5\.0/,
     "SHA-pinned with version comment",
   );
   assert.equal(steps[i].if, `vars.${idVar} != ''`);
@@ -116,7 +116,7 @@ test("release.yml prepare: App token step pinned and gated, precedence app > PAT
   for (const f of [SPLICE, RUST_SPLICE, TS_SPLICE])
     assert.match(
       readFileSync(path(f), "utf8"),
-      /uses: keelstackhq\/keelstack\/splice\/action@5816246c9d0166474424c9a877c7762ba15b7f4b # v0\.25\.0\n/,
+      /uses: keelstackhq\/keelstack\/splice\/action@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4 # v0\.30\.0\n/,
       f,
     );
   assert.ok(raw.includes("--ignore-scripts"));

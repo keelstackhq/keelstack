@@ -1,0 +1,8 @@
+# Security headers for the static assets (Cloudflare reads this file from the build output).
+# A starter policy: widen a source (connect-src for an API on another origin, img-src, font-src)
+# when the browser console reports a block.
+# Astro inlines its island bootstrap scripts, hence 'unsafe-inline' in script-src.
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy: default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'

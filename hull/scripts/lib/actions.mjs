@@ -140,7 +140,7 @@ export async function allUses() {
   return out;
 }
 
-export const HOIST_EXEMPT = /^keelstackhq\/hoist\/secrets@0{40}$/;
+export const HOIST_EXEMPT = /^keelstackhq\/(keelstack\/)?hoist\/secrets@0{40}$/;
 
 /**
  * Workflow/action sources (relative to the repo root) that no combo in `combos` renders from its

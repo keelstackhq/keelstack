@@ -9,7 +9,8 @@ declare module "node:fs" {
     options: { withFileTypes: true },
   ): { name: string; isDirectory(): boolean }[];
   export function readFileSync(file: URL | string, encoding: "utf8"): string;
-  export function readFileSync(file: URL): Uint8Array;
+  export function readFileSync(file: URL | string): Uint8Array;
+  export function globSync(pattern: string, options: { cwd: string }): string[];
   export function existsSync(file: URL | string): boolean;
   export function mkdtempSync(prefix: string): string;
   export function mkdirSync(dir: string, options?: { recursive?: boolean }): void;
@@ -31,7 +32,7 @@ declare module "node:url" {
   export function fileURLToPath(url: string | URL): string;
 }
 declare module "node:child_process" {
-  type Options = { stdio?: "pipe"; cwd?: string };
+  type Options = { stdio?: "pipe"; cwd?: string; env?: Record<string, string | undefined> };
   export function execFileSync(
     file: string,
     args: string[],
@@ -40,15 +41,18 @@ declare module "node:child_process" {
   export function execFileSync(file: string, args: string[], options?: Options): Uint8Array;
 }
 
+// Minimal typing for the build setup's environment.
+declare const process: { env: Record<string, string | undefined> };
+
 // Minimal typing for the budget test's gzip size.
 declare module "node:zlib" {
   export function gzipSync(data: Uint8Array, options?: { level?: number }): Uint8Array;
 }
 
-// Minimal typing for the start-checklist test's sha256.
+// Minimal typing for the sha256 of the start-checklist and headers tests.
 declare module "node:crypto" {
   export function createHash(algorithm: "sha256"): {
-    update(data: string): { digest(encoding: "hex"): string };
+    update(data: string): { digest(encoding: "hex" | "base64"): string };
   };
 }
 

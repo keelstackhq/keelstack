@@ -2,11 +2,13 @@
 
 use std::net::SocketAddr;
 use std::path::PathBuf;
+use std::time::Duration;
 
 use crate::app::OriginLock;
 use tracing_subscriber::filter::LevelFilter;
 
 const DEFAULT_PORT: u16 = 8080;
+const DEFAULT_TIMEOUT_SECS: u64 = 30;
 
 /// Settings read from the environment.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -20,6 +22,8 @@ pub struct Config {
     pub static_dir: Option<PathBuf>,
     /// Origin lock (`ORIGIN_LOCK_HEADER` + `ORIGIN_LOCK_VALUE`, both or neither; unset: off).
     pub origin_lock: Option<OriginLock>,
+    /// Time limit per request (`REQUEST_TIMEOUT_SECS`, default 30).
+    pub request_timeout: Duration,
 {% if "postgres" in pieces %}    /// Postgres connection URL (`DATABASE_URL`, required by the database commands).
     pub database_url: Option<String>,
 {% endif %}}
@@ -59,7 +63,14 @@ impl Config {
                 return Err("set ORIGIN_LOCK_HEADER and ORIGIN_LOCK_VALUE together".to_owned());
             }
         };
+        let request_timeout = match lookup("REQUEST_TIMEOUT_SECS") {
+            None => DEFAULT_TIMEOUT_SECS,
+            Some(v) => v.parse().ok().filter(|s| *s > 0).ok_or_else(|| {
+                format!("REQUEST_TIMEOUT_SECS must be a whole number above 0, got {v:?}")
+            })?,
+        };
         Ok(Self {
+            request_timeout: Duration::from_secs(request_timeout),
             port,
             origin_lock,
             log_level,
@@ -110,6 +121,17 @@ mod tests {
         assert_eq!(config.port, 9090);
         assert_eq!(config.log_level, LevelFilter::DEBUG);
         assert_eq!(config.static_dir, Some("/srv/web".into()));
+    }
+
+    #[test]
+    fn the_request_timeout_has_a_default_and_an_override() {
+        let none = Config::from_lookup(|_| None).unwrap();
+        assert_eq!(none.request_timeout.as_secs(), 30);
+        let set = |v: &'static str| {
+            Config::from_lookup(move |k| (k == "REQUEST_TIMEOUT_SECS").then(|| v.to_owned()))
+        };
+        assert_eq!(set("5").unwrap().request_timeout.as_secs(), 5);
+        assert!(set("0").unwrap_err().contains("REQUEST_TIMEOUT_SECS"));
     }
 
     #[test]
