@@ -146,6 +146,45 @@ fn failure_stops_rolls_back_and_exits_1() {
     assert!(!c.contains("big"), "{c}");
 }
 
+/// The commands run in their own process group, so hoist has to pass Ctrl-C and CI
+/// cancellation on to them.
+#[test]
+#[cfg(unix)]
+fn a_signal_to_hoist_also_kills_the_running_command() {
+    let d = setup(&[("try", "trial", "http://127.0.0.1:9/".into())]);
+    common::write_script(
+        &d.path().join("dep"),
+        b"#!/bin/sh\n(sleep 1; touch survived) &\ntouch started\nwait\n",
+        0o755,
+    );
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_hoist"))
+        .env_clear()
+        .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+        .arg("-C")
+        .arg(d.path())
+        .args(["fleet", "rollout", "--digest", D])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pause = std::time::Duration::from_millis(20);
+    for _ in 0..500 {
+        if d.path().join("started").exists() {
+            break;
+        }
+        std::thread::sleep(pause);
+    }
+    assert!(d.path().join("started").exists(), "deploy never started");
+    let sent = std::process::Command::new("kill")
+        .args(["-INT", &child.id().to_string()])
+        .status()
+        .unwrap();
+    assert!(sent.success());
+    assert!(!child.wait().unwrap().success());
+    std::thread::sleep(std::time::Duration::from_millis(1300));
+    assert!(!d.path().join("survived").exists(), "grandchild lived on");
+}
+
 #[test]
 fn schema_errors_exit_3() {
     let d = tempfile::tempdir().unwrap();

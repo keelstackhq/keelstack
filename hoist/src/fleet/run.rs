@@ -4,32 +4,175 @@ use super::model::{CellsFile, FILE, valid_digest};
 use super::rollout::{self, Host, Opts, Output, State};
 use crate::error::HoistError;
 use crate::report::{Action, Item, Report, Verify};
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use std::process::{Child, Command, Stdio};
+use std::sync::{Arc, Mutex};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+const POLL: Duration = Duration::from_millis(20);
+/// How long output is still read after the command ended: a child of it may keep the pipe open.
+const DRAIN: Duration = Duration::from_secs(1);
+
+/// One pipe, read on its own thread so hoist never blocks on it.
+struct Pipe {
+    text: Arc<Mutex<Vec<u8>>>,
+    reader: JoinHandle<()>,
+}
+
+impl Pipe {
+    fn read(from: Option<impl Read + Send + 'static>) -> Pipe {
+        let text = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&text);
+        let reader = std::thread::spawn(move || {
+            let Some(mut from) = from else { return };
+            let mut buf = [0; 8192];
+            while let Ok(n @ 1..) = from.read(&mut buf) {
+                sink.lock()
+                    .expect("no panic holds it")
+                    .extend_from_slice(&buf[..n]);
+            }
+        });
+        Pipe { text, reader }
+    }
+
+    fn take(self, until: Instant) -> String {
+        while !self.reader.is_finished() && Instant::now() < until {
+            std::thread::sleep(POLL);
+        }
+        String::from_utf8_lossy(&self.text.lock().expect("no panic holds it")).into_owned()
+    }
+}
+
+/// The command leads its own process group, so the deadline reaches everything it started.
+#[cfg(unix)]
+fn own_group(cmd: &mut Command) {
+    std::os::unix::process::CommandExt::process_group(cmd, 0);
+}
+#[cfg(not(unix))]
+fn own_group(_: &mut Command) {}
+
+#[cfg(unix)]
+fn kill_group(child: &mut Child) {
+    use rustix::process::{Pid, Signal, kill_process_group};
+    // An error means the group is already gone.
+    let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
+}
+#[cfg(not(unix))]
+fn kill_group(child: &mut Child) {
+    let _ = child.kill();
+}
+
+/// Ctrl-C and CI cancellation no longer reach a command in its own group: while one runs,
+/// hoist passes SIGINT and SIGTERM on, kills what is left and then ends as the signal would.
+#[cfg(unix)]
+mod signals {
+    use super::{Child, Duration, Instant, POLL, kill_group};
+    use rustix::process::{Pid, Signal, kill_process_group};
+    use signal_hook::consts::{SIGINT, SIGTERM};
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::{Arc, LazyLock};
+
+    const GRACE: Duration = Duration::from_secs(5);
+
+    struct Flags {
+        /// No command runs: a signal ends hoist at once.
+        idle: Arc<AtomicBool>,
+        got: Arc<AtomicUsize>,
+    }
+
+    static FLAGS: LazyLock<Flags> = LazyLock::new(|| {
+        let idle = Arc::new(AtomicBool::new(true));
+        let got = Arc::new(AtomicUsize::new(0));
+        for sig in [SIGINT, SIGTERM] {
+            // Registration fails only for signals that cannot be caught.
+            let _ = signal_hook::flag::register_conditional_default(sig, Arc::clone(&idle));
+            let _ = signal_hook::flag::register_usize(sig, Arc::clone(&got), sig as usize);
+        }
+        Flags { idle, got }
+    });
+
+    pub fn watch() {
+        FLAGS.idle.store(false, Ordering::SeqCst);
+    }
+
+    pub fn unwatch(child: &mut Child) {
+        FLAGS.idle.store(true, Ordering::SeqCst);
+        pass_on(child);
+    }
+
+    /// Returns only when no signal arrived.
+    pub fn pass_on(child: &mut Child) {
+        let sig = FLAGS.got.load(Ordering::SeqCst) as i32;
+        let signal = match sig {
+            SIGINT => Signal::INT,
+            SIGTERM => Signal::TERM,
+            _ => return,
+        };
+        let _ = kill_process_group(Pid::from_child(child), signal);
+        let sent = Instant::now();
+        while matches!(child.try_wait(), Ok(None)) && sent.elapsed() < GRACE {
+            std::thread::sleep(POLL);
+        }
+        kill_group(child);
+        let _ = signal_hook::low_level::emulate_default_handler(sig);
+        std::process::exit(128 + sig);
+    }
+}
+#[cfg(not(unix))]
+mod signals {
+    pub fn watch() {}
+    pub fn unwatch(_: &mut super::Child) {}
+    pub fn pass_on(_: &mut super::Child) {}
+}
 
 /// Subprocesses with the caller's environment (deploys run under `sops exec-env`, D-032);
 /// stdin closed. Health GETs are anonymous.
 pub struct SystemHost;
 
 impl Host for SystemHost {
-    fn run(&self, argv: &[String], dir: &Path) -> Result<Output, String> {
-        let out = std::process::Command::new(&argv[0])
-            .args(&argv[1..])
+    fn run(&self, argv: &[String], dir: &Path, deadline: Duration) -> Result<Output, String> {
+        let failed = |e: std::io::Error| format!("cannot run `{}`: {}", argv[0], e.kind());
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..])
             .current_dir(dir)
             .stdin(Stdio::null())
-            .output()
-            .map_err(|e| format!("cannot run `{}`: {}", argv[0], e.kind()))?;
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        own_group(&mut cmd);
+        signals::watch();
+        let mut child = cmd.spawn().map_err(failed)?;
+        let stdout = Pipe::read(child.stdout.take());
+        let stderr = Pipe::read(child.stderr.take());
+        let started = Instant::now();
+        let mut timed_out = None;
+        let status = loop {
+            if let Some(status) = child.try_wait().map_err(failed)? {
+                break status;
+            }
+            signals::pass_on(&mut child);
+            if started.elapsed() >= deadline {
+                timed_out = Some(deadline);
+                kill_group(&mut child);
+                break child.wait().map_err(failed)?;
+            }
+            std::thread::sleep(POLL);
+        };
+        signals::unwatch(&mut child);
+        let until = Instant::now() + DRAIN;
         Ok(Output {
-            code: out.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
-            stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
+            code: status.code().unwrap_or(-1),
+            stdout: stdout.take(until),
+            stderr: stderr.take(until),
+            timed_out,
         })
     }
     fn get(&self, url: &str) -> Result<(u16, String), String> {
         crate::http::fetch(url)
     }
     fn sleep(&self, secs: u64) {
-        std::thread::sleep(std::time::Duration::from_secs(secs));
+        std::thread::sleep(Duration::from_secs(secs));
     }
 }
 
@@ -174,4 +317,43 @@ pub fn run_rollout(dir: &Path, a: &Args, host: &dyn Host, fly: &str) -> Result<R
         i32::from(failed_at.is_some()),
         hint,
     ))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    fn sh(script: &str, dir: &Path, deadline: Duration) -> Output {
+        let argv = ["sh", "-c", script].map(String::from);
+        SystemHost.run(&argv, dir, deadline).unwrap()
+    }
+
+    #[test]
+    fn the_deadline_kills_the_whole_process_group() {
+        let d = tempfile::tempdir().unwrap();
+        let started = Instant::now();
+        let out = sh(
+            "echo begun; (sleep 1; touch survived) & wait",
+            d.path(),
+            Duration::from_millis(200),
+        );
+        assert_eq!(out.timed_out, Some(Duration::from_millis(200)));
+        assert_eq!(out.stdout, "begun\n");
+        assert!(started.elapsed() < Duration::from_millis(900));
+        std::thread::sleep(Duration::from_millis(1200));
+        assert!(!d.path().join("survived").exists(), "grandchild lived on");
+    }
+
+    #[test]
+    fn a_grandchild_holding_the_pipe_does_not_hang_the_read() {
+        let started = Instant::now();
+        let out = sh(
+            "echo hi; sleep 5 &",
+            Path::new("."),
+            Duration::from_secs(10),
+        );
+        assert_eq!(out.timed_out, None);
+        assert_eq!((out.code, out.stdout.as_str()), (0, "hi\n"));
+        assert!(started.elapsed() < Duration::from_secs(3));
+    }
 }
