@@ -205,21 +205,34 @@ fn finish_note(r: &dyn Runner, dir: &Path) -> String {
 }
 
 /// Why `bosun migrate --finish` did not finish. Exit 3 is bosun's "PR not merged yet"; any other
-/// failure (exit 1: missing GITHUB_TOKEN, a failed plan amend; an old bosun) shows bosun's own
-/// first message line, so the user gets the real fix.
+/// failure (exit 1: missing GITHUB_TOKEN, a failed plan amend; exit 2: an old bosun) shows bosun's
+/// own message and fix. bosun writes one JSON envelope on stdout (`error.message`, `error.fix`);
+/// without one, the first non-empty line of stderr then stdout.
 fn finish_failure(o: &crate::exec::Out) -> String {
     if o.code == 3 {
         return "; bosun migrate --finish did not finish yet (rerun after the PR merges)".into();
     }
-    let line = o
-        .stderr
-        .lines()
-        .chain(o.stdout.lines())
-        .map(str::trim)
-        .find(|l| !l.is_empty())
-        .unwrap_or("no output");
+    let env: Option<serde_json::Value> = serde_json::from_str(o.stdout.trim()).ok();
+    let field = |k: &str| {
+        env.as_ref()
+            .and_then(|v| v["error"][k].as_str())
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+    };
+    let text = match (field("message"), field("fix")) {
+        (Some(m), Some(f)) => format!("{m} (fix: {f})"),
+        (Some(m), None) => m.to_string(),
+        _ => o
+            .stderr
+            .lines()
+            .chain(o.stdout.lines().filter(|_| env.is_none()))
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("no output")
+            .to_string(),
+    };
     format!(
-        "; bosun migrate --finish did not finish (exit {}): {line}",
+        "; bosun migrate --finish did not finish (exit {}): {text}",
         o.code
     )
 }
@@ -354,7 +367,6 @@ fn open_worktree(
         format!("up-v{target}")
     });
     let _ = git(&["worktree", "remove", "--force", &wt.display().to_string()]);
-    let _ = git(&["worktree", "prune"]);
     let _ = std::fs::create_dir_all(wt.parent().unwrap_or(&common));
     let wts = wt.display().to_string();
     if custom {
@@ -476,7 +488,6 @@ fn worktree_path(r: &dyn Runner, dir: &Path, target: &str) -> Result<std::path::
     });
     let wts = wt.display().to_string();
     let _ = r.run(&Cmd::new("git", &["worktree", "remove", "--force", &wts]).dir(dir));
-    let _ = r.run(&Cmd::new("git", &["worktree", "prune"]).dir(dir));
     let _ = std::fs::create_dir_all(wt.parent().unwrap_or(&common));
     Ok(wt)
 }
@@ -489,7 +500,6 @@ fn close_worktree(r: &dyn Runner, dir: &Path, wt: &Path) {
     .dir(dir);
     let _ = r.run(&c);
     let _ = std::fs::remove_dir_all(wt);
-    let _ = r.run(&Cmd::new("git", &["worktree", "prune"]).dir(dir));
 }
 
 /// Whether a file-writing step has anything to write, asked read-only in the checkout: bosun's own
@@ -1171,5 +1181,35 @@ mod tests {
         );
         let open = crate::exec::Out::with(3, "", "bosun migrate: PR #7 not merged yet");
         assert!(finish_failure(&open).contains("rerun after the PR merges"));
+        let json = r#"{"version":1,"ok":false,"exit_code":1,"error":{"kind":"error","message":"--finish needs GitHub","fix":"export GITHUB_TOKEN"}}"#;
+        let msg = finish_failure(&crate::exec::Out::with(1, json, ""));
+        assert!(
+            msg.contains("--finish needs GitHub (fix: export GITHUB_TOKEN)")
+                && !msg.contains("{")
+                && !msg.contains("rerun after the PR merges"),
+            "{msg}"
+        );
+    }
+
+    #[test]
+    fn a_failed_pr_lookup_reuses_the_open_settings_branch() {
+        let d = dir(false);
+        let ok = crate::exec::Out::ok;
+        // gh and the origin url lookups are unscripted (code 127): the lookup fails.
+        let r = crate::exec::FakeRunner::new()
+            .on(
+                &["git", "ls-remote", "--symref", "origin", "HEAD"],
+                ok("ref: refs/heads/main\tHEAD\n"),
+            )
+            .on(&["git", "fetch"], ok(""))
+            .on(
+                &["git", "ls-remote", "--heads", "origin"],
+                ok("abc\trefs/heads/keel/settings\n"),
+            )
+            .on(&["git", "rev-parse", "--git-common-dir"], ok(".git\n"))
+            .on(&["git", "worktree"], ok(""));
+        let (_, _, branch, reuse) =
+            open_default_worktree(&r, d.path(), "0.25.0", "keel/settings").unwrap();
+        assert!(reuse && branch == "keel/settings", "{branch} {reuse}");
     }
 }

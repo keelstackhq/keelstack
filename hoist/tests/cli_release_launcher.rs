@@ -1021,7 +1021,7 @@ fn only_npm_with_an_unreadable_crates_io_fails_instead_of_holding() {
         let v = json(&output);
         assert_eq!(
             output.status.code(),
-            Some(1),
+            Some(3),
             "{status}: {v:#}\n{}",
             stderr(&output)
         );

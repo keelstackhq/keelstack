@@ -206,13 +206,13 @@ else console.log(`exit ${r.exit_code}, next step: ${r.error.fix}`); // e.g. 3: p
 
 ## Owner controls
 
-- **Approve a high-risk PR.** The session asks you with a form in the Claude Code chat (repo, PR,
-  head SHA; approve or hold); on approve the orchestrator posts the signed `bosun approve`
-  comment for that exact head (`bosun approve <pr>@<head> --sign-key <pem>`), the `risk`
-  workflow re-runs and `risk-check` turns green (D-012, spec §8, signed approvals). Fallback:
-  comment on the PR yourself, as a login in `governance/owners.toml`, with exactly
-  `/bosun approve <head sha>` (the full 40-character SHA of the current head). A new push needs
-  a new approval. A GitHub
+- **Approve a high-risk PR (D-025).** List what waits for you with `bosun approve --list`
+  (it uses `BOSUN_OWNER_TOKEN`, a plain user token that agent sessions do not have, so a session
+  cannot approve; a chat answer or form never counts). Approve with a `/bosun approve <head sha>`
+  comment (the full 40-character SHA of the current head) as a login in `governance/owners.toml`,
+  with your own GitHub review, or with a signed approval (`bosun approve <pr>@<head> --sign-key
+  <pem>`). An approval is for that exact head SHA: a new push needs a new approval. The `risk`
+  workflow re-runs and `risk-check` turns green (D-012, spec §8, signed approvals). A GitHub
   review that approves the head SHA counts too, when the owner did not open the PR; no review
   event runs the workflow, so comment `/bosun recheck` (or re-run the risk workflow) after it:
   it only re-judges, as the next push does. A recheck runs only for a repo owner, member or

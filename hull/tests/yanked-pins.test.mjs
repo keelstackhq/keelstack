@@ -1,6 +1,12 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { exactPins, findYanked, templatePins } from "../../.github/scripts/check-yanked-pins.mjs";
+import {
+  exactPins,
+  findYanked,
+  templatePins,
+  Transient,
+  withRetry,
+} from "../../.github/scripts/check-yanked-pins.mjs";
 
 test("exactPins reads only =x.y.z requirements (inline and table form)", () => {
   const toml = [
@@ -37,4 +43,42 @@ test("the templates carry exact pins to check", async () => {
   assert.ok(pins.size > 5, `found ${pins.size}`);
   for (const [name, version] of pins.values())
     assert.match(`${name} ${version}`, /^[\w-]+ \d+\.\d+\.\d+$/);
+});
+
+test("withRetry retries a transient failure, gives up after the tries, and passes others through", async () => {
+  let calls = 0;
+  const flaky = async () => {
+    if (++calls < 3) throw new Transient("503");
+    return "ok";
+  };
+  assert.equal(await withRetry(flaky, 3, 1), "ok");
+  assert.equal(calls, 3);
+  calls = 0;
+  await assert.rejects(
+    () =>
+      withRetry(
+        async () => {
+          calls++;
+          throw new Transient("429");
+        },
+        3,
+        1,
+      ),
+    /429/,
+  );
+  assert.equal(calls, 3);
+  calls = 0;
+  await assert.rejects(
+    () =>
+      withRetry(
+        async () => {
+          calls++;
+          throw new Error("404");
+        },
+        3,
+        1,
+      ),
+    /404/,
+  );
+  assert.equal(calls, 1);
 });

@@ -1442,7 +1442,7 @@ fn unknown_version_read_fails_before_oidc_or_publish() {
     );
     let output = in_actions(&env, &api).output().unwrap();
     let v = json(&output);
-    assert_eq!(output.status.code(), Some(1), "{v:#}\n{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(3), "{v:#}\n{}", stderr(&output));
     let crates = item(&v, "crates", "tool@0.3.0");
     let reason = crates["reason"].as_str().unwrap();
     assert!(
@@ -2087,7 +2087,7 @@ fn only_dry_run_is_get_only_and_ignores_tags() {
 }
 
 #[test]
-fn only_registry_5xx_exits_1_and_publishes_nothing() {
+fn only_registry_5xx_exits_3_and_publishes_nothing() {
     let env = setup();
     cargo_stub(&env, "");
     let api = api_done(
@@ -2099,7 +2099,7 @@ fn only_registry_5xx_exits_1_and_publishes_nothing() {
     );
     let output = only_run(&env, &api, &[]);
     let v = json(&output);
-    assert_eq!(output.status.code(), Some(1), "{v:#}\n{}", stderr(&output));
+    assert_eq!(output.status.code(), Some(3), "{v:#}\n{}", stderr(&output));
     let crates = item(&v, "crates", "tool@0.3.0");
     assert!(
         crates["reason"].as_str().unwrap().starts_with("failed:"),
@@ -2112,6 +2112,25 @@ fn only_registry_5xx_exits_1_and_publishes_nothing() {
             .iter()
             .all(|l| !l.starts_with("publish"))
     );
+}
+
+#[test]
+fn only_dry_run_exits_3_when_every_read_is_unknown() {
+    let env = setup();
+    let api = FakeApi::start(&[
+        (LIB_V, 503, r#"{"message":"down"}"#, &[]),
+        (LIB_PKG, 503, r#"{"message":"down"}"#, &[]),
+        (TOOL_V, 503, r#"{"message":"down"}"#, &[]),
+        (TOOL_PKG, 503, r#"{"message":"down"}"#, &[]),
+    ]);
+    let output = publish(&env, &api)
+        .args(["--dry-run", "--only", "crates,npm"])
+        .output()
+        .unwrap();
+    let v = json(&output);
+    assert_eq!(output.status.code(), Some(3), "{v:#}\n{}", stderr(&output));
+    api.assert_only_get();
+    assert_eq!(item(&v, "crates", "tool@0.3.0")["action"], "unknown");
 }
 
 /// Three crates `ca` (never published) <- `cb` <- `cc`: the two dependents hold, transitively,

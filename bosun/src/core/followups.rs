@@ -142,7 +142,7 @@ pub fn tick(body: &str, id: &str, pr: Option<u64>) -> Option<(String, bool)> {
             .or_else(|| line.strip_prefix(DONE))
             .or_else(|| line.strip_prefix(DONE_UPPER));
         match item {
-            Some(t) if !found && item_id(t.split(" (done in #").next().unwrap_or(t)) == id => {
+            Some(t) if !changed && item_id(t.split(" (done in #").next().unwrap_or(t)) == id => {
                 found = true;
                 if open.is_some() {
                     changed = true;
@@ -191,6 +191,15 @@ pub fn append(body: &str, texts: &[String]) -> (String, Vec<String>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tick_skips_an_already_ticked_duplicate() {
+        let id = item_id("same");
+        let body = format!("{DONE}same\n{OPEN}same\n");
+        let (out, changed) = tick(&body, &id, None).unwrap();
+        assert!(changed);
+        assert_eq!(out, format!("{DONE}same\n{DONE}same\n"));
+    }
 
     fn f(sev: &str, claim: &str) -> Finding {
         Finding {
