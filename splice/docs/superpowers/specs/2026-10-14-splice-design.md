@@ -128,6 +128,12 @@ proxies and SSH config just work. Every call sets `-c core.autocrlf=false -c cor
   immutable extracted tree per commit at `trees/<sha256(url)[..16]>/<commit>/`, created with
   `git --git-dir <mirror> --work-tree <tmp> checkout <commit> -- .` using a temporary
   `GIT_INDEX_FILE`, then renamed into place. A present tree is reused with no network access.
+  A new mirror is cloned into a temporary sibling and renamed into place; a process that loses
+  that race uses the winner's mirror, so a partial clone is never read.
+- **No hanging on the network:** splice's `ls-remote`, `clone` and `fetch` abort an HTTP transfer
+  slower than 1 byte/s for 60 s (`http.lowSpeedLimit`, `http.lowSpeedTime`) and run ssh with
+  `-o BatchMode=yes`. Each applies only when unset: the two `http.*` keys in git config or
+  `GIT_HTTP_LOW_SPEED_LIMIT`/`_TIME`; `core.sshCommand`, `GIT_SSH_COMMAND` or `GIT_SSH`.
 - **Tracked channels** (`channel add --track BRANCH`, channels spec §3): `update --channel`
   resolves the branch head (tags ignored) and records `0.0.0+g<sha7>`. Tracked versions are never
   compared (semver orders build metadata as text): no downgrade check, and no migrations
@@ -250,7 +256,7 @@ When `dest` already has entries besides `.git` (the `--force` path) and is insid
 with uncommitted changes, `new` refuses (exit 2) unless `--allow-dirty`; an empty `dest`, even
 inside a dirty repo, is fine. The non-empty rule of step 2 is unchanged.
 
-Template commands (`[[post]]` and migration `[[step]]`) run without secret-like environment variables: any variable whose name, ASCII-uppercased and split on `_`, ends in a segment `TOKEN`, `PAT`, `SECRET`, `PASSWORD`, `PASSWD`, `KEY`, `APIKEY` or `CREDENTIALS`, has a `TOKEN` or `SECRET` segment before the last, or starts with `NPM_CONFIG_` and contains `_AUTH` (`GH_TOKEN`, `NPM_TOKEN`, `MY_PAT`, `DB_PASSWORD`, `SOPS_AGE_KEY`, `ACTIONS_ID_TOKEN_REQUEST_URL`, `npm_config_//registry.npmjs.org/:_authToken`, ...) is removed from the child's environment; a post or step that needs a token is not supported. splice's own git calls keep the token. This is defence in depth against accidental leaks (tool logs, telemetry, lifecycle scripts), not a sandbox: a same-user process can still read splice's own environment (`/proc/<pid>/environ` on Linux), so templates stay trusted code.
+Template commands (`[[post]]` and migration `[[step]]`) run without secret-like environment variables: any variable whose name, ASCII-uppercased and split on `_`, ends in a segment `TOKEN`, `PAT`, `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `KEY`, `APIKEY`, `CREDENTIALS` or `DSN`, ends in `_TOKENS`, `KEY_B64` or `DATABASE_URL`, has a `TOKEN` or `SECRET` segment before the last, or starts with `NPM_CONFIG_` and contains `_AUTH` (`GH_TOKEN`, `NPM_TOKEN`, `MY_PAT`, `DB_PASSWORD`, `SOPS_AGE_KEY`, `ACTIONS_ID_TOKEN_REQUEST_URL`, `npm_config_//registry.npmjs.org/:_authToken`, ...) is removed from the child's environment; a post or step that needs a token is not supported. splice's own git calls keep the token. This is defence in depth against accidental leaks (tool logs, telemetry, lifecycle scripts), not a sandbox: a same-user process can still read splice's own environment (`/proc/<pid>/environ` on Linux), so templates stay trusted code.
 
 Instance names: a `multiple` piece takes its name from `--piece ID:NAME`, else from its `name`
 var if it declares one, else the piece id; a non-`multiple` piece's name is its id.
@@ -430,7 +436,9 @@ between them (it runs after both).
   still parses as the format, use it verbatim (layout, indentation and YAML comments survive).
   Only otherwise run the structured merge. On the structured path JSON is re-serialised with
   ours' indent (tabs or N spaces) and final newline; YAML is re-serialised by yaml_serde (two
-  spaces), sequences re-indented to ours' style, and **comments may be lost** there.
+  spaces), sequences re-indented to ours' style, and **comments may be lost** there. Block scalar
+  bodies (`|`, `>`) are content: the re-indent neither reads them as structure nor edits their text
+  (they only move with the sequence that holds them).
 - An empty or whitespace-only base counts as `{}` (json) or an empty mapping (yaml).
 - YAML mapping keys must be strings: `1: a` is not coerced to `"1"`; such a file, like a
   multi-document one, is a parse error and falls back to text.
@@ -702,7 +710,7 @@ Items 11–14 and 18 stay splice's own decisions.
       order. A migration without its tag does not run then. Tracked channels still run none (B5).
       Two tagged sides select by semver exactly as the contract says.
     - The lock shape is unchanged: `version = "0.0.0+g<sha7>"` and the full `commit`.
-22. Secret-like variables are not passed to template commands (security: the update Action runs `splice update` with `GH_TOKEN`, and a post such as `pnpm install` loads repo code). Rule: any variable whose name, ASCII-uppercased and split on `_`, ends in a segment `TOKEN`, `PAT`, `SECRET`, `PASSWORD`, `PASSWD`, `KEY`, `APIKEY` or `CREDENTIALS`, has a `TOKEN` or `SECRET` segment before the last, or starts with `NPM_CONFIG_` and contains `_AUTH` (`AWS_ACCESS_KEY_ID` and `SSH_AUTH_SOCK` are kept; `TOKENIZER_PATH`, `KEYBOARD`, `SECRETS_DIR` are not matches); non-UTF-8 names are compared lossily. Applies to `run_shell`, so to both post commands and steps; git calls made by splice keep the token. Not a sandbox: splice cannot scrub its own environment (no `unsafe`), which a same-user child can read.
+22. Secret-like variables are not passed to template commands (security: the update Action runs `splice update` with `GH_TOKEN`, and a post such as `pnpm install` loads repo code). Rule: any variable whose name, ASCII-uppercased and split on `_`, ends in a segment `TOKEN`, `PAT`, `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `KEY`, `APIKEY`, `CREDENTIALS` or `DSN`, ends in `_TOKENS`, `KEY_B64` or `DATABASE_URL`, has a `TOKEN` or `SECRET` segment before the last, or starts with `NPM_CONFIG_` and contains `_AUTH` (`AWS_ACCESS_KEY_ID` and `SSH_AUTH_SOCK` are kept; `TOKENIZER_PATH`, `KEYBOARD`, `SECRETS_DIR` are not matches); non-UTF-8 names are compared lossily. Applies to `run_shell`, so to both post commands and steps; git calls made by splice keep the token. Not a sandbox: splice cannot scrub its own environment (no `unsafe`), which a same-user child can read.
 23. JSON and YAML key conflicts (review finding F3). One key changed on both sides must not turn
     the whole file into diff3 markers: that is invalid JSON/YAML and hides the changes that did
     not conflict. The merge applies every non-conflicting change and keeps ours on each
@@ -896,8 +904,16 @@ Steps: install via `npm i -g @keelstackhq/splice@<version>` (unless `none`), run
 | 1 | clean | `drift` | fail with splice's messages (owned or section drift); no push |
 | 2, 3 | — | — | fail with splice's messages |
 
-The push fetches the remote bot branch first, then `git push --force-with-lease`; it
-always authenticates with `token` (`gh auth setup-git`; the push resets `http.https://github.com/.extraheader`, so credentials left by checkout are ignored). `token` is also passed as `GH_TOKEN` to the update step, so it authenticates the template fetches of `splice update` (private `gh:` templates) too. The PR body
+`action/pr.sh` does the push and the close, and never drops a commit the bot did not make. If the
+remote bot branch exists (`git ls-remote --exit-code`; any error but "absent" fails the job), it
+fetches that branch and the default branch, with full history when the checkout is shallow, and
+looks at every commit on the bot branch that is not on the default branch (for a push, nor below
+the checked-out `HEAD`, which the push keeps). A commit is the bot's only when author and committer
+email are both `41898282+github-actions[bot]@users.noreply.github.com`. Any other commit: a
+`::warning::` that says how to resume, branch and PR untouched, exit 0, empty `pr-url`. Push and
+delete carry `--force-with-lease=refs/heads/<branch>:<inspected sha>` (empty sha when absent); a
+refused lease is the same warning, any other push error fails. `branch` = default branch is an
+error. The push always authenticates with `token` (`gh auth setup-git`; the push resets `http.https://github.com/.extraheader`, so credentials left by checkout are ignored). `token` is also passed as `GH_TOKEN` to the update step, so it authenticates the template fetches of `splice update` (private `gh:` templates) too. The PR body
 is a summary table from the JSON. For `scope: all` it has one table per source under a heading
 (`main`, then each channel): rows carry no source, so a `HOST#NAME` section row belongs to channel
 `NAME` and any other path to the source whose lock (current or at `HEAD`) lists it, else `main`.

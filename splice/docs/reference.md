@@ -51,6 +51,11 @@ A git source URL must not carry a credential (exit 2): no userinfo on `https://`
 records the source, so a lock that already has one fails every command: remove it from `source`.
 `ssh://git@host/…` and `git@host:o/r` are fine. Use a git credential helper.
 
+Fetching never waits for input or forever: an HTTP transfer under 1 byte/s for 60 s is aborted and
+ssh runs with `-o BatchMode=yes` (load your key into an agent). Your own `http.lowSpeedLimit` /
+`http.lowSpeedTime` (or `GIT_HTTP_LOW_SPEED_*`) and `core.sshCommand` / `GIT_SSH_COMMAND` /
+`GIT_SSH` take precedence.
+
 **Untagged commits.** A repo rendered with `--ref <branch|sha>` records version `0.0.0+g<sha7>`.
 `splice update --ref <branch|sha>` moves it to a later commit; the target must be a git
 descendant of the locked commit (exit 2 otherwise, `--force` overrides). Without `--ref`, such a
@@ -227,8 +232,14 @@ body by source; `to` needs `scope: main`), `token` (default `github.token`), `br
 |---|---|---|
 | `updated` | clean update | commits to the branch, opens or edits the PR |
 | `conflicts` | merge conflicts | same, PR title starts with `[conflicts]` |
-| `current` | nothing to do | closes an open bot PR |
+| `current` | nothing to do | closes an open bot PR and deletes its branch |
 | `drift` | owned files edited locally | fails with splice's messages, pushes nothing |
+
+**Your commits on the bot branch are safe.** If the branch has a commit that is neither on the
+default branch nor authored and committed by `github-actions[bot]`, or gets one during the run, the
+bot leaves the branch and its PR as they are, prints a warning and succeeds (`pr-url` is empty). It
+resumes once you merge or close the PR and delete the branch. To check, it fetches the full history
+of a shallow checkout when the branch exists. `branch` must not be the default branch.
 
 **Token.** Plain `GITHUB_TOKEN` (the default) cannot push changes under `.github/workflows/`, and
 the PRs it opens trigger no `pull_request` workflows, so the bot PR gets no CI. Use a GitHub App
@@ -241,7 +252,7 @@ The push always uses `token`, even if checkout kept its credentials, and it also
 template fetches of `splice update`: for a private template or channel repo, install the app there
 too and give the token step `owner:` and `repositories:` naming this repo and the template repos.
 Template `post` commands and migration steps run without secret-like environment variables
-(names ending in `_TOKEN`, `_PAT`, `_SECRET`, `_PASSWORD`, `_PASSWD`, `_KEY`, `_APIKEY` or `_CREDENTIALS`, with a `TOKEN` or `SECRET` part
+(names ending in `_TOKEN`, `_TOKENS`, `_PAT`, `_SECRET`, `_PASSWORD`, `_PASSWD`, `_PASSPHRASE`, `_KEY`, `_KEY_B64`, `_APIKEY`, `_CREDENTIALS`, `_DSN` or `DATABASE_URL`, with a `TOKEN` or `SECRET` part
 elsewhere, or `npm_config_*_auth*`); a post or step that needs a token is not supported. This
 keeps the bot's token out of tool logs, telemetry and package lifecycle scripts. It does not
 contain hostile template code: a process of the same user can still read splice's own environment
