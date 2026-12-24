@@ -24,6 +24,8 @@ pub struct WorktreeInfo {
     pub path: PathBuf,
     pub head: String,
     pub branch: Option<String>,
+    /// The reason of `git worktree lock`, empty when none was given.
+    pub locked: Option<String>,
 }
 
 fn missing_git() -> BerthError {
@@ -383,6 +385,11 @@ pub fn worktree_remove(main: &Path, path: &Path, force: bool) -> Result<(), Bert
     run_os(main, &args).map(drop)
 }
 
+pub fn worktree_unlock(main: &Path, path: &Path) -> Result<(), BerthError> {
+    let args = ["worktree", "unlock", "--end-of-options"].map(OsStr::new);
+    run_os(main, &[&args[..], &[path.as_os_str()]].concat()).map(drop)
+}
+
 pub fn worktree_prune(main: &Path) -> Result<(), BerthError> {
     run(main, &["worktree", "prune"]).map(drop)
 }
@@ -396,12 +403,15 @@ pub fn worktree_list(main: &Path) -> Result<Vec<WorktreeInfo>, BerthError> {
                 path: path_from_git(path)?,
                 head: String::new(),
                 branch: None,
+                locked: None,
             });
         } else if let Some(cur) = list.last_mut() {
             if let Some(head) = field.strip_prefix(b"HEAD ") {
                 cur.head = text(head);
             } else if let Some(branch) = field.strip_prefix(b"branch ") {
                 cur.branch = Some(text(branch));
+            } else if let Some(reason) = field.strip_prefix(b"locked") {
+                cur.locked = Some(text(reason));
             }
         }
     }
@@ -546,13 +556,74 @@ pub fn is_toplevel(dir: &Path) -> Result<bool, BerthError> {
     Ok(text(&out.stdout).is_empty())
 }
 
-/// The multi-step git operation `wt` is in the middle of, if any.
-pub fn operation_in_progress(wt: &Path) -> Result<Option<&'static str>, BerthError> {
+/// The git dir of the checkout `wt` (not the common one).
+pub fn git_dir(wt: &Path) -> Result<PathBuf, BerthError> {
     let mut raw = run(wt, &["rev-parse", "--absolute-git-dir"])?;
     while raw.ends_with(b"\n") || raw.ends_with(b"\r") {
         raw.pop();
     }
-    let git_dir = path_from_git(&raw)?;
+    path_from_git(&raw)
+}
+
+/// The submodules in the index of `wt`, relative to it, initialised or not.
+pub fn submodules(wt: &Path) -> Result<Vec<PathBuf>, BerthError> {
+    index_entries(wt)?
+        .iter()
+        .filter(|e| e.mode == "160000")
+        .map(|e| path_from_git(&e.path))
+        .collect()
+}
+
+/// The git dirs of the submodules cloned for the worktree `wt`, nested ones and those no longer
+/// checked out included. They are deleted with the worktree.
+pub fn module_dirs(wt: &Path) -> Result<Vec<PathBuf>, BerthError> {
+    let mut found = Vec::new();
+    let mut todo = vec![git_dir(wt)?.join("modules")];
+    while let Some(dir) = todo.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_err(&dir, e)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|e| io_err(&dir, e))?;
+            let path = entry.path();
+            if !entry.file_type().map_err(|e| io_err(&path, e))?.is_dir() {
+                continue;
+            }
+            // A submodule name may contain `/`: a directory without HEAD is only a part of it.
+            if path.join("HEAD").exists() {
+                todo.push(path.join("modules"));
+                found.push(path);
+            } else {
+                todo.push(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Whether `git worktree remove` refuses `wt` without `--force` for its submodules alone.
+pub fn has_submodules(wt: &Path) -> Result<bool, BerthError> {
+    Ok(git_dir(wt)?.join("modules").is_dir()
+        || submodules(wt)?
+            .iter()
+            .any(|s| wt.join(s).join(".git").exists()))
+}
+
+/// A commit that HEAD or a ref (branch, tag, stash) of the repository at `git_dir` has and none
+/// of its remote-tracking branches.
+pub fn unpushed(git_dir: &Path) -> Result<Option<String>, BerthError> {
+    // Its `core.worktree` may be gone, and git would fail to enter it.
+    let args = ["--git-dir=.", "--work-tree=."].map(OsStr::new);
+    let list = ["rev-list", "--max-count=1", "--all", "--not", "--remotes"].map(OsStr::new);
+    let sha = text(&run_os(git_dir, &[&args[..], &list[..]].concat())?);
+    Ok((!sha.is_empty()).then_some(sha))
+}
+
+/// The multi-step git operation `wt` is in the middle of, if any.
+pub fn operation_in_progress(wt: &Path) -> Result<Option<&'static str>, BerthError> {
+    let git_dir = git_dir(wt)?;
     for (file, name) in [
         ("rebase-merge", "rebase"),
         ("rebase-apply", "rebase"),

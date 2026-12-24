@@ -117,8 +117,76 @@ fn at_risk(main: &Path, wt: &WorktreeInfo, rollback: bool) -> Result<Option<Risk
         if let Some(edit) = git::hidden_edit(&wt.path)? {
             return Ok(Some(hidden(&edit)));
         }
+        if !rollback && let Some(risk) = submodule_risk(&wt.path)? {
+            return Ok(Some(risk));
+        }
     }
     lost_head(main, wt)
+}
+
+/// Work in the submodules of `wt`. Their clones live in the git dir of the worktree and are
+/// deleted with it, so a commit is safe only when a remote has it.
+fn submodule_risk(wt: &Path) -> Result<Option<Risk>, BerthError> {
+    for sub in git::submodules(wt)? {
+        let dir = wt.join(&sub);
+        let name = sub.display();
+        let inside = |risk: Risk| {
+            Ok(Some(Risk::new(
+                format!("{} in submodule {name}", risk.what),
+                risk.fix,
+            )))
+        };
+        if std::fs::symlink_metadata(dir.join(".git")).is_err() {
+            // git status says nothing about files here.
+            if std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some()) {
+                return inside(Risk::new(
+                    "files without a checkout",
+                    "move them out of the worktree",
+                ));
+            }
+            continue;
+        }
+        if let Some(risk) = unreadable(&dir) {
+            return inside(risk);
+        }
+        if let Some(name) = git::operation_in_progress(&dir)? {
+            return inside(Risk::new(
+                format!("{name} in progress"),
+                "finish or abort it",
+            ));
+        }
+        if git::dirty(&dir)? {
+            return inside(Risk::new("uncommitted changes", "commit and push them"));
+        }
+        if let Some(edit) = git::hidden_edit(&dir)? {
+            return inside(hidden(&edit));
+        }
+        if let Some(sha) = git::unpushed(&git::git_dir(&dir)?)? {
+            return inside(unpushed(&sha));
+        }
+        if let Some(risk) = submodule_risk(&dir)? {
+            return inside(risk);
+        }
+    }
+    // Clones of submodules that are not checked out now (`git submodule deinit`, another branch).
+    for dir in git::module_dirs(wt)? {
+        if let Some(sha) = git::unpushed(&dir)? {
+            let risk = unpushed(&sha);
+            return Ok(Some(Risk::new(
+                format!("{} in the submodule clone {}", risk.what, dir.display()),
+                risk.fix,
+            )));
+        }
+    }
+    Ok(None)
+}
+
+fn unpushed(sha: &str) -> Risk {
+    let short = sha.get(..12).unwrap_or(sha);
+    Risk::new(
+        format!("commit {short} is on no remote branch"),
+        "push it from there",
+    )
 }
 
 /// A checkout git cannot judge, so nobody knows what is in it.
@@ -398,7 +466,9 @@ pub(crate) fn down_task(
         ));
     } else {
         // Looked up again: the teardown hook, or an agent beside it, may have worked since step 3.
-        if let Some(wt) = find_worktree(main, &path)? {
+        let found = find_worktree(main, &path)?;
+        let locked = found.as_ref().and_then(|wt| wt.locked.clone());
+        if let Some(wt) = found {
             let risk = if force {
                 lost_head(main, &wt)
             } else {
@@ -420,8 +490,21 @@ pub(crate) fn down_task(
                 Ok(None) | Err(_) => {}
             }
         }
+        // git's own lock while `git worktree add` runs; a killed one leaves it behind.
+        if force && locked.as_deref() == Some("initializing") {
+            git::worktree_unlock(main, &path)?;
+        }
         if path.exists() {
-            git::worktree_remove(main, &path, force).map_err(|err| match err {
+            // git refuses every worktree with submodules; those were checked just above.
+            let git_force = force || git::has_submodules(&path)?;
+            git::worktree_remove(main, &path, git_force).map_err(|err| match err {
+                BerthError::Git { .. } if locked.as_ref().is_some_and(|r| r != "initializing") => {
+                    BerthError::Env(format!(
+                        "{err}; the entry stays `removing`: if nobody needs the lock, run git \
+                         worktree unlock {}, then berth down {task}",
+                        path.display()
+                    ))
+                }
                 BerthError::Git { .. } if !force => {
                     let way_out = match mode {
                         Mode::Repair => format!("run berth down --force {task}"),

@@ -418,7 +418,14 @@ only if the entry is still `removing` and its own; else it is refused and the wo
 `info/exclude` stay. A teardown hook may commit, so `--delete-branch` re-checks the merge state
 right before `git branch -D`; if the branch gained commits it is kept (item `skipped`). If
 `git worktree remove` fails without `--force` (e.g. the hook left untracked files), `down` exits 3
-with a message that says to pass `--force`; the entry stays `removing`.
+with a message that says to pass `--force`; the entry stays `removing`. A worktree locked with `git
+worktree lock` stays, even with `--force`: the message names `git worktree unlock <path>`. The lock
+git itself sets while it adds a worktree (reason `initializing`, left by a kill) is cleared by `--force`.
+Submodule clones live in the worktree's git dir and go with it. So `down` also refuses, before
+teardown, when a submodule (nested ones too) is dirty, has an operation in progress, holds files
+without being initialised, or its clone (checked out or not) has a commit in HEAD, a branch, a tag
+or the stash that no remote-tracking branch has. git refuses every worktree with initialised submodules, so
+once they pass, berth gives git `--force` for them.
 The database is dropped from the recorded `db` entry (config edits after `up` change nothing),
 after teardown and before the worktree goes, with the worktree as cwd (the main checkout if it is
 gone): postgres runs `dropdb --if-exists` only when `created` is true (else item `skipped`),
@@ -430,7 +437,7 @@ by --force)").
 
 **Repair** (`up` on an interrupted task, `doctor --fix`) is `down` that ignores a failed teardown
 or database drop, but not work: everything plain `down` refuses for the sake of work is refused
-here too, and git never gets `--force`. Under the repo lock it first checks that the entry is still broken; if another berth
+here too, and git gets `--force` only for checked submodules (above). Under the repo lock it first checks that the entry is still broken; if another berth
 repaired it meanwhile it is refused. Only the user's own `--force` deletes work.
 "Uncommitted" ignores `status.showUntrackedFiles` and `diff.ignoreSubmodules`, includes edits to
 files marked skip-worktree or assume-unchanged (compared with the index by content; a missing one,

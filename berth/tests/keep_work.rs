@@ -548,3 +548,154 @@ fn rollback_without_a_directory_still_cleans_up() {
     let v = json(&berth(&fx, &["ls", "--json"]));
     assert_eq!(v["worktrees"].as_array().unwrap().len(), 0, "{v} {err}");
 }
+
+fn admin_dir(fx: &Fixture, task: &str) -> PathBuf {
+    let dir = git(&wt(fx, task), &["rev-parse", "--absolute-git-dir"]);
+    PathBuf::from(dir.trim())
+}
+
+/// `kill -9` during `git worktree add` leaves git's own lock behind.
+#[test]
+fn force_removes_a_half_added_worktree() {
+    let fx = world();
+    write(&admin_dir(&fx, "a"), "locked", "initializing\n");
+    interrupt(&fx, "creating");
+    let out = berth(&fx, &["down", "a", "--force"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!wt(&fx, "a").exists());
+}
+
+/// A lock the user set is theirs: even `--force` keeps it and says how to clear it.
+#[test]
+fn force_respects_a_lock_of_the_user() {
+    for force in [false, true] {
+        let fx = world();
+        let path = wt(&fx, "a").display().to_string();
+        git(&fx.repo, &["worktree", "lock", "--reason", "mine", &path]);
+        let mut args = vec!["down", "a"];
+        if force {
+            args.push("--force");
+        }
+        let out = berth(&fx, &args);
+        assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+        let err = stderr(&out);
+        assert!(
+            err.contains(&format!("git worktree unlock {path}")),
+            "{err}"
+        );
+        assert!(wt(&fx, "a").exists());
+        git(&fx.repo, &["worktree", "unlock", &path]);
+        let out = berth(&fx, &["down", "a"]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    }
+}
+
+/// `a` with an initialised submodule at `mod`; teardown leaves a mark in the main checkout.
+fn with_submodule() -> Fixture {
+    let fx = Fixture::new();
+    fx.config(
+        &fx.repo,
+        "",
+        "[teardown]\nrun = \"touch $BERTH_ROOT/../torn\"",
+    );
+    let sub = fx.add_repo("sub");
+    let sub = common::sh_path(&sub);
+    let allow = ["-c", "protocol.file.allow=always"];
+    let add = ["submodule", "add", "-q", &sub, "mod"];
+    git(&fx.repo, &[&allow[..], &add[..]].concat());
+    git(&fx.repo, &["commit", "-q", "-m", "submodule"]);
+    up(&fx, "a");
+    let init = ["submodule", "update", "-q", "--init"];
+    git(&wt(&fx, "a"), &[&allow[..], &init[..]].concat());
+    fx
+}
+
+#[test]
+fn a_clean_submodule_does_not_stop_down_or_repair() {
+    for (state, args) in [
+        ("creating", &["up", "a"][..]),
+        ("creating", &["doctor", "--fix"]),
+        ("removing", &["doctor", "--fix"]),
+        ("ready", &["down", "a"]),
+    ] {
+        let fx = with_submodule();
+        interrupt(&fx, state);
+        let out = berth(&fx, args);
+        assert_eq!(out.status.code(), Some(0), "{args:?} {}", stderr(&out));
+        assert!(!wt(&fx, "a").join("mod/.git").exists(), "{args:?}");
+    }
+}
+
+/// The clone of a submodule goes with the worktree, so what only it has is work.
+#[test]
+fn work_in_a_submodule_is_kept() {
+    let commit = &["commit", "-q", "--allow-empty", "-m", "x"][..];
+    let cases: [(&str, &[&[&str]]); 5] = [
+        // On a branch, with the recorded commit checked out again: git status is clean.
+        (
+            "on no remote branch",
+            &[
+                &["checkout", "-q", "-b", "side"],
+                commit,
+                &["checkout", "-q", "--detach", "origin/main"],
+            ],
+        ),
+        (
+            "on no remote branch",
+            &[
+                &["checkout", "-q", "--detach"],
+                commit,
+                &["tag", "only-a-tag"],
+                &["checkout", "-q", "--detach", "origin/main"],
+            ],
+        ),
+        ("bisect in progress", &[&["bisect", "start"]]),
+        (
+            "git status hides",
+            &[&["update-index", "--skip-worktree", ".gitignore"]],
+        ),
+        ("uncommitted changes", &[]),
+    ];
+    for (n, (want, steps)) in cases.into_iter().enumerate() {
+        let fx = with_submodule();
+        let sub = wt(&fx, "a").join("mod");
+        for step in steps {
+            git(&sub, step);
+        }
+        if n >= 3 {
+            write(&sub, ".gitignore", "changed\n");
+        }
+        interrupt(&fx, "creating");
+        for args in [&["doctor", "--fix", "--json"][..], &["up", "a", "--json"]] {
+            let out = berth(&fx, args);
+            let v = json(&out);
+            assert_eq!(out.status.code(), Some(1), "{want}: {v}");
+            let reason = item(&v, "a").1;
+            assert!(reason.contains(want), "{want}: {reason}");
+            assert!(reason.contains("berth down --force a"), "{reason}");
+            assert!(sub.join(".git").exists());
+        }
+        assert!(!fx.root.path().join("torn").exists(), "teardown ran first");
+        // The advice works.
+        let out = berth(&fx, &["down", "--force", "a"]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    }
+}
+
+/// `git submodule deinit` keeps the clone; files in a submodule nobody initialised are invisible.
+#[test]
+fn work_beside_a_submodule_checkout_is_kept() {
+    let fx = with_submodule();
+    let sub = wt(&fx, "a").join("mod");
+    git(&sub, &["checkout", "-q", "-b", "side"]);
+    git(&sub, &["commit", "-q", "--allow-empty", "-m", "x"]);
+    git(&sub, &["checkout", "-q", "--detach", "origin/main"]);
+    git(&wt(&fx, "a"), &["submodule", "deinit", "-q", "mod"]);
+    let v = json(&berth(&fx, &["down", "a", "--json"]));
+    assert!(item(&v, "a").1.contains("on no remote branch"), "{v}");
+
+    write(&sub, "loose.txt", "unsaved");
+    let v = json(&berth(&fx, &["down", "a", "--json"]));
+    assert!(item(&v, "a").1.contains("submodule mod"), "{v}");
+    assert!(sub.join("loose.txt").exists());
+}
