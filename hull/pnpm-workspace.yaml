@@ -1,1 +1,4 @@
 packages: []
+
+# A version waits 3 days before an install may pick it (SEC-DEP-002).
+minimumReleaseAge: 4320

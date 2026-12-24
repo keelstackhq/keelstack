@@ -1103,9 +1103,9 @@ pub enum AdviceSourcesCmd {
 
 #[derive(Debug, Args)]
 pub struct AdviceSourcesCheckArgs {
-    /// Rewrite the `hash` line of each fetched source.
-    #[arg(long)]
-    pub update: bool,
+    /// Rewrite the `hash` line of these sources; without ids, of every fetched one.
+    #[arg(long, value_name = "ID", num_args = 0..)]
+    pub update: Option<Vec<String>>,
     /// Days after which a rule or a source counts as stale.
     #[arg(long, value_name = "DAYS", default_value_t = 180)]
     pub max_age: u32,

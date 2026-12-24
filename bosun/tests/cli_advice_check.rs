@@ -299,3 +299,56 @@ fn review_pack_carries_the_base_rules_and_waivers() {
     let instructions = v["data"]["instructions"].as_str().unwrap();
     assert!(instructions.contains("advice_rules"), "{instructions}");
 }
+
+#[test]
+fn a_bad_repo_config_fails_check_but_not_the_hooks_or_the_review_pack() {
+    let dir = repo(&check_rules());
+    let root = dir.path();
+    put(root, ".bosun/advice.toml", "[uses]\nrust = []\n");
+    let (code, v) = advice(root, &["check"]);
+    assert_eq!(code, 1, "{v}");
+    let message = v["error"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(".bosun/advice.toml") && message.contains("uses"),
+        "{v}"
+    );
+    let text = hook(root, "session-start", &json!({"cwd": root}));
+    assert!(text.contains("Active use cases: any"), "{text}");
+    edit(root, "s", "a.rs");
+    assert!(root.join(".git/bosun/advice/s.json").exists());
+
+    let fake = FakeGithub::start();
+    fake.pull_as_issue(42, "the pr");
+    fake.pull(42, "the pr", "claude/x", "");
+    fake.pull_file(42, "src/a.rs", "modified", 1, 0, Some("@@ a"));
+    fake.content(".bosun/advice.toml", "base0000", "[uses]\n");
+    let (code, v) = run(&fake, "s", "2026-12-01T10:00:00Z", &["review-pack", "42"]);
+    assert_eq!(code, 0, "{v}");
+    let section = v["data"]["advice_rules"].as_str().unwrap();
+    assert!(
+        section.contains("`.bosun/advice.toml` at base does not parse"),
+        "{section}"
+    );
+}
+
+#[test]
+fn an_empty_pr_body_names_every_missing_rule_and_the_format() {
+    let dir = repo(&check_rules());
+    let root = dir.path();
+    put(root, "body.md", "");
+    // No evidence rule is selected: nothing changed that selects `rust`.
+    let args = ["check", "--pr-body", "body.md"];
+    let (code, v) = advice(root, &args);
+    assert_eq!(code, 0, "{v}");
+    put(root, "a.rs", "fn main() {}\n");
+    git(root, &["add", "a.rs"]);
+    git(root, &["commit", "-q", "-m", "rust"]);
+    let (code, v) = advice(root, &args);
+    assert_eq!(code, 1, "{v}");
+    assert_eq!(v["data"]["failed"]["items"][0]["rule"], "SEC-RS-001");
+    let detail = v["data"]["failed"]["items"][0]["detail"].as_str().unwrap();
+    assert!(
+        detail.contains("`- SEC-RS-001: <proof>`") && detail.contains("under `Advice:`"),
+        "{detail}"
+    );
+}

@@ -7,16 +7,16 @@ url = "https://top10.owasp.org/2025/0x00_2025-Introduction/"
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "8c03281098ad1b5f4c813c151f39ad145e5cf2aa14b32cfc4f75eb9dc88a8913"
 
 [[source]]
 id = "owasp-asvs-5"
 title = "OWASP Application Security Verification Standard 5.0"
 url = "https://github.com/OWASP/ASVS"
-feed = "https://github.com/OWASP/ASVS/releases.atom"
+feed = "https://raw.githubusercontent.com/OWASP/ASVS/master/README.md"
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "a8a03a36f12cb6e1d45ac7a534814ed7bebf9651f80d430ea94e240dc914ed41"
 
 [[source]]
 id = "owasp-api-2023"
@@ -25,7 +25,7 @@ url = "https://owasp.org/API-Security/editions/2023/en/0x11-t10/"
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "ac00589e1bb28f4977b3c82dfb61713b7aac0cbd07b15bd40d8516ef86379524"
 
 [[source]]
 id = "owasp-cheatsheets"
@@ -34,7 +34,7 @@ url = "https://cheatsheetseries.owasp.org/"
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "6e0670a12e73f48a2ce1f6a37cf800dc2003e88be62f350a0b6e00f76f447b4a"
 
 [[source]]
 id = "owasp-ai-coding"
@@ -43,7 +43,7 @@ url = "https://cheatsheetseries.owasp.org/cheatsheets/Secure_Coding_with_AI_Chea
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "1ed6f55f4c67aed57ab314a167b3950dbd8c641aa0dbe48df33ad22cf49c776d"
 
 [[source]]
 id = "owasp-gha"
@@ -52,7 +52,7 @@ url = "https://cheatsheetseries.owasp.org/cheatsheets/GitHub_Actions_Security_Ch
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "5752f3b2b5616fda447f1187ce6fc3006b15b466e12470049fec682804445dfc"
 
 [[source]]
 id = "owasp-cicd"
@@ -61,7 +61,7 @@ url = "https://owasp.org/www-project-top-10-ci-cd-security-risks/"
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "8b590d62f15169e3e2660ecfc0d0fba1df9f281b270a3c572e52950b440d0de6"
 
 [[source]]
 id = "owasp-llm"
@@ -70,7 +70,7 @@ url = "https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/"
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "9c6ded6a51fbccedd0973d9feed64bc718359ee64e808c8c9ae6c1528f66a48e"
 
 [[source]]
 id = "owasp-agentic"
@@ -79,7 +79,7 @@ url = "https://genai.owasp.org/resource/owasp-top-10-for-agentic-application"
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "45398817a6b7cb5b81b5038ad2f2f735b4c6d522b83aa45377cff3a9d197c308"
 
 [[source]]
 id = "owasp-masvs"
@@ -88,7 +88,7 @@ url = "https://mas.owasp.org/MASVS/"
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "3c839124f33f521e68dd1ec9745eadca830d01416380d62283bb9619ee130557"
 
 [[source]]
 id = "slsa"
@@ -97,7 +97,7 @@ url = "https://slsa.dev/spec/v1.0/"
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "8908b5ce4bbfd28d92d1b10361f077b0693d6ae5bb6db403e25f9488526b8ea9"
 
 [[source]]
 id = "pnpm-supply"
@@ -106,7 +106,7 @@ url = "https://pnpm.io/supply-chain-security"
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "7f386a184d9381078d14dd5c365a90318f0591519c5fcc531a91c3410ba66ee3"
 
 [[source]]
 id = "npm-trusted"
@@ -115,16 +115,16 @@ url = "https://docs.npmjs.com/trusted-publishers"
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "29998d81401d871e585b2acd43c20c22ca3c91aae75954188760a593f8d2435f"
 
 [[source]]
 id = "crates-trusted"
 title = "crates.io trusted publishing"
-url = "https://crates.io/docs/trusted-publishing"
+url = "https://rust-lang.github.io/rfcs/3691-trusted-publishing-cratesio.html"
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "add44668135dac23396e94360d50bf4a0fe3cd234fde0a68fa136a9aabbd690d"
 
 [[source]]
 id = "gh-checkout-v7"
@@ -133,7 +133,7 @@ url = "https://github.blog/changelog/2026-06-18-safer-pull_request_target-defaul
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "a7250624393df0fe96034fe124878866c61f7bf9dac0399ed4e36b88f186b769"
 
 [[source]]
 id = "gh-wellarch-actions"
@@ -142,7 +142,7 @@ url = "https://wellarchitected.github.com/library/application-security/recommend
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "278108220b8e49e455e52debeee923662619279eb06da9c6590eec65a7f98333"
 
 [[source]]
 id = "zizmor"
@@ -151,7 +151,7 @@ url = "https://docs.zizmor.sh/audits/"
 feed = ""
 kind = "tool"
 checked = "2026-12-24"
-hash = ""
+hash = "98a2ed2e2735c7400e101f9dc02f168c898b87f4dbb38eb0cbdc73141d8c383b"
 
 [[source]]
 id = "cargo-deny"
@@ -160,7 +160,7 @@ url = "https://embarkstudios.github.io/cargo-deny/"
 feed = ""
 kind = "tool"
 checked = "2026-12-24"
-hash = ""
+hash = "d1c707b4c1d683be7436227fde04caebe19397e72508b109aa2299be804f8a90"
 
 [[source]]
 id = "rustsec"
@@ -169,7 +169,7 @@ url = "https://rustsec.org/"
 feed = ""
 kind = "tool"
 checked = "2026-12-24"
-hash = ""
+hash = "040d0df7a20a03b2eadaeff43544790a2d3b01abd3bcf7d824805e17f32ac683"
 
 [[source]]
 id = "anssi-rust"
@@ -178,7 +178,7 @@ url = "https://anssi-fr.github.io/rust-guide/"
 feed = ""
 kind = "standard"
 checked = "2026-12-24"
-hash = ""
+hash = "bac448def010d112c89f3d8a60c9b8fb4e67f4ee5b089f0ffc49dbb655210f76"
 
 [[source]]
 id = "clippy-lints"
@@ -187,7 +187,7 @@ url = "https://rust-lang.github.io/rust-clippy/master/"
 feed = ""
 kind = "tool"
 checked = "2026-12-24"
-hash = ""
+hash = "ef1d3f4a78d50770ada2f85f20e314c6b23d7a319486f911573697b059bfd594"
 
 [[source]]
 id = "cf-workers"
@@ -196,7 +196,7 @@ url = "https://developers.cloudflare.com/workers/best-practices/workers-best-pra
 feed = "https://developers.cloudflare.com/workers/best-practices/workers-best-practices/index.md"
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "49be4180ff6b85efdcb7f39f399c6e8a8c3a435baac95aa7690a943aa074572e"
 
 [[source]]
 id = "hono-middleware"
@@ -205,7 +205,7 @@ url = "https://hono.dev/docs/middleware/builtin/secure-headers"
 feed = "https://hono.dev/llms.txt"
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "2a9c6df0bb96635b7a8a68bc6135b2b3c5b89fcaf6e6cd18599b30b7705d15c2"
 
 [[source]]
 id = "mdn-security"
@@ -214,7 +214,7 @@ url = "https://developer.mozilla.org/en-US/docs/Web/Security"
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "c33ce76c2fab092ccaf170dfe32507ddd803914a67330ea5541ad939623c8e1c"
 
 [[source]]
 id = "pg-docs"
@@ -223,7 +223,7 @@ url = "https://www.postgresql.org/docs/current/ddl-rowsecurity.html"
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "ef3b928c7921b8fa0acba8506fcbb85564e341941270072d68629373a28437e9"
 
 [[source]]
 id = "sqlite-security"
@@ -232,7 +232,7 @@ url = "https://www.sqlite.org/security.html"
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "b9034bba326f3984cf9e8d018445d9b2551c2f19141e1ae807cb56d1da881ebd"
 
 [[source]]
 id = "tauri-security"
@@ -241,7 +241,7 @@ url = "https://v2.tauri.app/security/"
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "aa55d0bed006832c82b9a61e648f83a5414f356145eb1711592788138c66cd42"
 
 [[source]]
 id = "rn-security"
@@ -250,7 +250,7 @@ url = "https://reactnative.dev/docs/security"
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "bf1076d8fbd397c22438ff0e9995df1e80c1d632aa9a6fc2d7d761132c58ea25"
 
 [[source]]
 id = "fly-security"
@@ -259,7 +259,7 @@ url = "https://fly.io/docs/security/"
 feed = ""
 kind = "vendor"
 checked = "2026-12-24"
-hash = ""
+hash = "d17ba0fb8c350bf1d00c4eaebf3d51be737e417f60f7802f46016ac23ab22af6"
 
 [[source]]
 id = "chaindrop-2026"
@@ -268,4 +268,4 @@ url = "https://www.microsoft.com/en-us/security/blog/2026/08/04/chaindrop-supply
 feed = ""
 kind = "incident"
 checked = "2026-12-24"
-hash = ""
+hash = "90caa17b7f9018223c6db564f0f39ad6a17304237804d607292d4908b1adcd23"

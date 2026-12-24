@@ -1,6 +1,7 @@
 //! `bosun advice sources check|add`: the network and the files; the logic is in
 //! `core::advice::sources`.
 
+use std::io::Read;
 use std::path::Path;
 use std::time::Duration;
 
@@ -29,13 +30,20 @@ pub fn http(url: &str) -> Result<Vec<u8>, String> {
         )
         .build()
         .into();
-    let mut response = agent.get(url).call().map_err(|e| e.to_string())?;
-    response
-        .body_mut()
-        .with_config()
-        .limit(MAX_BYTES)
-        .read_to_vec()
-        .map_err(|e| e.to_string())
+    let response = agent.get(url).call().map_err(|e| e.to_string())?;
+    capped(response.into_body().into_reader(), MAX_BYTES)
+}
+
+/// The whole decoded body, at most `max` bytes (ureq's own limit counts before decompression).
+fn capped(body: impl Read, max: u64) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    body.take(max + 1)
+        .read_to_end(&mut out)
+        .map_err(|e| e.to_string())?;
+    if out.len() as u64 > max {
+        return Err(format!("body is over {max} bytes (decoded)"));
+    }
+    Ok(out)
 }
 
 fn today() -> i64 {
@@ -63,11 +71,23 @@ fn file_error(path: &Path, e: std::io::Error) -> BosunError {
 pub fn check(root: &Path, args: &AdviceSourcesCheckArgs, fetch: Fetch) -> CmdResult {
     let dir = advice_dir(root)?;
     let index = load_dir(&dir)?;
+    let only = args.update.as_deref().unwrap_or_default();
+    if let Some(id) = only
+        .iter()
+        .find(|i| !index.sources.iter().any(|s| s.id == **i))
+    {
+        return Err(BosunError::error(
+            format!("unknown source {id}"),
+            "use an id of advice/<topic>/sources.toml",
+        ));
+    }
     let (report, hashes) = sources::report(&index, fetch, today(), i64::from(args.max_age));
-    if args.update {
+    if args.update.is_some() {
         for topic in &index.topics {
             let path = dir.join(topic).join("sources.toml");
-            let mine = hashes.iter().filter(|h| h.0 == *topic);
+            let mine = hashes
+                .iter()
+                .filter(|h| h.0 == *topic && (only.is_empty() || only.contains(&h.1)));
             if !path.is_file() {
                 continue;
             }
@@ -172,6 +192,36 @@ mod tests {
     }
 
     #[test]
+    fn a_body_over_the_cap_fails() {
+        assert_eq!(capped(&[0u8; 4][..], 4).unwrap().len(), 4);
+        let e = capped(&[0u8; 5][..], 4).unwrap_err();
+        assert!(e.contains("over 4 bytes"), "{e}");
+    }
+
+    #[test]
+    fn update_with_ids_rewrites_only_those() {
+        let dir = repo();
+        let file = dir.path().join("advice/security/sources.toml");
+        let block = |id: &str| {
+            format!("[[source]]\nid = \"{id}\"\nurl = \"https://{id}.example\"\nhash = \"\"\n")
+        };
+        std::fs::write(&file, block("a") + &block("b")).unwrap();
+        let args = |ids: &[&str]| AdviceSourcesCheckArgs {
+            update: Some(ids.iter().map(|s| s.to_string()).collect()),
+            max_age: 180,
+        };
+        let fetch = |_: &str| Ok(b"x".to_vec());
+        check(dir.path(), &args(&["b"]), &fetch).unwrap();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let hashed = block("b").replace(
+            "hash = \"\"",
+            &format!("hash = \"{}\"", sources::hash(b"x")),
+        );
+        assert_eq!(text, block("a") + &hashed);
+        assert!(check(dir.path(), &args(&["zz"]), &fetch).is_err());
+    }
+
+    #[test]
     fn add_then_update_writes_the_hash() {
         let dir = repo();
         let file = dir.path().join("advice/security/sources.toml");
@@ -193,7 +243,7 @@ mod tests {
         assert!(add(dir.path(), &args, &|_| Err("404".into())).is_err());
         assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
         let check_args = AdviceSourcesCheckArgs {
-            update: true,
+            update: Some(Vec::new()),
             max_age: 180,
         };
         check(dir.path(), &check_args, &|_| Ok(b"two".to_vec())).unwrap();

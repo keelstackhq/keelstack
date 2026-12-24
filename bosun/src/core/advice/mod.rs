@@ -102,6 +102,9 @@ pub enum Check {
     Config {
         #[serde(default)]
         file: String,
+        /// Matched files that also match one of these are dropped.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        exclude: Vec<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -214,7 +217,9 @@ impl Index {
             }));
         files.rules.sort();
         for (name, text) in files.rules {
-            let rules: Rules = parse(&format!("{topic}/rules/{name}"), &text)?;
+            let file = format!("{topic}/rules/{name}");
+            let rules: Rules = parse(&file, &text)?;
+            stray_exclude(&file, &parse(&file, &text)?)?;
             self.rules.extend(rules.rule.into_iter().map(|r| Rule {
                 topic: topic.clone(),
                 ..r
@@ -250,6 +255,29 @@ impl Index {
     }
 }
 
+/// The other check kinds would drop an `exclude` silently.
+fn stray_exclude(file: &str, raw: &toml::Value) -> Result<(), String> {
+    for r in raw
+        .get("rule")
+        .and_then(|r| r.as_array())
+        .into_iter()
+        .flatten()
+    {
+        let Some(check) = r.get("check") else {
+            continue;
+        };
+        if check.get("exclude").is_some()
+            && check.get("kind").and_then(|k| k.as_str()) != Some("config")
+        {
+            let id = r.get("id").and_then(|i| i.as_str()).unwrap_or("?");
+            return Err(format!(
+                "{file}: rule {id}: exclude is only for a config check"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The index compiled into this binary.
 pub fn embedded() -> Result<Index, String> {
     serde_json::from_str(include_str!("../advice.json")).map_err(|e| e.to_string())
@@ -257,7 +285,7 @@ pub fn embedded() -> Result<Index, String> {
 
 /// `.bosun/advice.toml` of a repo.
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct RepoConfig {
     /// Use case id -> globs, added to the use case's default paths.
     #[serde(rename = "use")]
@@ -269,7 +297,7 @@ pub struct RepoConfig {
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct Waiver {
     pub rule: String,
     pub reason: String,

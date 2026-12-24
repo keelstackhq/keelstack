@@ -71,7 +71,16 @@ folders and has one required check, `ci-ok` (D-007: run it locally first, push o
 - Rules live in `advice/` (D-036). Before changing code run `bosun advice show <paths>`.
 - MUST rules bind. A rule that cannot hold needs a waiver in `.bosun/advice.toml` (reason and
   expiry), never a silent skip.
-- List rule ids under `Advice:` in the PR. Security beats performance.
+- REQUIRED in every PR body (CI `ci-advice` fails when an evidence rule has no line):
+
+  ```
+  Advice:
+  - <RULE-ID>: <evidence or n/a, reason>
+  ```
+
+  List the rules that shaped the change. `bosun advice check --pr-body <file> --base origin/main`
+  names each missing id and what to write (it reads committed changes).
+- Security beats performance.
 - To add a source: `/advice <url>`, or follow `advice/CLAUDE.md`.
 
 ## Where notes live

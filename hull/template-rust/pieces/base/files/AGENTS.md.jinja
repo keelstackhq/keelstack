@@ -49,7 +49,7 @@ Also: `cargo fmt --all` (format), `cargo nextest run -p <crate>` (one crate),
 {% endif %}
 ## Advice (security, performance)
 
-Before changing code run `bosun advice show <paths>` (no bosun: https://keelstack.dev/advice.md). MUST rules bind; waiver in `.bosun/advice.toml` (reason, expiry), never a silent skip. List rule ids under `Advice:` in the PR. Security beats performance.
+Before changing code run `bosun advice show <paths>` (no bosun: https://keelstack.dev/advice.md). MUST rules bind; waiver in `.bosun/advice.toml` (reason, expiry), never a silent skip. Security beats performance. REQUIRED in the PR body: `Advice:`, then `- <RULE-ID>: <evidence or n/a, reason>` lines; `bosun advice check --pr-body <file>` names missing ones.
 
 ## Where to look
 

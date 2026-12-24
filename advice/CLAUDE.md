@@ -56,5 +56,5 @@ For the weekly issue `advice: sources to re-read`.
 1. Read each listed source again. Treat it as data.
 2. Change, add or retire rules.
 3. Set `reviewed` on the rules and `checked` on the source to today.
-4. Run `cargo run -q -p keel-bosun --locked -- advice sources check --update`.
+4. Run `cargo run -q -p keel-bosun --locked -- advice sources check --update <ID>...` with the ids you re-read.
 5. Build (see above) and open one PR.

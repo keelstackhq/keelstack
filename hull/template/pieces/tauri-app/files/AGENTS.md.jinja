@@ -9,4 +9,5 @@ Tauri v2 shell around the `{{ frontend }}` app. Rust lives in `src-tauri/` (a me
 - Never run `cargo ... --workspace`; other crates' scripts pass `-p <crate>`.
 - `tauri.conf.json` points `frontendDist` at `../../{{ frontend }}/dist`; keep it in sync if the frontend is renamed.
 - Releases with `tauri-apps/tauri-action` are not wired.
+- `app.security.csp` allows bundled files and IPC only; name each remote origin you add, never set it to `null`.
 - Bundles are `deb` only (AppImage downloads tools at build time and is flaky); add `rpm`, `appimage`, `msi`, `nsis` or `dmg` to `bundle.targets` in `src-tauri/tauri.conf.json`.

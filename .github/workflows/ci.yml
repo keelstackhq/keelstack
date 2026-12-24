@@ -323,15 +323,19 @@ jobs:
           grep -q '^test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/tsc.log"
 
   # The advice rules (advice/CLAUDE.md): dist/ and the embedded copy are fresh, this repo passes
-  # its own config rules, and the metrics script works. bosun builds them, so either change runs it.
+  # its own config rules, the PR body has the `Advice:` evidence lines, and the metrics script
+  # works. Runs on every event: `advice check` reads the whole repo and every PR body.
   ci-advice:
     needs: detect
-    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && (needs.detect.outputs.advice == 'true' || needs.detect.outputs.bosun == 'true')
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.detect.result == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
+      # Full history: the evidence rules are selected by the diff against the base branch.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
+          filter: blob:none
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
@@ -345,7 +349,26 @@ jobs:
         with:
           node-version: 24
       - run: cargo run -q -p keel-bosun --locked -- advice build --check
-      - run: cargo run -q -p keel-bosun --locked -- advice check
+      # Release and bot PRs have no `Advice:` block. The body is the event's: after editing it,
+      # push a commit (a re-run keeps the old body).
+      - name: advice check
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$EVENT" = pull_request ] && [[ "$HEAD_REF" != release/* ]] && [ "$AUTHOR_TYPE" != Bot ]; then
+            printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+            args=(--pr-body "$RUNNER_TEMP/pr-body.md" --base "origin/$BASE_REF")
+          fi
+          if ! cargo run -q -p keel-bosun --locked -- advice check "${args[@]}"; then
+            echo "::error::advice check failed. For missing evidence add to the PR body a line 'Advice:' and one '- <RULE-ID>: <evidence, or n/a, reason>' per rule named above, then push a commit (a re-run keeps the old body)."
+            exit 1
+          fi
       - run: node --test advice/performance/scripts/*.test.mjs
 
   ci-splice:

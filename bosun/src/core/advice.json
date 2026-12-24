@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-24.c47f562f",
+  "version": "2026-12-24.13370e70",
   "topics": [
     "security",
     "performance"
@@ -337,17 +337,17 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "8c03281098ad1b5f4c813c151f39ad145e5cf2aa14b32cfc4f75eb9dc88a8913",
       "topic": "security"
     },
     {
       "id": "owasp-asvs-5",
       "title": "OWASP Application Security Verification Standard 5.0",
       "url": "https://github.com/OWASP/ASVS",
-      "feed": "https://github.com/OWASP/ASVS/releases.atom",
+      "feed": "https://raw.githubusercontent.com/OWASP/ASVS/master/README.md",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "a8a03a36f12cb6e1d45ac7a534814ed7bebf9651f80d430ea94e240dc914ed41",
       "topic": "security"
     },
     {
@@ -357,7 +357,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "ac00589e1bb28f4977b3c82dfb61713b7aac0cbd07b15bd40d8516ef86379524",
       "topic": "security"
     },
     {
@@ -367,7 +367,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "6e0670a12e73f48a2ce1f6a37cf800dc2003e88be62f350a0b6e00f76f447b4a",
       "topic": "security"
     },
     {
@@ -377,7 +377,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "1ed6f55f4c67aed57ab314a167b3950dbd8c641aa0dbe48df33ad22cf49c776d",
       "topic": "security"
     },
     {
@@ -387,7 +387,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "5752f3b2b5616fda447f1187ce6fc3006b15b466e12470049fec682804445dfc",
       "topic": "security"
     },
     {
@@ -397,7 +397,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "8b590d62f15169e3e2660ecfc0d0fba1df9f281b270a3c572e52950b440d0de6",
       "topic": "security"
     },
     {
@@ -407,7 +407,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "9c6ded6a51fbccedd0973d9feed64bc718359ee64e808c8c9ae6c1528f66a48e",
       "topic": "security"
     },
     {
@@ -417,7 +417,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "45398817a6b7cb5b81b5038ad2f2f735b4c6d522b83aa45377cff3a9d197c308",
       "topic": "security"
     },
     {
@@ -427,7 +427,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "3c839124f33f521e68dd1ec9745eadca830d01416380d62283bb9619ee130557",
       "topic": "security"
     },
     {
@@ -437,7 +437,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "8908b5ce4bbfd28d92d1b10361f077b0693d6ae5bb6db403e25f9488526b8ea9",
       "topic": "security"
     },
     {
@@ -447,7 +447,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "7f386a184d9381078d14dd5c365a90318f0591519c5fcc531a91c3410ba66ee3",
       "topic": "security"
     },
     {
@@ -457,17 +457,17 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "29998d81401d871e585b2acd43c20c22ca3c91aae75954188760a593f8d2435f",
       "topic": "security"
     },
     {
       "id": "crates-trusted",
       "title": "crates.io trusted publishing",
-      "url": "https://crates.io/docs/trusted-publishing",
+      "url": "https://rust-lang.github.io/rfcs/3691-trusted-publishing-cratesio.html",
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "add44668135dac23396e94360d50bf4a0fe3cd234fde0a68fa136a9aabbd690d",
       "topic": "security"
     },
     {
@@ -477,7 +477,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "a7250624393df0fe96034fe124878866c61f7bf9dac0399ed4e36b88f186b769",
       "topic": "security"
     },
     {
@@ -487,7 +487,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "278108220b8e49e455e52debeee923662619279eb06da9c6590eec65a7f98333",
       "topic": "security"
     },
     {
@@ -497,7 +497,7 @@
       "feed": "",
       "kind": "tool",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "98a2ed2e2735c7400e101f9dc02f168c898b87f4dbb38eb0cbdc73141d8c383b",
       "topic": "security"
     },
     {
@@ -507,7 +507,7 @@
       "feed": "",
       "kind": "tool",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "d1c707b4c1d683be7436227fde04caebe19397e72508b109aa2299be804f8a90",
       "topic": "security"
     },
     {
@@ -517,7 +517,7 @@
       "feed": "",
       "kind": "tool",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "040d0df7a20a03b2eadaeff43544790a2d3b01abd3bcf7d824805e17f32ac683",
       "topic": "security"
     },
     {
@@ -527,7 +527,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "bac448def010d112c89f3d8a60c9b8fb4e67f4ee5b089f0ffc49dbb655210f76",
       "topic": "security"
     },
     {
@@ -537,7 +537,7 @@
       "feed": "",
       "kind": "tool",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "ef1d3f4a78d50770ada2f85f20e314c6b23d7a319486f911573697b059bfd594",
       "topic": "security"
     },
     {
@@ -547,7 +547,7 @@
       "feed": "https://developers.cloudflare.com/workers/best-practices/workers-best-practices/index.md",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "49be4180ff6b85efdcb7f39f399c6e8a8c3a435baac95aa7690a943aa074572e",
       "topic": "security"
     },
     {
@@ -557,7 +557,7 @@
       "feed": "https://hono.dev/llms.txt",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "2a9c6df0bb96635b7a8a68bc6135b2b3c5b89fcaf6e6cd18599b30b7705d15c2",
       "topic": "security"
     },
     {
@@ -567,7 +567,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "c33ce76c2fab092ccaf170dfe32507ddd803914a67330ea5541ad939623c8e1c",
       "topic": "security"
     },
     {
@@ -577,7 +577,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "ef3b928c7921b8fa0acba8506fcbb85564e341941270072d68629373a28437e9",
       "topic": "security"
     },
     {
@@ -587,7 +587,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "b9034bba326f3984cf9e8d018445d9b2551c2f19141e1ae807cb56d1da881ebd",
       "topic": "security"
     },
     {
@@ -597,7 +597,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "aa55d0bed006832c82b9a61e648f83a5414f356145eb1711592788138c66cd42",
       "topic": "security"
     },
     {
@@ -607,7 +607,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "bf1076d8fbd397c22438ff0e9995df1e80c1d632aa9a6fc2d7d761132c58ea25",
       "topic": "security"
     },
     {
@@ -617,7 +617,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "d17ba0fb8c350bf1d00c4eaebf3d51be737e417f60f7802f46016ac23ab22af6",
       "topic": "security"
     },
     {
@@ -627,7 +627,7 @@
       "feed": "",
       "kind": "incident",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "90caa17b7f9018223c6db564f0f39ad6a17304237804d607292d4908b1adcd23",
       "topic": "security"
     },
     {
@@ -637,7 +637,7 @@
       "feed": "https://web.dev/articles/llms.txt",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "62510189f6976e6eb0ece51fdfe7e2950c751106260f53f81f0c8b26fae8f01f",
       "topic": "performance"
     },
     {
@@ -647,7 +647,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "5f5d2d0c00463bb198fa5038548ac0c0e13f8bf356e482e9934bf973145304e7",
       "topic": "performance"
     },
     {
@@ -657,7 +657,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "58fdd89f032b75e0caff5f6af193682e43fc82eeb39e17fed0f133b441696c15",
       "topic": "performance"
     },
     {
@@ -667,7 +667,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "3ae39d08570d86de374ba6eea329cd80ffb5d4944eab46917eb53fb00089e539",
       "topic": "performance"
     },
     {
@@ -677,7 +677,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "de65ef70cabbf8f8ee042ec5a8d8f60a066a68ac383ab787fbb247bf7b52864e",
       "topic": "performance"
     },
     {
@@ -687,7 +687,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "9c9fb8fca34b3aa35a86c42335e7d5368f7a9fff69b7bf60995d31aa064acc8d",
       "topic": "performance"
     },
     {
@@ -697,17 +697,17 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "de23ba1910192f55c9f85371f5e49926055b1765dcae29eb24861d0475308f77",
       "topic": "performance"
     },
     {
       "id": "astro-docs",
       "title": "Astro docs (islands, images, prefetch)",
       "url": "https://docs.astro.build/en/concepts/islands/",
-      "feed": "https://docs.astro.build/llms.txt",
+      "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "cea7e43988fd666e4005a36a13efc8c312710dd0a7e086bf595cef8b2fc17e4e",
       "topic": "performance"
     },
     {
@@ -717,7 +717,7 @@
       "feed": "https://developers.cloudflare.com/changelog/",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "f576cd3e40e18fed49b512655bedb1ef4d5840832587ab83057c66c6a77094f9",
       "topic": "performance"
     },
     {
@@ -727,7 +727,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "06904e7e26de521e566606810d3258bd966e9b464b91edbfc07ed3e6a4958361",
       "topic": "performance"
     },
     {
@@ -737,7 +737,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "607415c4ff014078635eadc39da9e37f5702e48af80175f0fa7780b8a0129897",
       "topic": "performance"
     },
     {
@@ -747,7 +747,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "9191e00c8013d229c08b66b35db360e1014f34a942b5488788d4306c312aad63",
       "topic": "performance"
     },
     {
@@ -757,7 +757,7 @@
       "feed": "https://hono.dev/llms.txt",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "2a9c6df0bb96635b7a8a68bc6135b2b3c5b89fcaf6e6cd18599b30b7705d15c2",
       "topic": "performance"
     },
     {
@@ -767,7 +767,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "1563ed4fd8cc53c625b1580f512fa9fcedf3a96151a3c1482151b2e170da4351",
       "topic": "performance"
     },
     {
@@ -777,7 +777,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "8ec081e473b74d6b73b5b587ed6e2e7e9f586b9788c905e5949c5bfae2c1d51a",
       "topic": "performance"
     },
     {
@@ -787,7 +787,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "ba8cc7124ba1da4998bba8dad8aa4c8bf69662f70c7619e212c947d4f4ecf7dc",
       "topic": "performance"
     },
     {
@@ -797,17 +797,17 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "2b871e9e45cd453459417ffad5b7e0bf8468c09a0fc37f46cedd20ca58a3ba2c",
       "topic": "performance"
     },
     {
       "id": "min-sized-rust",
       "title": "min-sized-rust",
       "url": "https://github.com/johnthagen/min-sized-rust",
-      "feed": "",
+      "feed": "https://raw.githubusercontent.com/johnthagen/min-sized-rust/main/README.md",
       "kind": "tool",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "f0437d2801232a75be8d27b47ee2e26401b41ccce32eba7e395d4bd09b1684b3",
       "topic": "performance"
     },
     {
@@ -817,7 +817,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "1b926f39f9f3a6a06ac5f8673b4161f1788410aef14c8fdc620cfe393b6653c7",
       "topic": "performance"
     },
     {
@@ -827,7 +827,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "8178e8de205a3640306ee27b574922ebafc302b784f0c7de1967ca79dbec8c94",
       "topic": "performance"
     },
     {
@@ -837,7 +837,7 @@
       "feed": "",
       "kind": "standard",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "f5e810a7c03401a3f9b2eda309ff55c22389c2a6d5eae33afbb969eb024437d6",
       "topic": "performance"
     },
     {
@@ -847,7 +847,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "8fee6aaa34867519d214857c71fa8573873600d41b342b2010e2d2695e8c5bfd",
       "topic": "performance"
     },
     {
@@ -857,7 +857,7 @@
       "feed": "https://docs.expo.dev/llms.txt",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "5647bca64ef098d760d96c741da246ed40c8009c7de9e55d3699cac43e047db6",
       "topic": "performance"
     },
     {
@@ -867,17 +867,17 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "5be78846e92e5fbfd4af6da4e63d7ee97368bb9f434be2a29b75996781fe5597",
       "topic": "performance"
     },
     {
       "id": "node-perf",
       "title": "Node.js docs (diagnostics, compile cache, startup)",
-      "url": "https://nodejs.org/en/learn/diagnostics",
+      "url": "https://nodejs.org/en/learn/getting-started/profiling",
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "8a9bcdd0dd8ea106b845ab23f53f4861a4869d18888047d1787b6202a83fa91a",
       "topic": "performance"
     },
     {
@@ -887,7 +887,7 @@
       "feed": "",
       "kind": "vendor",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "9ad6adeb770dc8e2f2934358cc57314550cc8dd7b29414bceb4e5df7c0ead04c",
       "topic": "performance"
     },
     {
@@ -897,7 +897,7 @@
       "feed": "",
       "kind": "tool",
       "checked": "2026-12-24",
-      "hash": "",
+      "hash": "d60798ab2bd5cc961cf8c0cad56b6ba7fc34cd245542f342419edb1e4b40fd6b",
       "topic": "performance"
     }
   ],
@@ -1355,7 +1355,7 @@
       "applies": [
         "auth"
       ],
-      "rule": "Never put tokens in URLs or `localStorage`. Browser sessions live in `HttpOnly` cookies.",
+      "rule": "Never put session or access tokens in URLs or `localStorage`. Browser sessions live in `HttpOnly` cookies.",
       "why": "Script-readable tokens fall to one XSS.",
       "sources": [
         "owasp-cheatsheets#Session_Management"
@@ -1548,7 +1548,7 @@
       "status": "active",
       "check": {
         "kind": "config",
-        "file": ".github/workflows/*.yml",
+        "file": ".github/workflows/*.y*ml",
         "absent": "allow-unsafe-pr-checkout",
         "required": false
       },
@@ -1843,7 +1843,12 @@
       "check": {
         "kind": "config",
         "file": "**/pnpm-workspace.yaml",
-        "pattern": "(?m)^minimumReleaseAge:\\s*(144\\d|14[5-9]\\d|1[5-9]\\d\\d|[2-9]\\d{3}|\\d{5,})\\b",
+        "exclude": [
+          "**/tests/**",
+          "**/fixtures/**"
+        ],
+        "key": "minimumReleaseAge",
+        "min": 1440,
         "required": false
       },
       "topic": "security"
@@ -2216,7 +2221,7 @@
       "applies": [
         "files-proc"
       ],
-      "rule": "Put `--` before untrusted positional arguments of a subprocess.",
+      "rule": "Put `--` (or the tool's own form, such as `--end-of-options` for git) before untrusted positional arguments of a subprocess.",
       "why": "Input that starts with `-` becomes an option.",
       "sources": [
         "owasp-cheatsheets#OS_Command_Injection_Defense"

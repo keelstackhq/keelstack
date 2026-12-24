@@ -103,15 +103,18 @@ check = { kind = "review" }
 | --- | --- | --- |
 | `review` | none | the reviewer, from the review pack |
 | `lint` | `tool`, `name` | that tool in CI (clippy, zizmor, cargo-deny, oxlint). Informational for bosun |
-| `config` | `file` (glob), then either `key` + one of `equals`/`min`/`exists`, or `pattern` / `absent` (regex) | `bosun advice check` |
+| `config` | `file` (glob), optional `exclude` (globs whose matches are dropped), then either `key` + one of `equals`/`min`/`exists`, or `pattern` / `absent` (regex) | `bosun advice check` |
 | `budget` | `metric`, `max`, `unit` | `bosun advice check --metrics <json>` |
 | `evidence` | `what` | `bosun advice check --pr-body <file>` and the reviewer |
 
 `config` details: `key` is a dotted path read from TOML, JSON or YAML by file extension.
+For `exists = true` a null or an empty string counts as missing.
 `pattern` must match in at least one matched file; `absent` must match in none. No matched file:
 the rule does not apply (pass), unless `required = true`.
 
-`.bosun/advice.toml` (per repo, optional):
+`.bosun/advice.toml` (per repo, optional). `advice check` fails on a parse error, an unknown
+field, or a `[use]` or `[budget]` key that names no use case or active budget metric; the hooks
+and the review pack then use the defaults (the review pack says so):
 
 ```toml
 [use]                                   # use case id -> globs in this repo (added to the default paths)
@@ -174,7 +177,7 @@ bosun advice show [PATH...] [--usecase ID]... [--topic T] [--must] [--json]
                                                  rules for the selected use cases; no args: all active ones
 bosun advice check [--metrics FILE] [--pr-body FILE]
                                                  config rules of active use cases, budgets, evidence, waivers
-bosun advice sources check [--update] [--max-age DAYS]   needs network
+bosun advice sources check [--update [ID...]] [--max-age DAYS]   needs network
 bosun advice sources add URL --topic T --id ID [--title S] [--feed URL] [--kind K]
 ```
 
@@ -212,7 +215,7 @@ Every selected `evidence` rule must have a line: a statement, or `n/a` with a re
 ## Staying current
 
 - `sources.toml` is the registry. `bosun advice sources check` fetches each `feed` (or `url`),
-  hashes it and reports: sources whose hash changed (with the rules that cite them), sources that
+  hashes it and reports: sources whose hash changed or that have none yet (with the rules that cite them), sources that
   fail to load, and rules with `reviewed` older than `--max-age` (default 180).
 - Workflow `.github/workflows/advice-refresh.yml` runs it weekly and keeps one issue
   "advice: sources to re-read" up to date (created only when the report is not empty). An agent
@@ -244,3 +247,4 @@ Keelstack repos need nothing: the hooks do it.
 
 Exact wording of the fixed texts, struct names, test layout. Limits in v1: hull repos get layers
 1, 2 and 4 (no bosun step in their CI yet); `lint` rules are not verified by bosun.
+Budgets are enforced only where a repo passes `--metrics`; keelstack's own CI does not pass it yet.

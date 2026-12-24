@@ -22,3 +22,4 @@ Agents write all the code. Attacks change fast and performance rules are easy to
 ## Consequences
 
 Before changing code, agents run `bosun advice show <paths>` and list rule ids under `Advice:` in the PR. Design: `docs/superpowers/specs/2026-12-24-agent-advice-design.md`. Hull repos get the tell, push and review layers; they have no bosun check step in CI yet.
+Budgets are enforced only where a repo passes `--metrics`; keelstack's own CI does not pass it yet.

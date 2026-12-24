@@ -26,7 +26,7 @@ pub fn block(dir: &Path) -> String {
         if !index.rules.iter().any(|r| r.is_active()) {
             return None;
         }
-        let config = load_config(&root).ok()?;
+        let config = load_config(&root).unwrap_or_default();
         let ids = active_usecases(&index, &config, &tracked(&root).ok()?);
         let mut list = String::new();
         for id in &ids {
@@ -82,7 +82,7 @@ fn new_rules(dir: &Path, input: &Value) -> Option<String> {
     let root = root_of(dir)?;
     let rel = super::pre_tool_use::repo_relative(&root, dir, &path)?;
     let index = load_runtime(&root).ok()?;
-    let selected = selected_usecases(&index, &load_config(&root).ok()?, &[rel]);
+    let selected = selected_usecases(&index, &load_config(&root).unwrap_or_default(), &[rel]);
 
     // A subagent has the parent's session id but its own context.
     let agent = input.get("agent_id").and_then(Value::as_str).unwrap_or("");

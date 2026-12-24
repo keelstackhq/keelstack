@@ -122,6 +122,7 @@ pub fn report(
         })
         .collect();
     out.attention = !(out.changed.is_empty()
+        && out.new.is_empty()
         && out.failed.is_empty()
         && out.stale_rules.is_empty()
         && out.stale_sources.is_empty());
@@ -246,6 +247,18 @@ mod tests {
         assert_eq!(r.stale_rules[0].id, "SEC-A-001");
         assert_eq!(r.stale_sources[0].id, "a");
         assert_eq!(hashes, [("security".into(), "b".into(), hash(b"body"))]);
+    }
+
+    #[test]
+    fn a_new_source_needs_attention() {
+        let mut index = index();
+        index.rules.clear();
+        index.sources.truncate(1);
+        index.sources[0].checked = "2026-12-24".into();
+        let today = day("2026-12-24").unwrap();
+        let (r, _) = report(&index, &|_| Ok(vec![]), today, 180);
+        assert_eq!(r.new.len(), 1);
+        assert!(r.attention);
     }
 
     #[test]

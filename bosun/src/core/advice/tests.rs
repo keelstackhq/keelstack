@@ -286,3 +286,40 @@ fn render_is_deterministic_and_golden() {
 fn embedded_copy_parses() {
     assert!(!embedded().unwrap().usecases.is_empty());
 }
+
+#[test]
+fn exclude_is_a_config_field_only() {
+    let good = rule("SEC-ANY-001", "\"any\"");
+    let review = "check = { kind = \"review\" }";
+    let add = |check: &str| {
+        let mut ix = Index::new(USECASES).unwrap();
+        ix.add_topic(TopicFiles {
+            topic: "security".into(),
+            sources: SOURCES.into(),
+            rules: vec![("a.toml".into(), good.replace(review, check))],
+            short: String::new(),
+        })
+        .map(|()| ix)
+    };
+    let e = add("check = { kind = \"review\", exclude = [\"a\"] }").unwrap_err();
+    assert!(e.contains("SEC-ANY-001") && e.contains("exclude"), "{e}");
+    let config =
+        "check = { kind = \"config\", file = \"a\", absent = \"b\", exclude = [\"x/**\"] }";
+    let ix = add(config).unwrap();
+    assert_eq!(validate(&ix), Vec::<String>::new());
+    assert!(render_json(&ix).contains("\"exclude\""));
+    let ix = add(&config.replace("x/**", "a**b[")).unwrap();
+    assert_eq!(validate(&ix).len(), 1, "{:?}", validate(&ix));
+}
+
+#[test]
+fn repo_config_rejects_unknown_fields() {
+    for bad in [
+        "[uses]\nany = []\n",
+        "waivers = []\n",
+        "[[waiver]]\nrule = \"R\"\nexpire = \"2027-01-01\"\n",
+    ] {
+        let e = parse_repo_config(bad).unwrap_err();
+        assert!(e.contains("unknown field"), "{bad}: {e}");
+    }
+}

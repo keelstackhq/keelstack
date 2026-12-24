@@ -103,6 +103,7 @@ pub fn check(input: &Input) -> Report {
         .changed
         .map(|paths| selected_usecases(index, input.config, paths));
 
+    unknown_keys(input, &mut report);
     let waivers = valid_waivers(input, &mut report);
 
     let mut rules: Vec<&Rule> = rules_for(index, &active, None, false)
@@ -158,6 +159,27 @@ pub fn check(input: &Input) -> Report {
         }
     }
     report
+}
+
+/// A `[use]` or `[budget]` key that nothing reads is a typo, and a failure.
+fn unknown_keys(input: &Input, report: &mut Report) {
+    let index = input.index;
+    let text = ".bosun/advice.toml";
+    for id in input.config.uses.keys() {
+        if !index.usecases.iter().any(|u| u.id == *id) {
+            let detail = format!("[use] {id}: no use case has this id");
+            report.failed.push(&format!("use.{id}"), text, detail);
+        }
+    }
+    for key in input.config.budget.keys() {
+        let known = index.rules.iter().any(|r| {
+            r.is_active() && matches!(&r.check, Check::Budget { metric, .. } if metric == key)
+        });
+        if !known {
+            let detail = format!("[budget] {key}: no active budget rule has this metric");
+            report.failed.push(&format!("budget.{key}"), text, detail);
+        }
+    }
 }
 
 /// A waiver without `paths` covers every hit; with them only a `config` hit wholly inside.
@@ -267,6 +289,7 @@ fn evidence_rule(lines: &[(String, String)], id: &str, what: &str) -> Outcome {
 fn config_rule(input: &Input, check: &Check) -> Outcome {
     let Check::Config {
         file,
+        exclude,
         key,
         equals,
         min,
@@ -282,10 +305,14 @@ fn config_rule(input: &Input, check: &Check) -> Outcome {
         Ok(g) => g,
         Err(e) => return fail(&[], e),
     };
+    let exclude = match crate::core::glob::parse_all(exclude) {
+        Ok(g) => g,
+        Err(e) => return fail(&[], e),
+    };
     let files: Vec<(&str, String)> = input
         .tracked
         .iter()
-        .filter(|p| glob.matches(p))
+        .filter(|p| glob.matches(p) && !exclude.iter().any(|g| g.matches(p)))
         .filter_map(|p| Some((p.as_str(), (input.read)(p)?)))
         .collect();
     if files.is_empty() {
@@ -349,7 +376,9 @@ fn compare(
     exists: Option<bool>,
 ) -> Option<String> {
     if let Some(want) = exists {
-        return (found.is_some() != want).then(|| {
+        // For `exists = true` a null or an empty string is no value.
+        let there = found.is_some_and(|v| !want || !(v.is_null() || v == ""));
+        return (there != want).then(|| {
             if want {
                 "is missing".into()
             } else {
@@ -441,7 +470,8 @@ fn yaml_scalar(text: &str, key: &str) -> Result<Option<Value>, String> {
     if key.contains('.') {
         return Err("only top-level scalar keys are read from YAML".into());
     }
-    for line in text.lines() {
+    let mut lines = text.lines();
+    while let Some(line) = lines.next() {
         let Some(rest) = line
             .strip_prefix(key)
             .and_then(|r| r.trim_start().strip_prefix(':'))
@@ -458,7 +488,16 @@ fn yaml_scalar(text: &str, key: &str) -> Result<Option<Value>, String> {
         }
         let bare = rest.split(" #").next().unwrap_or("").trim();
         if bare.starts_with('#') || bare.is_empty() {
-            // A block or an empty value: present, but no scalar.
+            // A block is a value without a scalar; else the value is empty.
+            let next = lines.find(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#'));
+            let block = next.is_some_and(|l| l.starts_with([' ', '\t']) || l.starts_with("- "));
+            return Ok(Some(if block {
+                Value::Object(Default::default())
+            } else {
+                Value::Null
+            }));
+        }
+        if bare == "~" {
             return Ok(Some(Value::Null));
         }
         return Ok(Some(
@@ -472,7 +511,7 @@ fn yaml_scalar(text: &str, key: &str) -> Result<Option<Value>, String> {
 mod tests {
     use super::*;
 
-    const FILES: [(&str, &str); 4] = [
+    const FILES: [(&str, &str); 6] = [
         ("Cargo.toml", "[profile.release]\ncodegen-units = 1\n"),
         (
             "x/w.jsonc",
@@ -480,6 +519,11 @@ mod tests {
         ),
         ("p.yaml", "age: 1440 # minutes\nflag: true\n"),
         ("src/a.txt", "ok\nbad word\n"),
+        ("n.json", "{\"nul\": null, \"empty\": \"\", \"set\": \"x\"}"),
+        (
+            "q.yaml",
+            "empty:\nnul: null\ntilde: ~ # none\nquoted: \"\"\nblock:\n  # c\n  a: 1\nlist:\n- a\n",
+        ),
     ];
 
     fn run(check: &str, waiver: &str) -> Report {
@@ -553,6 +597,44 @@ mod tests {
         }
         let r = run(&config("file = \"src/*\", absent = \"bad\""), "");
         assert!(r.failed.items[0].detail.starts_with("src/a.txt:2 "));
+    }
+
+    #[test]
+    fn exists_counts_null_and_empty_as_missing() {
+        for (ok, file, key) in [
+            (false, "n.json", "nul"),
+            (false, "n.json", "empty"),
+            (true, "n.json", "set"),
+            (false, "q.yaml", "empty"),
+            (false, "q.yaml", "nul"),
+            (false, "q.yaml", "tilde"),
+            (false, "q.yaml", "quoted"),
+            (true, "q.yaml", "block"),
+            (true, "q.yaml", "list"),
+        ] {
+            let rest = format!("file = \"{file}\", key = \"{key}\", exists = true");
+            assert_eq!(failed(&config(&rest)) == 0, ok, "{rest}");
+        }
+    }
+
+    #[test]
+    fn exclude_drops_matched_files() {
+        let rest = "file = \"**\", absent = \"bad\"";
+        assert_eq!(failed(&config(rest)), 1);
+        let rest = format!("{rest}, exclude = [\"none/**\", \"src/**\"]");
+        assert_eq!(failed(&config(&rest)), 0);
+        let rest = "file = \"src/*\", exclude = [\"src/**\"], absent = \"bad\", required = true";
+        assert_eq!(failed(&config(rest)), 1);
+    }
+
+    #[test]
+    fn unknown_use_case_and_budget_keys_fail() {
+        let r = run(
+            &config("file = \"none\", absent = \"x\""),
+            "[use]\nany = []\nnope = []\n[budget]\nsizes = 1\n",
+        );
+        let found: Vec<&str> = r.failed.items.iter().map(|i| i.rule.as_str()).collect();
+        assert_eq!(found, ["use.nope", "budget.sizes"]);
     }
 
     #[test]

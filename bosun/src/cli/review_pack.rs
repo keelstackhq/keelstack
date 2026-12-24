@@ -421,9 +421,11 @@ fn advice_rules(
     let Some(index) = index.or_else(|| advice::embedded().ok()) else {
         return Ok(None);
     };
+    let mut broken = false;
     let config = match gh.file_at(".bosun/advice.toml", base)? {
         Some(t) => advice::parse_repo_config(&t).unwrap_or_else(|e| {
             eprintln!("bosun: review-pack: .bosun/advice.toml at base: {e}");
+            broken = true;
             RepoConfig::default()
         }),
         None => RepoConfig::default(),
@@ -435,7 +437,13 @@ fn advice_rules(
         None => names.to_vec(),
     };
     let ids = advice::selected_usecases(&index, &config, &all);
-    Ok(advice_section(&index, &config, &ids))
+    let mut section = advice_section(&index, &config, &ids);
+    if broken {
+        section
+            .get_or_insert_with(|| "## Advice rules for this diff\n".into())
+            .push_str("\n`.bosun/advice.toml` at base does not parse: defaults apply.\n");
+    }
+    Ok(section)
 }
 
 /// The section text, at most [`MAX_ADVICE_BYTES`]: SHOULD rules are dropped first.

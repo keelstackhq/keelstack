@@ -87,6 +87,7 @@ fn check(at: &str, check: &Check, out: &mut Vec<String>) {
         }
         Check::Config {
             file,
+            exclude,
             key,
             equals,
             min,
@@ -98,6 +99,9 @@ fn check(at: &str, check: &Check, out: &mut Vec<String>) {
             if file.is_empty() {
                 bad("config check needs file".into());
             } else if let Err(e) = Glob::parse(file) {
+                bad(e);
+            }
+            for e in exclude.iter().filter_map(|g| Glob::parse(g).err()) {
                 bad(e);
             }
             let kinds = [key.is_some(), pattern.is_some(), absent.is_some()];
