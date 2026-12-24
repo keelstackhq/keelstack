@@ -38,8 +38,8 @@ Computer steps first, then phone steps. Typical first run:
 | phone | `crates-trust:<crate>` | trusted publisher on `keel-bosun`, `keel-hoist`, `keel-berth`, `keelstack-cli`: repository `keelstackhq/keelstack`, workflow `release.yml`, environment `release` (https://crates.io/crates/<crate>/settings) |
 | phone | `npm-trust:<package>` | trusted publisher on every npm package: the bosun, splice, hoist, berth and keel launchers and their platform packages (workflow `release.yml`), the cargo-deny packages (workflow `cargo-deny-npm.yml`); environment `release` (https://www.npmjs.com/package/<package>/access). npm provenance needs a public repository |
 
-`BOSUN_REVIEW_CI` stays unset (review.yml off) until bosun's `[review] mode = "ci"`; then
-`gh variable set BOSUN_REVIEW_CI --repo keelstackhq/keelstack --body true` in the same change.
+bosun's `[review] mode = "ci"` is set; review.yml stays off until
+`gh variable set BOSUN_REVIEW_CI --repo keelstackhq/keelstack --body true`. Set `ANTHROPIC_API_KEY` first.
 
 ## Appendix: what `keel up` does
 

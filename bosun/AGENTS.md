@@ -30,7 +30,9 @@ the one JSON object it prints (`ok`, `exit_code`, `data`, `error.fix`, `next`). 
    sides (`<branch>:<branch>`): a chained push without `src:dst` is refused (bosun spec §4).
 5. `bosun pr <issue>` — right after the push it opens or reuses the PR as a draft (no CI runs
    on a draft) and moves the task to review.
-6. Review locally: pack with `bosun review-pack <pr>`; a fresh reviewer subagent reads the pack and
+6. Review: pack with `bosun review-pack <pr>`. Under the `unattended` policy (D-033) the verdict must
+   come from a separate session or from CI review (`[review] mode = "ci"`); one from the PR author's
+   session or its subagents does not count. The reviewer reads the pack and
    returns the verdict JSON, listing every chunk number of the pack in `chunks_reviewed` (a
    missing one is refused). The reviewer's final message is only the verdict JSON and it writes no
    file; the orchestrator keeps the copy and relays it with `bosun verdict comment --from -`

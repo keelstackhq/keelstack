@@ -56,7 +56,7 @@ jobs:
         id: app
         # The next step says what to fix.
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.BOSUN_APP_CLIENT_ID }}
           private-key: ${{ secrets.BOSUN_APP_KEY }}
@@ -97,7 +97,7 @@ jobs:
       # Empty when there is no outcome file.
       artifact: ${{ steps.outcome.outputs.artifact-id }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
@@ -129,7 +129,7 @@ jobs:
       - name: outcome
         id: outcome
         if: ${{ !cancelled() }}
-        uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-ci-${{ github.run_attempt }}
           path: ${{ runner.temp }}/review-ci-outcome.json
@@ -162,7 +162,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
@@ -188,7 +188,7 @@ jobs:
         if: needs.review.outputs.artifact != ''
         # Without the file bosun posts a red gate.
         continue-on-error: true
-        uses: actions/download-artifact@70fc10c6e5e1ce46ad2ea6f2b72d43f7d47b13c3 # v8.0.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.review.outputs.artifact }}
           path: ${{ runner.temp }}/review-ci-in
@@ -197,7 +197,7 @@ jobs:
         id: app
         # Without a token bosun refuses to post (exit 3).
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.BOSUN_APP_CLIENT_ID }}
           private-key: ${{ secrets.BOSUN_APP_KEY }}

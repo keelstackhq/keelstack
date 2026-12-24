@@ -78,6 +78,8 @@ storage = [{ kind = "gh-env-secret", repo = "keelstackhq/keelstack", env = "bosu
 consumers = [
   { workflow = "main-health.yml", job = "report", environment = "bosun-app" },
   { workflow = "main-open.yml", job = "judge", environment = "bosun-app" },
+  { workflow = "review.yml", job = "preflight", environment = "bosun-app" },
+  { workflow = "review.yml", job = "post", environment = "bosun-app" },
   { workflow = "risk.yml", job = "risk", environment = "bosun-app" },
   { workflow = "signer.yml", job = "mirror", environment = "bosun-app" },
   { workflow = "signer.yml", job = "judge", environment = "bosun-app" },
