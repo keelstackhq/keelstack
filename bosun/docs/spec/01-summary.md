@@ -60,8 +60,10 @@ Fixed for all commands:
 
 stdout is always exactly one JSON object, also on errors and usage errors; bosun has no table
 output, because its reader is a session (D3). `--json` is accepted and changes nothing, so calls
-read the same as for splice, hoist and berth. Logs and child-process output go to stderr. Hook
-commands are the one exception: their stdout follows the Claude Code hook protocol (§4, S8).
+read the same as for splice, hoist and berth. Logs and child-process output go to stderr. There are
+two exceptions: hook commands, whose stdout follows the Claude Code hook protocol (§4, S8), and
+`bosun completions <bash|zsh|fish>`, whose stdout is the raw shell completion script (an unknown
+shell is still the usage object, exit 2).
 
 ```json
 {"version":1,"command":"claim","ok":false,"exit_code":3,

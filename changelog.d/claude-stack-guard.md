@@ -1,3 +1,4 @@
 - bosun: GitHub list reads fail closed: a 2xx page that is not the expected list is an error, so halt checking can no longer read it as "not halted".
 - bosun: `deps = "report"` covers advisories only: a crashed audit tool and cargo-deny bans, licences and sources failures fail the deps gate.
 - bosun: the session-start PR line skips the repo's default branch, not only `main`/`master`.
+- bosun: `bosun completions <bash|zsh|fish>` prints a shell completion script.

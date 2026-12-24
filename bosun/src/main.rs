@@ -4,6 +4,7 @@ use bosun::cli::COMMANDS;
 use bosun::{BosunError, Cli, CmdResult, envelope};
 use clap::Parser;
 use clap::error::ErrorKind;
+use std::io::Write;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -11,6 +12,12 @@ fn main() -> ExitCode {
         Ok(cli) => cli,
         Err(err) => return usage_error(&err),
     };
+    // The one raw-output command besides hooks: the script is what the shell reads.
+    if let bosun::Command::Completions(a) = &cli.command {
+        // A closed pipe (`| head`) is not an error.
+        let _ = std::io::stdout().write_all(&bosun::cli::completions::script(a));
+        return ExitCode::SUCCESS;
+    }
     bosun::github::http::set_verbose(cli.verbose);
     let command = cli.command.name();
     // Hooks print their own protocol output; no envelope.

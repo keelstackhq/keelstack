@@ -14,6 +14,7 @@ pub mod budget_report;
 pub mod carry_over;
 pub mod ci_log;
 pub mod claim;
+pub mod completions;
 pub mod digest;
 pub mod doctor;
 pub mod enforcement;
@@ -94,7 +95,8 @@ pub mod uninstall;
     version,
     about = "Orchestration helper for repos where agents write all the code",
     long_about = "Orchestration helper for repos where agents write all the code.\n\n\
-        stdout is always one JSON object {version, command, ok, exit_code, data, error, next}.\n\
+        stdout is always one JSON object {version, command, ok, exit_code, data, error, next}\n\
+        (`hook` prints the hook protocol and `completions` a shell script).\n\
         Exit codes: 0 ok, 1 error, 2 usage, 3 conflict, 4 halted, 5 needs-human, 6 limit."
 )]
 pub struct Cli {
@@ -272,6 +274,8 @@ pub enum Command {
     SetupSnippet(SetupSnippetArgs),
     /// The output contract as JSON Schema or TypeScript: the envelope and each command's `data`.
     Schema(SchemaArgs),
+    /// A shell completion script, printed raw on stdout (no JSON envelope).
+    Completions(CompletionsArgs),
 }
 
 /// Top-level command names, in `--help` order.
@@ -332,6 +336,7 @@ pub const COMMANDS: &[&str] = &[
     "migrate",
     "setup-snippet",
     "schema",
+    "completions",
     "enforcement",
     "followups",
     "keygen",
@@ -432,8 +437,15 @@ impl Command {
             Command::Notify(_) => "notify",
             Command::Prereqs(_) => "prereqs",
             Command::Schema(_) => "schema",
+            Command::Completions(_) => "completions",
         }
     }
+}
+
+#[derive(Debug, Args)]
+pub struct CompletionsArgs {
+    #[arg(value_parser = ["bash", "zsh", "fish"])]
+    pub shell: String,
 }
 
 #[derive(Debug, Args)]

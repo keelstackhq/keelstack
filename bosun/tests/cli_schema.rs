@@ -14,13 +14,14 @@ fn schema_cmd(args: &[&str]) -> (i32, Value) {
 }
 
 /// Every envelope command name the CLI can print: `claim`, `wave plan`, `intake`, `intake check`.
-/// Hooks print the Claude Code hook protocol, not the envelope. `trailers` names its envelope
+/// Hooks print the Claude Code hook protocol and `completions` a raw shell script, not the
+/// envelope. `trailers` names its envelope
 /// `trailers` for every subcommand (`Command::name`).
 fn cli_names() -> Vec<String> {
     let mut names = Vec::new();
     for sub in bosun::Cli::command().get_subcommands() {
         let top = sub.get_name();
-        if top == "hook" || top == "help" {
+        if ["hook", "completions", "help"].contains(&top) {
             continue;
         }
         let subs: Vec<_> = sub

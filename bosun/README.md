@@ -53,8 +53,8 @@ cloud sessions install, and the optional Routines: create them from `data.routin
 
 ## For agents
 
-Read [AGENTS.md](AGENTS.md). Every command prints one JSON object (`ok`, `exit_code`, `data`,
-`error.fix`, `next`); do what `error.fix` says and make the calls in `next`. Start with
+Read [AGENTS.md](AGENTS.md). Every command but `hook` and `completions` prints one JSON object
+(`ok`, `exit_code`, `data`, `error.fix`, `next`); do what `error.fix` says and make the calls in `next`. Start with
 `bosun status`, then `bosun claim <issue>`.
 
 ## Install
@@ -157,6 +157,7 @@ repo to booster, per environment, with a prompt for Claude: [docs/migrate-booste
 ## Use
 
 ```text
+bosun completions bash                 # shell completion script (bash, zsh, fish), raw on stdout: source <(bosun completions bash)
 bosun claim 42                         # lease the task's paths; exit 3 if a live lease overlaps
 bosun wave plan 7                      # tasks that can run in parallel now
 bosun pr 42                            # open the PR as a draft: no CI runs on it yet

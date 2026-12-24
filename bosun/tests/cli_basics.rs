@@ -210,3 +210,36 @@ fn commands_equals_clap_subcommands() {
         "missing from COMMANDS: {missing:?}; not in clap: {extra:?}"
     );
 }
+
+#[test]
+fn completions_prints_the_raw_script() {
+    for (shell, mark) in [
+        ("bash", "complete -F"),
+        ("zsh", "#compdef bosun"),
+        ("fish", "complete -c bosun"),
+    ] {
+        // Never refused by the repeat counter: a shell startup file may run it any number of times.
+        for _ in 0..6 {
+            let out = bosun()
+                .env("CLAUDECODE", "1")
+                .env_remove("CI")
+                .env_remove("GITHUB_ACTIONS")
+                .args(["completions", shell])
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{shell}: {out:?}");
+            let script = String::from_utf8(out.stdout).unwrap();
+            assert!(script.contains(mark), "{shell}: {script}");
+            assert!(!script.trim_start().starts_with('{'), "{script}");
+        }
+    }
+}
+
+#[test]
+fn completions_for_an_unknown_shell_is_a_usage_envelope() {
+    let out = bosun().args(["completions", "tcsh"]).output().unwrap();
+    assert_eq!(out.status.code(), Some(2), "{out:?}");
+    let v = one_object(&out.stdout);
+    assert_eq!(v["command"], "completions");
+    assert_eq!(v["error"]["kind"], "usage");
+}

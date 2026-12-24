@@ -87,5 +87,9 @@ pub fn run(mut cli: Cli) -> CmdResult {
         Command::Owners(a) => cli::owners::run(dir, a),
         Command::SetupSnippet(a) => cli::setup_snippet::run(dir, a),
         Command::Schema(a) => cli::schema::run(a),
+        // `main` prints the script raw; a library caller gets it as data.
+        Command::Completions(a) => Ok(Outcome::data(serde_json::json!({
+            "script": String::from_utf8_lossy(&cli::completions::script(a)),
+        }))),
     }
 }
