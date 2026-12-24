@@ -1,0 +1,35 @@
+[[rule]]
+id = "PERF-SQL-001"
+level = "must"
+applies = ["sqlite"]
+rule = "`journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout` set."
+why = "WAL lets readers run during writes; busy_timeout avoids immediate lock errors."
+sources = ["sqlite-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-SQL-002"
+level = "must"
+applies = ["sqlite"]
+rule = "Batch writes inside one transaction. Reuse prepared statements."
+why = "Each implicit transaction pays a commit; preparing repeats parsing."
+sources = ["sqlite-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-SQL-003"
+level = "must"
+applies = ["sqlite"]
+rule = "Hot queries use an index; check with `EXPLAIN QUERY PLAN`."
+why = "A full scan grows with the table."
+sources = ["sqlite-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "evidence", what = "EXPLAIN QUERY PLAN output" }

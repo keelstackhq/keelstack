@@ -182,7 +182,8 @@ pub fn run(cwd: Option<&Path>, input: &Value) -> String {
         eprintln!("bosun: trailers hook: {}", e.message);
     }
     let lessons = format!(
-        "{}{}{}",
+        "{}{}{}{}",
+        dir.as_deref().map(super::advice::block).unwrap_or_default(),
         skew_block(dir.as_deref()),
         lessons_block(dir.as_deref()),
         pin_block(dir.as_deref())

@@ -71,5 +71,8 @@ fn a_cache_older_than_the_ttl_still_denies_held_paths_and_frees_the_rest() {
     );
     assert!(err.contains("warning"), "{err}");
     let (out, _) = pre("http://127.0.0.1:9", tmp.path(), LATER, "docs/x.md");
-    assert_eq!(out, "", "paths the cache does not hold stay free");
+    assert!(
+        common::only_advice(&out),
+        "paths the cache does not hold stay free: {out}"
+    );
 }

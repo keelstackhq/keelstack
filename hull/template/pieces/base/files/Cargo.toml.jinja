@@ -22,6 +22,7 @@ debug = false
 
 [profile.release]
 lto = "thin"
+codegen-units = 1
 {% elif "rust-tool" in pieces %}[workspace]
 resolver = "3"
 members = [
@@ -46,6 +47,7 @@ debug = false
 
 [profile.release]
 lto = "thin"
+codegen-units = 1
 {% elif "rust-service" in pieces %}[workspace]
 resolver = "3"
 members = [
@@ -70,6 +72,7 @@ debug = false
 
 [profile.release]
 lto = "thin"
+codegen-units = 1
 {% elif "tauri-app" in pieces %}[workspace]
 resolver = "3"
 members = [
@@ -94,4 +97,5 @@ debug = false
 
 [profile.release]
 lto = "thin"
+codegen-units = 1
 {% endif %}

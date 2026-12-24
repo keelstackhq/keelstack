@@ -11,6 +11,7 @@ use serde_json::Value;
 use crate::cli::HookCmd;
 use crate::output::{CmdResult, Outcome};
 
+pub mod advice;
 pub mod answers;
 pub mod cache;
 pub mod cli_repeat;

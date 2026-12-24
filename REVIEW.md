@@ -24,6 +24,9 @@ every folder of the monorepo; the folder's own `<folder>/CLAUDE.md` adds its rul
 3. New crates are pinned exactly (in the root `Cargo.toml`) and are in the plan's tech stack.
 4. bosun commands that start or change work check the kill switch.
 5. Nothing merges, tags or force-pushes; auto-merge only through `bosun pr --auto-merge`.
+6. Check the diff against the pack's "Advice rules for this diff" section and cite rule ids: a
+   broken security MUST rule is a blocker; a broken performance MUST rule is a finding unless CI
+   failed it. A new or changed waiver in `.bosun/advice.toml` needs a real reason and an expiry.
 
 Each finding names the file and line, the claim, and the evidence (a quote, a failing input or
 a test). Set `escalate_risk` when the change touches governance, CI, secrets, dependencies or

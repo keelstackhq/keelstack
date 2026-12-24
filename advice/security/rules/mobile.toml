@@ -1,0 +1,59 @@
+[[rule]]
+id = "SEC-MOB-001"
+level = "must"
+applies = ["mobile-app"]
+rule = "Tokens and secrets go to `expo-secure-store` (Keychain, Keystore). Never AsyncStorage."
+why = "AsyncStorage is plain text on disk."
+sources = ["rn-security", "owasp-masvs#MASVS-STORAGE"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-MOB-002"
+level = "must"
+applies = ["mobile-app"]
+rule = "Nothing secret in the app bundle or in `EXPO_PUBLIC_*`. Keys that must stay secret live on a server."
+why = "App bundles are unpacked in minutes."
+sources = ["rn-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-MOB-003"
+level = "must"
+applies = ["mobile-app"]
+rule = "Treat deep link parameters as hostile. Never do a sensitive action from a link without the user confirming. Auth uses universal or app links with PKCE."
+why = "Any app can claim a custom scheme."
+sources = ["rn-security", "owasp-masvs#MASVS-PLATFORM"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-MOB-004"
+level = "must"
+applies = ["mobile-app"]
+rule = "HTTPS only. No cleartext or App Transport Security exception."
+why = "Mobile networks are hostile."
+sources = ["owasp-masvs#MASVS-NETWORK"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-MOB-005"
+level = "should"
+applies = ["mobile-app"]
+rule = "A WebView gets no JavaScript bridge for content you do not control. Restrict its origins."
+why = "A bridge gives a web page native rights."
+sources = ["owasp-masvs#MASVS-PLATFORM"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-MOB-006"
+level = "should"
+applies = ["mobile-app"]
+rule = "Sign over-the-air updates (EAS Update code signing)."
+why = "OTA is a code execution channel."
+sources = ["rn-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

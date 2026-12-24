@@ -4,3 +4,6 @@ packages:
   - npm/*
 # Platform packages are not on the registry until they are published: resolve them here.
 linkWorkspacePackages: true
+
+# A version waits 3 days before an install may pick it (SEC-DEP-002).
+minimumReleaseAge: 4320

@@ -4,6 +4,9 @@
 use clap::{Args, Parser, Subcommand};
 
 pub mod adopt;
+pub mod advice;
+mod advice_check;
+pub mod advice_sources;
 pub mod answer;
 pub mod approve;
 pub mod ask;
@@ -210,6 +213,9 @@ pub enum Command {
     /// Non-blocking review findings in one rolling issue (D-028).
     #[command(subcommand)]
     Followups(FollowupsCmd),
+    /// Security and performance rules for agents (`advice/`).
+    #[command(subcommand)]
+    Advice(AdviceCmd),
     /// Claude Code hook entry points.
     #[command(subcommand)]
     Hook(HookCmd),
@@ -343,6 +349,7 @@ pub const COMMANDS: &[&str] = &[
     "merge",
     "owners",
     "rules",
+    "advice",
 ];
 
 impl Command {
@@ -390,6 +397,13 @@ impl Command {
             Command::Lesson(LessonCmd::Hit(_)) => "lesson hit",
             Command::Lesson(LessonCmd::Capture(_)) => "lesson capture",
             Command::Lesson(LessonCmd::Triage(_)) => "lesson triage",
+            Command::Advice(AdviceCmd::Build(_)) => "advice build",
+            Command::Advice(AdviceCmd::Show(_)) => "advice show",
+            Command::Advice(AdviceCmd::Check(_)) => "advice check",
+            Command::Advice(AdviceCmd::Sources(AdviceSourcesCmd::Check(_))) => {
+                "advice sources check"
+            }
+            Command::Advice(AdviceCmd::Sources(AdviceSourcesCmd::Add(_))) => "advice sources add",
             Command::Hook(HookCmd::PreToolUse) => "hook pre-tool-use",
             Command::Hook(HookCmd::PostToolUse) => "hook post-tool-use",
             Command::Hook(HookCmd::SessionStart) => "hook session-start",
@@ -1078,6 +1092,91 @@ pub struct FollowupsAddArgs {
     /// The verdict JSON: `-` for stdin, or a file.
     #[arg(long, default_value = "-")]
     pub from: String,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AdviceCmd {
+    /// Validate `advice/` and write `advice/dist/` and the embedded copy (keelstack monorepo).
+    Build(AdviceBuildArgs),
+    /// Print the rules of the use cases of these paths; no arguments: all active ones.
+    Show(AdviceShowArgs),
+    /// Check the config, budget and evidence rules of this repo, with its waivers.
+    Check(AdviceCheckArgs),
+    /// The source registry under `advice/` (keelstack monorepo; needs the network).
+    #[command(subcommand)]
+    Sources(AdviceSourcesCmd),
+}
+
+#[derive(Debug, Args)]
+pub struct AdviceCheckArgs {
+    /// JSON object `{metric: number}` for the budget rules.
+    #[arg(long, value_name = "FILE")]
+    pub metrics: Option<PathBuf>,
+    /// The PR body, for the evidence rules.
+    #[arg(long, value_name = "FILE")]
+    pub pr_body: Option<PathBuf>,
+    /// The base of the changed files for the evidence rules (default: origin/main).
+    #[arg(long, value_name = "REF")]
+    pub base: Option<String>,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AdviceSourcesCmd {
+    /// Fetch every source; report changed, failed and stale ones.
+    Check(AdviceSourcesCheckArgs),
+    /// Fetch a URL once and add it to a topic.
+    Add(AdviceSourcesAddArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct AdviceSourcesCheckArgs {
+    /// Rewrite the `hash` line of these sources; without ids, of every fetched one.
+    #[arg(long, value_name = "ID", num_args = 0..)]
+    pub update: Option<Vec<String>>,
+    /// Days after which a rule or a source counts as stale.
+    #[arg(long, value_name = "DAYS", default_value_t = 180)]
+    pub max_age: u32,
+}
+
+#[derive(Debug, Args)]
+pub struct AdviceSourcesAddArgs {
+    /// https URL of the source.
+    pub url: String,
+    #[arg(long)]
+    pub topic: String,
+    /// kebab-case, unique in the topic.
+    #[arg(long)]
+    pub id: String,
+    #[arg(long)]
+    pub title: Option<String>,
+    /// URL to hash instead of the page.
+    #[arg(long)]
+    pub feed: Option<String>,
+    /// standard, vendor (default), tool or incident.
+    #[arg(long)]
+    pub kind: Option<String>,
+}
+
+#[derive(Debug, Args)]
+pub struct AdviceBuildArgs {
+    /// Write nothing; fail and name each generated file that is stale or missing.
+    #[arg(long)]
+    pub check: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct AdviceShowArgs {
+    /// Repo-relative files you are about to change.
+    pub paths: Vec<String>,
+    /// Add a use case by id (repeatable).
+    #[arg(long = "usecase", value_name = "ID")]
+    pub usecases: Vec<String>,
+    /// Only this topic.
+    #[arg(long)]
+    pub topic: Option<String>,
+    /// Only `must` rules.
+    #[arg(long)]
+    pub must: bool,
 }
 
 #[derive(Debug, Subcommand)]

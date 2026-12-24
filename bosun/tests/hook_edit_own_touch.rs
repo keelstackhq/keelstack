@@ -68,7 +68,7 @@ fn edit(fake: &FakeGithub, repo: &Path, rel: &str) -> Option<String> {
         .unwrap();
     assert_eq!(out.status.code(), Some(0));
     let stdout = String::from_utf8_lossy(&out.stdout);
-    if stdout.is_empty() {
+    if common::only_advice(&stdout) {
         assert_eq!(String::from_utf8_lossy(&out.stderr), "", "{rel}");
         return None;
     }

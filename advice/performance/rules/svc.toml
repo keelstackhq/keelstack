@@ -1,0 +1,71 @@
+[[rule]]
+id = "PERF-SVC-001"
+level = "must"
+applies = ["rust-service"]
+rule = "Never block the async runtime: no `std::fs`, `std::thread::sleep`, sync lock held across `.await`, or long CPU work in a task. Use `spawn_blocking` or rayon."
+why = "A blocked worker thread stalls every task scheduled on it."
+sources = ["tokio-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "lint", tool = "clippy", name = "clippy::await_holding_lock" }
+
+[[rule]]
+id = "PERF-SVC-002"
+level = "must"
+applies = ["rust-service"]
+rule = "Channels are bounded. Concurrency is limited (`Semaphore`, tower `ConcurrencyLimit`). No unbounded `spawn` per item."
+why = "Unbounded queues and spawns grow until memory runs out."
+sources = ["tokio-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-SVC-003"
+level = "must"
+applies = ["rust-service"]
+rule = "Inbound requests and outbound calls have timeouts (tower `TimeoutLayer`, client timeout)."
+why = "Without timeouts, slow peers hold tasks and connections."
+sources = ["tokio-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-SVC-004"
+level = "must"
+applies = ["rust-service"]
+rule = "One shared connection pool, sized to the database limit. No connection per request."
+why = "Connection setup is costly and the database caps connections."
+sources = ["pg-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-SVC-005"
+level = "should"
+applies = ["rust-service"]
+rule = "Response compression on; bodies streamed."
+why = "Compression and streaming cut transfer time and memory."
+sources = ["mdn-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-SVC-006"
+level = "should"
+applies = ["rust-service"]
+rule = "A load smoke test (oha or k6) holds the p99 budget."
+why = "Latency regressions show only under concurrent load."
+sources = []
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "p99_ms", max = 100, unit = "ms" }

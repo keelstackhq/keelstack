@@ -1,5 +1,11 @@
 /docs/*.md
   Content-Type: text/markdown; charset=utf-8
+/advice.md
+  Content-Type: text/markdown; charset=utf-8
+/security.md
+  Content-Type: text/markdown; charset=utf-8
+/performance.md
+  Content-Type: text/markdown; charset=utf-8
 /migrate.md
   Content-Type: text/markdown; charset=utf-8
 /assess/*

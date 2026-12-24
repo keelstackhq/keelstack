@@ -1,0 +1,23 @@
+[[rule]]
+id = "PERF-FLY-001"
+level = "must"
+applies = ["fly"]
+rule = "`primary_region` is the database region. Concurrency soft and hard limits are set."
+why = "Distance to the database adds latency to every query; limits drive load balancing."
+sources = ["fly-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-FLY-002"
+level = "should"
+applies = ["fly"]
+rule = "Latency-sensitive apps keep `min_machines_running >= 1`."
+why = "A stopped machine adds a cold start to the next request."
+sources = ["fly-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }

@@ -36,7 +36,16 @@ fn cli_names() -> Vec<String> {
             names.push(top.to_string());
         }
         for s in subs {
-            names.push(format!("{top} {}", s.get_name()));
+            let name = format!("{top} {}", s.get_name());
+            let third: Vec<_> = (s.get_subcommands())
+                .filter(|t| t.get_name() != "help")
+                .map(|t| format!("{name} {}", t.get_name()))
+                .collect();
+            if third.is_empty() {
+                names.push(name);
+            } else {
+                names.extend(third);
+            }
         }
     }
     names.sort();

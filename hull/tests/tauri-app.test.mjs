@@ -55,6 +55,10 @@ test("tauri.conf.json wires the frontend instance (spec 6.7)", async () => {
   assert.equal(conf.build.devUrl, "http://localhost:5173");
   assert.deepEqual(conf.bundle.targets, ["deb"]);
   assert.match(conf.identifier, /^[A-Za-z0-9.-]+$/);
+  const { csp } = conf.app.security;
+  assert.match(csp, /^default-src 'self';/);
+  assert.match(csp, /connect-src 'self' ipc: http:\/\/ipc\.localhost/);
+  assert.doesNotMatch(csp, /unsafe-eval|\*|https:|script-src/);
 });
 
 test("icons are copied byte for byte", async () => {

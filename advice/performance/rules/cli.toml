@@ -1,0 +1,59 @@
+[[rule]]
+id = "PERF-CLI-001"
+level = "must"
+applies = ["rust-cli"]
+rule = "Rust CLI startup (`--version`) stays under the budget."
+why = "CLIs run often, in loops and CI, so startup cost repeats."
+sources = ["rust-perf-book"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "rust_cli_startup_ms", max = 50, unit = "ms" }
+
+[[rule]]
+id = "PERF-CLI-002"
+level = "must"
+applies = ["rust-cli"]
+rule = "The Rust CLI release binary stays under the size budget."
+why = "Binary size affects download and install time."
+sources = ["min-sized-rust"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "rust_cli_artifact_bytes", max = 15728640, unit = "bytes" }
+
+[[rule]]
+id = "PERF-CLI-003"
+level = "should"
+applies = ["rust-cli", "npm-cli"]
+rule = "Load heavy parts lazily: no async runtime, network or big import for commands that do not need them."
+why = "Commands that skip heavy setup start faster."
+sources = ["node-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-CLI-004"
+level = "must"
+applies = ["npm-cli"]
+rule = "Node CLI startup (`--version`) stays under the budget."
+why = "Node startup is dominated by loading modules."
+sources = ["node-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "npm_cli_startup_ms", max = 200, unit = "ms" }
+
+[[rule]]
+id = "PERF-CLI-005"
+level = "must"
+applies = ["npm-cli"]
+rule = "The Node CLI bundle stays under the size budget."
+why = "Bundle size affects install time and module loading."
+sources = ["node-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "npm_cli_bundle_gzip", max = 1048576, unit = "bytes" }

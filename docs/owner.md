@@ -27,6 +27,11 @@ Nothing to do; they show in `bosun inbox` only when something is stuck:
 - Brake (no CLI command): open an issue labelled `bosun:halt` (as an owner), or `gh variable set BOSUN_HALT --body 1`; close the issue or delete the variable to resume. Go back: PR with `policy = "quorum"` and `owner_delegation = "all"` (no approval needed).
 - Once: `gh label create bosun:sensitive` if the notice says the label was not set.
 
+## Advice
+- Agents outside keelstack repos: paste `Follow https://keelstack.dev/advice.md`.
+- Add a source: `/advice <url>`. The weekly issue `advice: sources to re-read` lists what changed.
+- Waivers (`.bosun/advice.toml`) show up under risk-check (`R-gov`).
+
 ## Per release
 Tap `release` once per release (the environment reviewer). Steps: `docs/releasing.md`.
 

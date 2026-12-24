@@ -1,0 +1,23 @@
+[[rule]]
+id = "PERF-LIB-001"
+level = "must"
+applies = ["ts-lib"]
+rule = "ESM, `\"sideEffects\": false`, named exports, no barrel that pulls everything."
+why = "Tree shaking needs ESM and side-effect-free modules."
+sources = ["webdev-budgets"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-LIB-002"
+level = "must"
+applies = ["ts-lib"]
+rule = "Package size stays under the budget."
+why = "Library bytes are paid by every consumer."
+sources = ["webdev-budgets"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "lib_gzip", max = 20000, unit = "bytes" }

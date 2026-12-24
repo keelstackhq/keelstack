@@ -49,10 +49,11 @@ pub fn run(cwd: Option<&Path>, input: &Value) -> Option<String> {
             (Some(d), Some(t)) => {
                 let tool_input = input.get("tool_input").unwrap_or(&Value::Null);
                 let out = super::refusal::apply(&d, t, tool_input, out);
-                if !out.as_deref().is_some_and(is_deny) {
-                    super::cli_repeat::reset(&d, t, tool_input);
+                if out.as_deref().is_some_and(is_deny) {
+                    return out;
                 }
-                out
+                super::cli_repeat::reset(&d, t, tool_input);
+                super::advice::push(&d, input, out)
             }
             _ => out,
         }
@@ -926,7 +927,7 @@ fn on_base(root: &Path, rel: &str) -> bool {
 
 /// `path` relative to the repo root, resolved with `canonicalize` when the file or its parent
 /// exists, else `.` and `..` lexically; `None` when it lies outside the repo.
-fn repo_relative(root: &Path, cwd: &Path, path: &str) -> Option<String> {
+pub(super) fn repo_relative(root: &Path, cwd: &Path, path: &str) -> Option<String> {
     use std::path::Component;
     let p = Path::new(path);
     let joined = if p.is_absolute() {

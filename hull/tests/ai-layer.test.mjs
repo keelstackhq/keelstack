@@ -25,8 +25,8 @@ const varsFor = (pieces) => ({
   ...comboVars,
   ...(pieces.includes("secrets") ? { context_prefix: "hullci" } : {}),
 });
-/** Always-loaded bytes ceiling (max measured 5,045: mobile + specs + coordination, 2026-12-18; 4,789: mobile + specs; 4,521: mobile, base + preact-app + expo-app + rust-service, 2026-12-18; 4,389: site-web, with the system.toml line and shorter wording, 2026-11-27; 4,396 with the D-030 ## UI section; 4,393: base + rust-cli + npm-cli; +64 for the guard.md line and its index entry, 2026-11-20). */
-const CEILING = 5100;
+/** Always-loaded bytes ceiling (max measured 5,437: mobile + specs + coordination, Advice PR block required, 2026-12-24; 5,331 before; 5,045: mobile + specs + coordination, 2026-12-18; 4,789: mobile + specs; 4,521: mobile, base + preact-app + expo-app + rust-service, 2026-12-18; 4,389: site-web, with the system.toml line and shorter wording, 2026-11-27; 4,396 with the D-030 ## UI section; 4,393: base + rust-cli + npm-cli; +64 for the guard.md line and its index entry, 2026-11-20). */
+const CEILING = 5500;
 
 /** Parse flat `key: value` frontmatter. */
 function frontmatter(text) {
@@ -568,4 +568,12 @@ test("AGENTS.md says how to reach a PR-ready state and how to wire workspace pac
     assert.match(text, /workspace:\*/);
     assert.ok(lineCount(text) <= 60, `${pieces} AGENTS.md ${lineCount(text)}`);
   }
+});
+
+test("AGENTS.md tells agents to read the advice rules before changing code", async () => {
+  const text = await read((await renderCombo(["base"])).dir, "AGENTS.md");
+  assert.match(text, /^## Advice \(security, performance\)$/m);
+  assert.match(text, /`bosun advice show <paths>`[^\n]*https:\/\/keelstack\.dev\/advice\.md/);
+  assert.match(text, /\.bosun\/advice\.toml[\s\S]*never a\s+silent skip/);
+  assert.match(text, /Security beats performance/);
 });

@@ -1,0 +1,99 @@
+[[rule]]
+id = "SEC-AUTH-001"
+level = "must"
+applies = ["auth"]
+rule = "Use a maintained auth library or provider. Do not hand-write password login, JWT verification or OAuth flows."
+why = "Auth bugs are subtle and fatal."
+sources = ["owasp-top10-2025#A07"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-AUTH-002"
+level = "must"
+applies = ["auth"]
+rule = "Store passwords with Argon2id (or scrypt, bcrypt) and a per-user salt. Never reversible, never logged."
+why = "Fast hashes are cracked in bulk after a leak."
+sources = ["owasp-cheatsheets#Password_Storage", "owasp-asvs-5#V6"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-AUTH-003"
+level = "must"
+applies = ["auth"]
+rule = "Session cookies: `HttpOnly`, `Secure`, `SameSite=Lax` or stricter, `__Host-` prefix. New session id at login. Logout ends the session on the server."
+why = "Stops theft, fixation and reuse of sessions."
+sources = ["owasp-cheatsheets#Session_Management", "owasp-asvs-5#V7"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-AUTH-004"
+level = "must"
+applies = ["auth"]
+rule = "JWT: fix the algorithm, verify signature, `exp`, `iss` and `aud`. Never accept `none`. Keep lifetimes short."
+why = "Unverified claims let anyone be anyone."
+sources = ["owasp-cheatsheets#JSON_Web_Token", "owasp-asvs-5#V9"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-AUTH-005"
+level = "must"
+applies = ["auth"]
+rule = "Never put session or access tokens in URLs or `localStorage`. Browser sessions live in `HttpOnly` cookies."
+why = "Script-readable tokens fall to one XSS."
+sources = ["owasp-cheatsheets#Session_Management"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-AUTH-006"
+level = "must"
+applies = ["auth"]
+rule = "OAuth: authorization code flow with PKCE, exact redirect URI match, `state` checked."
+why = "Loose redirect matching leaks codes."
+sources = ["owasp-asvs-5#V10"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-AUTH-007"
+level = "must"
+applies = ["auth"]
+rule = "Login, reset and verify routes: rate limit, same answer for unknown user and wrong password, reset tokens single-use and short-lived."
+why = "Stops enumeration and brute force."
+sources = ["owasp-cheatsheets#Authentication", "owasp-cheatsheets#Forgot_Password"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-AUTH-008"
+level = "must"
+applies = ["auth"]
+rule = "Decide access from the server-side session identity. Never from an id, role or flag that the client sent."
+why = "Client-sent identity is attacker-controlled."
+sources = ["owasp-top10-2025#A01", "owasp-api-2023#API5"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-AUTH-009"
+level = "should"
+applies = ["auth"]
+rule = "Multi-tenant: scope every query by the tenant from the session. Test that cross-tenant access is denied."
+why = "One missing filter exposes every customer."
+sources = ["owasp-api-2023#API1"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-AUTH-010"
+level = "should"
+applies = ["auth"]
+rule = "Offer passkeys or MFA. Require one for admin accounts."
+why = "Passwords alone are phished."
+sources = ["owasp-asvs-5#V6"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

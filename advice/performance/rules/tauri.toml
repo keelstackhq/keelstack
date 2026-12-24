@@ -1,0 +1,35 @@
+[[rule]]
+id = "PERF-TAURI-001"
+level = "must"
+applies = ["tauri-app"]
+rule = "No chatty IPC: batch calls, no `invoke` per frame or per item. Large data goes through channels or binary responses, not JSON."
+why = "Each IPC call serializes data and crosses the process boundary."
+sources = ["tauri-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-TAURI-002"
+level = "must"
+applies = ["tauri-app"]
+rule = "Heavy work runs in async Rust commands off the main thread."
+why = "Work on the main thread freezes the window."
+sources = ["tauri-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-TAURI-003"
+level = "should"
+applies = ["tauri-app"]
+rule = "Installer size stays under the budget."
+why = "Installer size affects download and install time."
+sources = ["tauri-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "tauri_installer_bytes", max = 20971520, unit = "bytes" }

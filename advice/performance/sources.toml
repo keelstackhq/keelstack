@@ -1,0 +1,242 @@
+[[source]]
+id = "webdev-cwv"
+title = "web.dev Core Web Vitals + top-cwv"
+url = "https://web.dev/articles/top-cwv"
+feed = "https://web.dev/articles/llms.txt"
+kind = "vendor"
+checked = "2026-12-24"
+hash = "62510189f6976e6eb0ece51fdfe7e2950c751106260f53f81f0c8b26fae8f01f"
+
+[[source]]
+id = "webdev-budgets"
+title = "web.dev performance budgets"
+url = "https://web.dev/articles/incorporate-performance-budgets-into-your-build-tools"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "5f5d2d0c00463bb198fa5038548ac0c0e13f8bf356e482e9934bf973145304e7"
+
+[[source]]
+id = "mdn-perf"
+title = "MDN Web Performance (+ HTTP caching)"
+url = "https://developer.mozilla.org/en-US/docs/Web/Performance"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "58fdd89f032b75e0caff5f6af193682e43fc82eeb39e17fed0f133b441696c15"
+
+[[source]]
+id = "almanac"
+title = "HTTP Archive Web Almanac, Performance chapter"
+url = "https://almanac.httparchive.org/en/2025/performance"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = "3ae39d08570d86de374ba6eea329cd80ffb5d4944eab46917eb53fb00089e539"
+
+[[source]]
+id = "rfc9111"
+title = "HTTP Caching (RFC 9111)"
+url = "https://www.rfc-editor.org/rfc/rfc9111"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = "de65ef70cabbf8f8ee042ec5a8d8f60a066a68ac383ab787fbb247bf7b52864e"
+
+[[source]]
+id = "react-docs"
+title = "react.dev (React Compiler, memo, transitions)"
+url = "https://react.dev/learn/react-compiler"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "9c9fb8fca34b3aa35a86c42335e7d5368f7a9fff69b7bf60995d31aa064acc8d"
+
+[[source]]
+id = "preact-docs"
+title = "Preact docs (signals, compat differences)"
+url = "https://preactjs.com/guide/v10/signals/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "de23ba1910192f55c9f85371f5e49926055b1765dcae29eb24861d0475308f77"
+
+[[source]]
+id = "astro-docs"
+title = "Astro docs (islands, images, prefetch)"
+url = "https://docs.astro.build/en/concepts/islands/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "cea7e43988fd666e4005a36a13efc8c312710dd0a7e086bf595cef8b2fc17e4e"
+
+[[source]]
+id = "cf-workers"
+title = "Cloudflare Workers best practices (updated 2026-11-18)"
+url = "https://developers.cloudflare.com/workers/best-practices/workers-best-practices/index.md"
+feed = "https://developers.cloudflare.com/changelog/"
+kind = "vendor"
+checked = "2026-12-24"
+hash = "f576cd3e40e18fed49b512655bedb1ef4d5840832587ab83057c66c6a77094f9"
+
+[[source]]
+id = "cf-do"
+title = "Rules of Durable Objects"
+url = "https://developers.cloudflare.com/durable-objects/best-practices/rules-of-durable-objects/index.md"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "06904e7e26de521e566606810d3258bd966e9b464b91edbfc07ed3e6a4958361"
+
+[[source]]
+id = "cf-d1"
+title = "D1 best practices (indexes, batch, read replication)"
+url = "https://developers.cloudflare.com/d1/best-practices/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "607415c4ff014078635eadc39da9e37f5702e48af80175f0fa7780b8a0129897"
+
+[[source]]
+id = "cf-limits"
+title = "Workers platform limits (CPU, memory, subrequests)"
+url = "https://developers.cloudflare.com/workers/platform/limits/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "9191e00c8013d229c08b66b35db360e1014f34a942b5488788d4306c312aad63"
+
+[[source]]
+id = "hono-docs"
+title = "Hono docs (routers, presets, streaming)"
+url = "https://hono.dev/docs/concepts/routers"
+feed = "https://hono.dev/llms.txt"
+kind = "vendor"
+checked = "2026-12-24"
+hash = "2a9c6df0bb96635b7a8a68bc6135b2b3c5b89fcaf6e6cd18599b30b7705d15c2"
+
+[[source]]
+id = "rust-perf-book"
+title = "The Rust Performance Book"
+url = "https://nnethercote.github.io/perf-book/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "1563ed4fd8cc53c625b1580f512fa9fcedf3a96151a3c1482151b2e170da4351"
+
+[[source]]
+id = "cargo-profiles"
+title = "Cargo book: profiles"
+url = "https://doc.rust-lang.org/cargo/reference/profiles.html"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "8ec081e473b74d6b73b5b587ed6e2e7e9f586b9788c905e5949c5bfae2c1d51a"
+
+[[source]]
+id = "tokio-docs"
+title = "Tokio docs (blocking, spawn_blocking, bounded channels)"
+url = "https://tokio.rs/tokio/topics/bridging"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "ba8cc7124ba1da4998bba8dad8aa4c8bf69662f70c7619e212c947d4f4ecf7dc"
+
+[[source]]
+id = "rust-async-book"
+title = "Async Book (I/O, pitfalls)"
+url = "https://rust-lang.github.io/async-book/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "2b871e9e45cd453459417ffad5b7e0bf8468c09a0fc37f46cedd20ca58a3ba2c"
+
+[[source]]
+id = "min-sized-rust"
+title = "min-sized-rust"
+url = "https://github.com/johnthagen/min-sized-rust"
+feed = "https://raw.githubusercontent.com/johnthagen/min-sized-rust/main/README.md"
+kind = "tool"
+checked = "2026-12-24"
+hash = "f0437d2801232a75be8d27b47ee2e26401b41ccce32eba7e395d4bd09b1684b3"
+
+[[source]]
+id = "pg-docs"
+title = "PostgreSQL manual: Performance Tips, Using EXPLAIN, Indexes"
+url = "https://www.postgresql.org/docs/current/performance-tips.html"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = "1b926f39f9f3a6a06ac5f8673b4161f1788410aef14c8fdc620cfe393b6653c7"
+
+[[source]]
+id = "index-luke"
+title = "Use The Index, Luke"
+url = "https://use-the-index-luke.com/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "8178e8de205a3640306ee27b574922ebafc302b784f0c7de1967ca79dbec8c94"
+
+[[source]]
+id = "sqlite-docs"
+title = "SQLite: query planner, WAL, pragmas"
+url = "https://www.sqlite.org/queryplanner.html"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = "f5e810a7c03401a3f9b2eda309ff55c22389c2a6d5eae33afbb969eb024437d6"
+
+[[source]]
+id = "rn-perf"
+title = "React Native performance + optimizing JS loading"
+url = "https://reactnative.dev/docs/performance"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "8fee6aaa34867519d214857c71fa8573873600d41b342b2010e2d2695e8c5bfd"
+
+[[source]]
+id = "expo-perf"
+title = "Expo: startup metrics, reducing lag"
+url = "https://expo.dev/guides/react-native-startup-metrics-explained"
+feed = "https://docs.expo.dev/llms.txt"
+kind = "vendor"
+checked = "2026-12-24"
+hash = "5647bca64ef098d760d96c741da246ed40c8009c7de9e55d3699cac43e047db6"
+
+[[source]]
+id = "tauri-docs"
+title = "Tauri: app size, IPC"
+url = "https://v2.tauri.app/concept/size/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "5be78846e92e5fbfd4af6da4e63d7ee97368bb9f434be2a29b75996781fe5597"
+
+[[source]]
+id = "node-perf"
+title = "Node.js docs (diagnostics, compile cache, startup)"
+url = "https://nodejs.org/en/learn/getting-started/profiling"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "8a9bcdd0dd8ea106b845ab23f53f4861a4869d18888047d1787b6202a83fa91a"
+
+[[source]]
+id = "fly-docs"
+title = "Fly.io docs (autostop, regions, concurrency limits)"
+url = "https://fly.io/docs/reference/configuration/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = "9ad6adeb770dc8e2f2934358cc57314550cc8dd7b29414bceb4e5df7c0ead04c"
+
+[[source]]
+id = "turbo-docs"
+title = "Turborepo docs (caching, task graph)"
+url = "https://turborepo.com/docs"
+feed = ""
+kind = "tool"
+checked = "2026-12-24"
+hash = "d60798ab2bd5cc961cf8c0cad56b6ba7fc34cd245542f342419edb1e4b40fd6b"

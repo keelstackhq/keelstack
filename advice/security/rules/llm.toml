@@ -1,0 +1,79 @@
+[[rule]]
+id = "SEC-LLM-001"
+level = "must"
+applies = ["llm-feature"]
+rule = "Model output is untrusted input. Validate it before it reaches SQL, a shell, HTML, a file path or a tool call."
+why = "A prompt injection speaks through the model."
+sources = ["owasp-llm", "owasp-agentic"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-LLM-002"
+level = "must"
+applies = ["llm-feature"]
+rule = "Tools given to a model have least privilege. A destructive or outward action needs a human yes or a policy check outside the model."
+why = "Excessive agency is a top LLM risk."
+sources = ["owasp-llm", "owasp-agentic"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-LLM-003"
+level = "must"
+applies = ["llm-feature"]
+rule = "Never put a secret in a prompt or system prompt. Assume prompts leak."
+why = "Prompt extraction is routine."
+sources = ["owasp-llm"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-LLM-004"
+level = "must"
+applies = ["llm-feature"]
+rule = "Keep untrusted content (retrieved docs, user files, web pages) marked and apart from instructions. It never grants a permission."
+why = "Stops injected text from acting as the operator."
+sources = ["owasp-llm", "owasp-agentic"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-LLM-005"
+level = "must"
+applies = ["llm-feature"]
+rule = "Cap tokens, steps, cost and time per request and per user."
+why = "Unbounded consumption is an attack and a bill."
+sources = ["owasp-llm"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-LLM-006"
+level = "should"
+applies = ["llm-feature"]
+rule = "Filter retrieved documents by the user's rights before they reach the model."
+why = "The model cannot keep a secret from its user."
+sources = ["owasp-llm"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-LLM-007"
+level = "should"
+applies = ["llm-feature"]
+rule = "Pin MCP servers and tools by version, review their descriptions and keep an allowlist."
+why = "Tool descriptions are prompt text an attacker can change."
+sources = ["owasp-agentic"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-LLM-008"
+level = "should"
+applies = ["llm-feature"]
+rule = "Log prompts and tool calls for audit, without secrets or personal data."
+why = "Needed to investigate misuse."
+sources = ["owasp-agentic"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

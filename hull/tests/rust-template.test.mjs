@@ -90,6 +90,7 @@ test("rendered rust combo: no Node toolchain files, a cargo workspace with crate
   assert.ok(!existsSync(join(dir, "crates/cli/deny.toml")), "deny.toml lives at the root only");
   const ws = await readFile(join(dir, "Cargo.toml"), "utf8");
   assert.match(ws, /members = \["crates\/\*"\]/);
+  assert.match(ws, /lto = "thin"\ncodegen-units = 1\n/);
   // why members has no "apps/*" (cargo rejects a glob that matches no crate), right above it
   assert.match(ws, /# [^\n]*matches no crate[^\n]*\n(# [^\n]*\n)*members = /);
   assert.match(ws, /# [^\n]*conflict[^\n]*\n(# [^\n]*\n)*members = /);
@@ -466,4 +467,13 @@ test("base ships the Cargo.lock cargo writes for the placeholder workspace", asy
 test("crates/common stays plain (no .jinja): a rename would read as a deleted test", () => {
   assert.ok(existsSync(join(BASE, "crates/common/src/lib.rs")));
   assert.ok(existsSync(join(BASE, "Cargo.lock")));
+});
+
+test("AGENTS.md tells agents to read the advice rules before changing code", async () => {
+  const { dir } = await render(["base"]);
+  const text = await readFile(join(dir, "AGENTS.md"), "utf8");
+  assert.match(text, /^## Advice \(security, performance\)$/m);
+  assert.match(text, /`bosun advice show <paths>`[^\n]*https:\/\/keelstack\.dev\/advice\.md/);
+  assert.match(text, /\.bosun\/advice\.toml[\s\S]*never a\s+silent skip/);
+  assert.match(text, /Security beats performance/);
 });

@@ -17,7 +17,7 @@
 # is. A bosun.toml this parser cannot read, or whose folders differ from FOLDERS, fails the run.
 set -euo pipefail
 
-FOLDERS=(bosun splice hull hoist hoard berth keel decisions site)
+FOLDERS=(advice bosun splice hull hoist hoard berth keel decisions site)
 RUST=(bosun splice hoist hoard berth keel)
 # Root paths that affect no folder: nothing under a folder reads them (checked with grep; site
 # reads only the root Cargo.toml). Keep this list short; anything else affects every folder.

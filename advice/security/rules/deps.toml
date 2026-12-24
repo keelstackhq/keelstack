@@ -1,0 +1,89 @@
+[[rule]]
+id = "SEC-DEP-001"
+level = "must"
+applies = ["deps"]
+rule = "Commit the lockfile. CI installs with it frozen: `cargo ... --locked`, `pnpm install --frozen-lockfile`."
+why = "A floating install pulls whatever was published a minute ago."
+sources = ["owasp-top10-2025#A03"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DEP-002"
+level = "must"
+applies = ["deps"]
+rule = "pnpm: keep `minimumReleaseAge` at 1440 minutes or more (prefer 4320). List exceptions by exact version."
+why = "Most malicious versions are removed within days."
+sources = ["pnpm-supply", "chaindrop-2026"]
+reviewed = "2026-12-24"
+check = { kind = "config", file = "**/pnpm-workspace.yaml", exclude = ["**/tests/**", "**/fixtures/**"], key = "minimumReleaseAge", min = 1440 }
+
+[[rule]]
+id = "SEC-DEP-003"
+level = "must"
+applies = ["deps"]
+rule = "Dependency install scripts stay off. Allow them per package (`allowBuilds`). Never set `dangerouslyAllowAllBuilds`."
+why = "Install scripts are how npm worms run."
+sources = ["pnpm-supply", "chaindrop-2026"]
+reviewed = "2026-12-24"
+check = { kind = "config", file = "**/pnpm-workspace.yaml", absent = "(?m)^dangerouslyAllowAllBuilds:\\s*true" }
+
+[[rule]]
+id = "SEC-DEP-004"
+level = "must"
+applies = ["deps"]
+rule = "CI fails on known vulnerabilities: `cargo deny check advisories` for Rust, `pnpm audit` or osv-scanner for npm."
+why = "Advisory feeds change daily; only a tool keeps up."
+sources = ["cargo-deny", "rustsec", "owasp-top10-2025#A03"]
+reviewed = "2026-12-24"
+check = { kind = "lint", tool = "cargo-deny", name = "advisories" }
+
+[[rule]]
+id = "SEC-DEP-005"
+level = "must"
+applies = ["deps"]
+rule = "Dependencies come from the registry only. No git URL, tarball URL or outside path without a recorded decision."
+why = "Unregistered sources skip every registry control."
+sources = ["cargo-deny", "pnpm-supply"]
+reviewed = "2026-12-24"
+check = { kind = "config", file = "deny.toml", key = "sources.unknown-git", equals = "deny" }
+
+[[rule]]
+id = "SEC-DEP-006"
+level = "must"
+applies = ["deps"]
+rule = "Never commit a registry auth token or change the registry URL in `.npmrc` or `.cargo/config.toml`."
+why = "A changed registry is a silent supply chain swap."
+sources = ["owasp-cicd"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DEP-007"
+level = "should"
+applies = ["deps"]
+rule = "Prefer the standard library, the platform API or a dependency already present. State in the PR why a new one is needed."
+why = "Every dependency is code you did not review."
+sources = ["owasp-top10-2025#A03"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DEP-008"
+level = "should"
+applies = ["deps"]
+rule = "Rust: read the `build.rs` and proc macros of a new crate before adding it. They run on every build."
+why = "Malicious crates act at build time."
+sources = ["rustsec", "anssi-rust"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DEP-009"
+level = "should"
+applies = ["deps"]
+rule = "Let the update bot (Renovate with a release-age delay) move versions. Do not bump to a version you only remember."
+why = "Remembered versions are stale or made up."
+sources = ["owasp-ai-coding"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

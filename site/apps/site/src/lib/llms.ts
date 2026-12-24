@@ -22,6 +22,8 @@ export function buildLlmsTxt(): string {
     "",
     `If you are an agent in a repo to set up, adopt or upgrade: read ${SITE_URL}/agents.md in full first (one file: decide, human-only steps, exact steps, verify, rollback).`,
     "",
+    `Rules: ${SITE_URL}/advice.md ${SITE_URL}/security.md ${SITE_URL}/performance.md`,
+    "",
     `${pinsLine()} Each scenario file below is Setup plus one exact copy-paste block: read only yours.`,
     "",
     ...scenarios.map(

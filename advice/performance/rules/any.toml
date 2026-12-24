@@ -1,0 +1,107 @@
+[[rule]]
+id = "PERF-ANY-001"
+level = "must"
+applies = ["rust", "ts", "sql"]
+rule = "Measure before and after a performance change. Put both numbers and the command in the PR."
+why = "Unmeasured optimizations often change nothing or make things slower."
+sources = ["rust-perf-book"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "evidence", what = "before and after numbers and the command" }
+
+[[rule]]
+id = "PERF-ANY-002"
+level = "must"
+applies = ["any"]
+rule = "Bound all work on user data: every list, query, queue read, fetch and loop has a limit or pagination."
+why = "Unbounded work is fine in tests and fails when data grows."
+sources = ["index-luke"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-ANY-003"
+level = "must"
+applies = ["any"]
+rule = "No I/O call inside a loop when a batch call exists (N+1)."
+why = "Per-item round trips multiply latency and load with the row count."
+sources = ["index-luke"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-ANY-004"
+level = "must"
+applies = ["any"]
+rule = "Every network call has a timeout. Retries have backoff and a cap."
+why = "Without a timeout or retry cap, one slow dependency stalls callers and amplifies outages."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-ANY-005"
+level = "should"
+applies = ["any"]
+rule = "Run independent I/O concurrently, with a concurrency bound."
+why = "Sequential awaits add latencies; unbounded fan-out exhausts connections."
+sources = ["tokio-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-ANY-006"
+level = "must"
+applies = ["deps"]
+rule = "Before adding a runtime dependency, state its size cost (bundle bytes or binary bytes). Prefer the platform API."
+why = "Each dependency adds load, parse or binary size that is hard to remove later."
+sources = ["webdev-budgets"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "evidence", what = "added bundle or binary bytes of the dependency" }
+
+[[rule]]
+id = "PERF-ANY-007"
+level = "should"
+applies = ["any"]
+rule = "A cache needs a key, a TTL and an invalidation rule. Do not cache to hide a slow query."
+why = "A cache without invalidation serves stale data and hides the real cost."
+sources = ["rfc9111"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-ANY-008"
+level = "should"
+applies = ["any"]
+rule = "Stream large payloads. Do not buffer a whole body or file in memory."
+why = "Buffering makes memory grow with payload size and delays the first byte."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-ANY-009"
+level = "must"
+applies = ["any"]
+rule = "Never raise a budget or weaken a security rule to get green. Use a waiver with a reason."
+why = "A raised budget or weaker rule hides the regression instead of fixing it."
+sources = []
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }

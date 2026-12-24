@@ -43,6 +43,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
+      advice: ${{ steps.affected.outputs.advice }}
       bosun: ${{ steps.affected.outputs.bosun }}
       splice: ${{ steps.affected.outputs.splice }}
       hull: ${{ steps.affected.outputs.hull }}
@@ -334,6 +335,54 @@ jobs:
           tsc --version | grep -qx 'Version 6.0.2'
           cargo test -p keel-bosun --locked --test cli_schema_ts -- --exact ts_compiles_when_tsc_is_there | tee "$RUNNER_TEMP/tsc.log"
           grep -q '^test result: ok. 1 passed; 0 failed' "$RUNNER_TEMP/tsc.log"
+
+  # The advice rules (advice/CLAUDE.md): dist/ and the embedded copy are fresh, this repo passes
+  # its own config rules, the PR body has the `Advice:` evidence lines, and the metrics script
+  # works. Runs on every event: `advice check` reads the whole repo and every PR body.
+  ci-advice:
+    needs: detect
+    if: (github.event_name != 'pull_request' || github.event.pull_request.draft == false) && needs.detect.result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      # Full history: the evidence rules are selected by the diff against the base branch.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: bosun
+          cache-bin: "false"
+          save-if: "false"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - run: cargo run -q -p keel-bosun --locked -- advice build --check
+      # Release, `bosun revert` and bot PRs have no `Advice:` block. The body is the event's: after editing it,
+      # push a commit (a re-run keeps the old body).
+      - name: advice check
+        env:
+          EVENT: ${{ github.event_name }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+          BASE_REF: ${{ github.base_ref }}
+          HEAD_REF: ${{ github.head_ref }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "$EVENT" = pull_request ] && [[ "$HEAD_REF" != release/* ]] && [[ "$HEAD_REF" != bosun/revert-* ]] && [ "$AUTHOR_TYPE" != Bot ]; then
+            printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
+            args=(--pr-body "$RUNNER_TEMP/pr-body.md" --base "origin/$BASE_REF")
+          fi
+          if ! cargo run -q -p keel-bosun --locked -- advice check "${args[@]}"; then
+            echo "::error::advice check failed. For missing evidence add to the PR body a line 'Advice:' and one '- <RULE-ID>: <evidence, or n/a, reason>' per rule named above, then push a commit (a re-run keeps the old body)."
+            exit 1
+          fi
+      - run: node --test advice/performance/scripts/*.test.mjs
 
   ci-splice:
     needs: detect
@@ -803,7 +852,7 @@ jobs:
 
   # The one required check. Skipped folder jobs are fine; failed or cancelled ones are not.
   ci-ok:
-    needs: [detect, ci-repo, ci-gates, ci-bosun, ci-splice, ci-hull, ci-hoist, ci-hoard, ci-berth, ci-keel, ci-decisions, ci-site]
+    needs: [detect, ci-repo, ci-gates, ci-advice, ci-bosun, ci-splice, ci-hull, ci-hoist, ci-hoard, ci-berth, ci-keel, ci-decisions, ci-site]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 2

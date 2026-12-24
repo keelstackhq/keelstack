@@ -1,0 +1,59 @@
+[[rule]]
+id = "SEC-WKR-001"
+level = "must"
+applies = ["hono-worker"]
+rule = "Mount Hono `secureHeaders` and `bodyLimit` on the app, `csrf` when cookies carry auth, and `cors` with an explicit origin list."
+why = "The framework has the defenses; they are off until mounted."
+sources = ["hono-middleware"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WKR-002"
+level = "must"
+applies = ["hono-worker"]
+rule = "Keep no request or user data in module scope. An isolate serves many requests."
+why = "Module state leaks one user's data to the next."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WKR-003"
+level = "must"
+applies = ["hono-worker"]
+rule = "Read secrets from `env` bindings set with `wrangler secret`. Never from `vars` or source."
+why = "`vars` are plain text in the repo."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WKR-004"
+level = "must"
+applies = ["hono-worker"]
+rule = "Take the client address from `CF-Connecting-IP`. Never trust `X-Forwarded-For` or other client headers for identity."
+why = "Clients set those headers freely."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WKR-005"
+level = "should"
+applies = ["hono-worker"]
+rule = "Validate every route input with a validator middleware (`@hono/zod-validator` or valibot)."
+why = "One pattern, so no route is missed."
+sources = ["hono-middleware"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WKR-006"
+level = "should"
+applies = ["hono-worker"]
+rule = "Rate limit with the Workers rate limiting binding or a Durable Object."
+why = "In-memory counters do not work across isolates."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
