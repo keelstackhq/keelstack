@@ -5,25 +5,28 @@
 
 use serde_json::Value;
 
-use super::{RUNNERS, WRAPPERS, assigned, base, names_default, split_heredocs, unwrap_runners};
+use super::api_vars::{Vars, all_commands};
+use super::{RUNNERS, WRAPPERS, assigned, base, names_default, unwrap_runners};
 
 /// Stands for text the shell puts in (`$x`, `$( )`, a backtick span, `$'..'`, `{a,b}`, `*`).
-const DYN: char = '\u{1}';
+pub(super) const DYN: char = '\u{1}';
+/// Follows a [`DYN`] whose text may name the GitHub API.
+pub(super) const API: char = '\u{2}';
 
 const UNREAD_PATH: &str = "a write to a GitHub API path the shell builds, which the guard cannot \
     read: write the path out (a `$` in a field value is fine)";
-const OWNER_STEP: &str = "this GitHub API write merges, releases, starts a workflow or changes \
+pub(super) const OWNER_STEP: &str = "this GitHub API write merges, releases, starts a workflow or changes \
     secrets, variables, rules or environments: those are the owner's or the release workflow's";
-const CONTENTS: &str = "a contents write needs one literal `branch` that is not the default \
+pub(super) const CONTENTS: &str = "a contents write needs one literal `branch` that is not the default \
     branch: commit and push your branch, or name it, as in `-f branch=claude/fix-1`";
-const APPROVE: &str = "agents do not approve pull requests: post the review as COMMENT or \
+pub(super) const APPROVE: &str = "agents do not approve pull requests: post the review as COMMENT or \
     REQUEST_CHANGES, with the event written out (no `$`, file or `--input`)";
 const HIDDEN_QUERY: &str = "a GraphQL query the guard cannot see";
-const OWNER_MUTATION: &str = "this GraphQL mutation merges, moves a ref, deploys or changes \
+pub(super) const OWNER_MUTATION: &str = "this GraphQL mutation merges, moves a ref, deploys or changes \
     rules, which agents may not do";
 
 /// GraphQL twins of the endpoints in [`OWNER_SEGMENTS`], besides [`super::GRAPHQL_WRITES`].
-const OWNER_MUTATIONS: &[&str] = &[
+pub(super) const OWNER_MUTATIONS: &[&str] = &[
     "approveDeployments",
     "createCommitOnBranch",
     "createRepositoryRuleset",
@@ -84,9 +87,63 @@ pub(super) fn norm(s: &str) -> String {
 }
 
 /// One simple command: its words without quotes, and whether a pipe or `<` feeds it.
-#[derive(Default)]
 struct Command {
     words: Vec<String>,
+    fed: bool,
+}
+
+/// The source of one [`DYN`] (empty for a glob, a brace list or `$'..'`).
+#[derive(Clone)]
+pub(super) struct Span {
+    pub(super) src: String,
+    pub(super) quoted: bool,
+}
+
+/// A word without quotes: each [`DYN`] in `text` has its [`Span`].
+#[derive(Clone, Default)]
+pub(super) struct Word {
+    pub(super) text: String,
+    pub(super) spans: Vec<Span>,
+}
+
+impl Word {
+    pub(super) fn push(&mut self, c: char) {
+        // A typed control character is no hole.
+        if c != DYN && c != API {
+            self.text.push(c);
+        }
+    }
+
+    pub(super) fn hole(&mut self, src: &str, quoted: bool) {
+        self.text.push(DYN);
+        let src = src.to_string();
+        self.spans.push(Span { src, quoted });
+    }
+
+    pub(super) fn append(&mut self, w: &Word) {
+        self.text.push_str(&w.text);
+        self.spans.extend(w.spans.iter().cloned());
+    }
+
+    /// The words the shell splits an unquoted value into.
+    pub(super) fn split(&self, out: &mut Vec<Word>) {
+        let mut spans = self.spans.iter().cloned();
+        for part in self.text.split_whitespace() {
+            let n = part.matches(DYN).count();
+            out.push(Word {
+                text: part.to_string(),
+                spans: spans.by_ref().take(n).collect(),
+            });
+        }
+    }
+}
+
+/// A command as read, before its variables are filled in.
+#[derive(Default)]
+pub(super) struct Parsed {
+    pub(super) words: Vec<Word>,
+    /// `a=( .. )` and `a+=( .. )`: name, whether it appends, elements.
+    pub(super) arrays: Vec<(String, bool, Vec<Word>)>,
     fed: bool,
 }
 
@@ -116,10 +173,16 @@ fn group_end(c: &[char], from: usize, open: char, close: char) -> Option<usize> 
 
 /// The simple commands of a shell text (heredoc bodies already removed). Redirects and comments
 /// are dropped, `( )` splits, and text the shell puts in becomes [`DYN`].
-fn commands(text: &str) -> Vec<Command> {
+pub(super) fn commands(text: &str) -> Vec<Parsed> {
+    parse(text, true)
+}
+
+/// [`commands`]; `arrays`: whether array assignments are read (their elements hold none).
+fn parse(text: &str, arrays: bool) -> Vec<Parsed> {
     let c: Vec<char> = text.chars().collect();
-    let (mut out, mut cmd) = (Vec::new(), Command::default());
-    let (mut cur, mut quote, mut skip) = (None::<String>, None::<char>, false);
+    let src = |a: usize, b: usize| c[a..b.min(c.len())].iter().collect::<String>();
+    let (mut out, mut cmd) = (Vec::new(), Parsed::default());
+    let (mut cur, mut quote, mut skip) = (None::<Word>, None::<char>, false);
     // The end of the word last searched for a brace list, and whether it has one; whether some
     // `$( )` was left open (then no later one is searched for, so long inputs stay fast).
     let (mut braces, mut open) = ((0, false), false);
@@ -130,7 +193,7 @@ fn commands(text: &str) -> Vec<Command> {
     };
     let mut i = 0;
     // `skip`: the next word is the target of a redirect.
-    fn end(cur: &mut Option<String>, skip: &mut bool, cmd: &mut Command) {
+    fn end(cur: &mut Option<Word>, skip: &mut bool, cmd: &mut Parsed) {
         if let Some(w) = cur.take()
             && !std::mem::take(skip)
         {
@@ -147,7 +210,7 @@ fn commands(text: &str) -> Vec<Command> {
                 let w = cur.get_or_insert_default();
                 match next {
                     Some('\n') => {
-                        if w.is_empty() && q.is_none() {
+                        if w.text.is_empty() && q.is_none() {
                             cur = None;
                         }
                     }
@@ -162,23 +225,29 @@ fn commands(text: &str) -> Vec<Command> {
                 i += 1;
             }
             (_, '`') => {
-                cur.get_or_insert_default().push(DYN);
+                let (from, w) = (i - 1, cur.get_or_insert_default());
                 let close = (i..c.len()).find(|&j| c[j] == '`' && c[j - 1] != '\\');
                 i = close.map_or(i, |j| j + 1);
+                w.hole(&src(from, i), quote.is_some());
             }
             (q, '$') => {
                 let w = cur.get_or_insert_default();
                 match next {
-                    Some('(') => {
-                        w.push(DYN);
-                        i = group(i + 1, '(', ')');
+                    Some(o @ ('(' | '{')) => {
+                        let from = i - 1;
+                        i = group(i + 1, o, if o == '(' { ')' } else { '}' });
+                        w.hole(&src(from, i), q.is_some());
                     }
-                    Some('{') => {
-                        w.push(DYN);
-                        i = group(i + 1, '{', '}');
+                    Some('\'' | '"') if q.is_none() => w.hole("", false),
+                    Some(n) if n.is_alphanumeric() || "_@*#?!$-".contains(n) => {
+                        let from = i - 1;
+                        i += 1;
+                        let name = |x: &char| x.is_ascii_alphanumeric() || *x == '_';
+                        while (n.is_ascii_alphabetic() || n == '_') && c.get(i).is_some_and(name) {
+                            i += 1;
+                        }
+                        w.hole(&src(from, i), q.is_some());
                     }
-                    Some('\'' | '"') if q.is_none() => w.push(DYN),
-                    Some(n) if n.is_alphanumeric() || "_@*#?!$-".contains(n) => w.push(DYN),
                     _ => w.push('$'),
                 }
             }
@@ -195,13 +264,14 @@ fn commands(text: &str) -> Vec<Command> {
             (None, '<' | '>') => {
                 // `<( )` is a file the shell makes; `2>` and `>&1` are parts of a redirect.
                 if next == Some('(') {
-                    cur.get_or_insert_default().push(DYN);
+                    let from = i - 1;
                     i = group(i + 1, '(', ')');
+                    cur.get_or_insert_default().hole(&src(from, i), true);
                     continue;
                 }
                 if cur
                     .as_ref()
-                    .is_some_and(|w| w.bytes().all(|b| b.is_ascii_digit()))
+                    .is_some_and(|w| w.text.bytes().all(|b| b.is_ascii_digit()))
                 {
                     cur = None;
                 }
@@ -217,6 +287,17 @@ fn commands(text: &str) -> Vec<Command> {
             }
             (None, '&') if next == Some('>') => end(&mut cur, &mut skip, &mut cmd),
             (None, ';' | '&' | '|' | '\n' | '(' | ')') => {
+                // `a=( .. )`: the elements are kept; they are judged as a command too.
+                if let Some(w) = cur.take_if(|w| {
+                    x == '(' && arrays && w.text.ends_with('=') && assigned(&w.text).is_some()
+                }) {
+                    let name = w.text.trim_end_matches('=');
+                    let (text, to) = (name.trim_end_matches('+'), group(i, '(', ')'));
+                    let inner = parse(&src(i, to.saturating_sub(1).max(i)), false);
+                    let words = inner.into_iter().flat_map(|p| p.words).collect();
+                    let append = name.ends_with('+');
+                    cmd.arrays.push((text.to_string(), append, words));
+                }
                 end(&mut cur, &mut skip, &mut cmd);
                 skip = false;
                 let piped = x == '|' && next != Some('|') && (i < 2 || c[i - 2] != '|');
@@ -224,7 +305,7 @@ fn commands(text: &str) -> Vec<Command> {
                 cmd.fed = piped;
             }
             (None, _) if x.is_whitespace() => end(&mut cur, &mut skip, &mut cmd),
-            (None, '*') => cur.get_or_insert_default().push(DYN),
+            (None, '*') => cur.get_or_insert_default().hole("", false),
             (None, '{') => {
                 // One look per word: `{a,b}` and `{a..b}` expand, `{owner}` does not.
                 if i > braces.0 {
@@ -232,9 +313,12 @@ fn commands(text: &str) -> Vec<Command> {
                     let list = word.contains(&',') || word.windows(2).any(|w| w == ['.', '.']);
                     braces = (i + word.len(), list && word.contains(&'}'));
                 }
-                let expands = braces.1;
-                cur.get_or_insert_default()
-                    .push(if expands { DYN } else { '{' });
+                let w = cur.get_or_insert_default();
+                if braces.1 {
+                    w.hole("", false);
+                } else {
+                    w.push('{');
+                }
             }
             (None, _) => cur.get_or_insert_default().push(x),
         }
@@ -255,7 +339,7 @@ struct Body {
 impl Body {
     fn field(&mut self, word: &str) {
         match word.split_once('=') {
-            Some((k, v)) if !k.contains(DYN) => self.fields.push((k.trim().into(), v.into())),
+            Some((k, v)) if !k.contains(DYN) => self.fields.push((k.into(), v.into())),
             _ => self.opaque = true,
         }
     }
@@ -272,11 +356,17 @@ impl Body {
         }
     }
 
+    /// The values under `key` in any spelling: for a key whose value may be refused.
     fn all<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a str> {
         self.fields
             .iter()
-            .filter(move |(k, _)| k.eq_ignore_ascii_case(key))
+            .filter(move |(k, _)| k.trim().eq_ignore_ascii_case(key))
             .map(|(_, v)| v.as_str())
+    }
+
+    /// Whether GitHub finds `key`: it reads keys exactly, so `Branch` names nothing.
+    fn has(&self, key: &str) -> bool {
+        self.fields.iter().any(|(k, _)| k == key)
     }
 }
 
@@ -295,6 +385,43 @@ fn event_ok(event: &str) -> bool {
     e.eq_ignore_ascii_case("COMMENT") || e.eq_ignore_ascii_case("REQUEST_CHANGES")
 }
 
+/// The part of a path's segments after `repos/o/r`, `repositories/1` or `orgs/o`. A segment
+/// that is put in at run time may stand for `o/r`.
+pub(super) fn tail<'a>(segs: &'a [&'a str]) -> &'a [&'a str] {
+    let after = |name: &str, n: usize| {
+        let at = segs.iter().position(|s| *s == name)? + 1;
+        let built = |s: &&str| s.contains([DYN, '{', '$']);
+        let dynamic = (at..at + n).find(|&i| segs.get(i).is_some_and(built));
+        Some(dynamic.map_or(at + n, |i| i + 1))
+    };
+    let from = after("repos", 2)
+        .or_else(|| after("repositories", 1))
+        .or_else(|| after("orgs", 1))
+        .unwrap_or(0);
+    segs.get(from..).unwrap_or_default()
+}
+
+/// The segments of a normalised path, `.` and `..` resolved and each cut at `.json` or `?`.
+pub(super) fn segments(path: &str) -> Vec<&str> {
+    let mut segs: Vec<&str> = Vec::new();
+    for s in path.split('/') {
+        match s {
+            "" | "." => {}
+            ".." => {
+                segs.pop();
+            }
+            s => segs.push(s.split(['.', '?', '#', ';']).next().unwrap_or(s)),
+        }
+    }
+    segs
+}
+
+/// Whether writes to the endpoint `tail` are the owner's or the release workflow's.
+pub(super) fn owner_tail(tail: &[&str]) -> bool {
+    matches!(tail, ["git", "refs" | "ref" | "tags", ..])
+        || tail.iter().any(|s| OWNER_SEGMENTS.contains(s))
+}
+
 /// The rule for one write to `path` (an endpoint or a URL without its host).
 fn write_rule(path: &str, body: &mut Body, default_branch: &str) -> Option<&'static str> {
     let (path, query) = path.split_once('?').unwrap_or((path, ""));
@@ -309,30 +436,14 @@ fn write_rule(path: &str, body: &mut Body, default_branch: &str) -> Option<&'sta
     if path.contains([DYN, '{']) {
         return Some(UNREAD_PATH);
     }
-    let mut segs: Vec<&str> = Vec::new();
-    for s in path.split('/') {
-        match s {
-            "" | "." => {}
-            ".." => {
-                segs.pop();
-            }
-            s => segs.push(s.split(['.', '?', '#', ';']).next().unwrap_or(s)),
-        }
-    }
+    let segs = segments(&path);
     if segs.last() == Some(&"graphql") {
         return graphql_rule(body);
     }
-    let after = |name: &str, n: usize| segs.iter().position(|s| *s == name).map(|p| p + n);
-    let from = after("repos", 3)
-        .or_else(|| after("repositories", 2))
-        .or_else(|| after("orgs", 2))
-        .unwrap_or(0);
-    let tail = segs.get(from..).unwrap_or_default();
-    match tail {
+    match tail(&segs) {
         ["contents", ..] => {
-            let mut branches = body.all("branch").peekable();
-            let named = branches.peek().is_some()
-                && branches.all(|b| {
+            let named = body.has("branch")
+                && body.all("branch").all(|b| {
                     let b = b.trim();
                     !b.is_empty()
                         && !b.starts_with('@')
@@ -348,11 +459,7 @@ fn write_rule(path: &str, body: &mut Body, default_branch: &str) -> Option<&'sta
                 || submits && body.all("event").next().is_none();
             bad.then_some(APPROVE)
         }
-        ["git", "refs" | "ref" | "tags", ..] => Some(OWNER_STEP),
-        _ => tail
-            .iter()
-            .any(|s| OWNER_SEGMENTS.contains(s))
-            .then_some(OWNER_STEP),
+        tail => owner_tail(tail).then_some(OWNER_STEP),
     }
 }
 
@@ -533,7 +640,7 @@ fn gh(args: &[&str], code: bool, default_branch: &str) -> Option<&'static str> {
         }
         ["api"] => {
             let (mut method, mut write, mut body) = (None, false, Body::default());
-            let mut overrides = false;
+            let (mut overrides, mut built) = (false, false);
             let long = |n: &str| {
                 let takes =
                     "method field raw-field header jq template preview input hostname cache";
@@ -547,10 +654,18 @@ fn gh(args: &[&str], code: bool, default_branch: &str) -> Option<&'static str> {
                 }
                 "input" => (write, body.opaque) = (true, true),
                 "H" | "header" => overrides |= override_header(v),
-                _ => {}
+                _ => built |= n.contains(DYN),
             });
             if !overrides && method.map_or(!write, reads) {
-                return None;
+                // A word the shell adds beside the endpoint (`$ARGS`) may be `-XPOST`.
+                let beside = |i: usize| {
+                    let mut others = operands.iter().enumerate().filter(|o| o.0 != i);
+                    built || others.any(|o| o.1.contains(DYN))
+                };
+                return (operands.iter().enumerate())
+                    .filter(|(i, _)| beside(*i))
+                    .find_map(|(_, p)| write_rule(p, &mut Body::default(), default_branch))
+                    .filter(|why| *why == OWNER_STEP);
             }
             let endpoint = |o: &&str| {
                 let o = o.trim_start_matches('/');
@@ -586,6 +701,7 @@ pub(super) fn code_calls(code: &str) -> bool {
         "check_output",
         "sh(",
         "fetch(",
+        "graphql(",
         "request",
         "axios",
         "urlopen",
@@ -604,7 +720,7 @@ pub(super) fn code_gh(args: &[&str], default_branch: &str) -> Option<&'static st
 }
 
 /// The path of a GitHub API URL (`api.github.com`, or any host with `/repos/`).
-fn github_path(url: &str) -> Option<String> {
+pub(super) fn github_path(url: &str) -> Option<String> {
     let (head, query) = url.split_once('?').unwrap_or((url, ""));
     let n = norm(head).to_ascii_lowercase();
     let host = "api.github.com";
@@ -615,13 +731,56 @@ fn github_path(url: &str) -> Option<String> {
     Some(format!("{path}?{query}"))
 }
 
-/// `curl`, `wget`, `http`, `https`, `xh`. `named`: the command text names the GitHub API, so a
-/// URL that is all variable may be one.
+/// The host part of a URL, with user and port.
+fn authority(url: &str) -> &str {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    rest.split(['/', '?', '#']).next().unwrap_or(rest)
+}
+
+/// Whether a URL is written out for a server on this machine, which is not GitHub: exactly
+/// `localhost`, `127.0.0.1` or `[::1]` and a port (no user part, no variable).
+pub(super) fn local(url: &str) -> bool {
+    let host = authority(url).to_ascii_lowercase();
+    let port = (["localhost", "127.0.0.1", "[::1]"].iter()).find_map(|h| host.strip_prefix(h));
+    let port = port.is_some_and(|p| match p.strip_prefix(':') {
+        Some(n) => n.bytes().all(|b| b.is_ascii_digit()),
+        None => p.is_empty(),
+    });
+    // A local proxy that takes the target in its path or query is GitHub again.
+    port && !url.contains([DYN, API]) && !norm(url).to_ascii_lowercase().contains("github.com")
+}
+
+/// An option that sends a request for one host to another (`-x`, `--connect-to`, `Host:`), also
+/// by a prefix of its name, as curl takes it.
+fn reroutes(tool: &str, name: &str, value: &str) -> bool {
+    const LONG: &[&str] = &[
+        "connect-to",
+        "resolve",
+        "proxy",
+        "preproxy",
+        "socks",
+        "config",
+        "unix-socket",
+        "abstract-unix-socket",
+        "doh-url",
+    ];
+    let long = |o: &&str| name.len() > 2 && (name.starts_with(*o) || o.starts_with(name));
+    LONG.iter().any(long)
+        || name.contains(DYN)
+        || tool == "curl" && matches!(name, "x" | "K")
+        || tool == "wget" && matches!(name, "e" | "execute")
+        || matches!(name, "H" | "header") && {
+            let v = value.trim_start().to_ascii_lowercase();
+            v.starts_with("host") || v.starts_with(DYN) || v.starts_with('@')
+        }
+}
+
+/// `curl`, `wget`, `http`, `https`, `xh`. `proxy`: the command sets a `*_proxy` variable.
 fn http(
     cmd: &Command,
     name: &str,
     args: &[&str],
-    named: bool,
+    proxy: bool,
     default: &str,
 ) -> Option<&'static str> {
     let httpie = !matches!(name, "curl" | "wget");
@@ -647,7 +806,9 @@ fn http(
         "wget" => "aBDeIiloOPQRTtUwX",
         _ => "aAop",
     };
+    let mut rerouted = proxy;
     let operands = options(args, short, &takes, &mut |n, v| {
+        rerouted |= reroutes(name, n, v);
         if (n == "X" && name == "curl") || is(n, "request") || is(n, "method") {
             // Any write among several (`--next`) counts.
             method = Some(method.unwrap_or(true) && reads(v));
@@ -689,7 +850,9 @@ fn http(
             } else if item.contains('=') {
                 write |= !item.contains("==");
                 body.field(&item.replacen("==", "=", 1));
-            } else if !item.contains(':') {
+            } else if item.contains(':') {
+                rerouted |= item.to_ascii_lowercase().starts_with("host");
+            } else {
                 (write, body.opaque) = (true, true);
             }
         }
@@ -708,23 +871,36 @@ fn http(
     if method.unwrap_or(!write) {
         return None;
     }
+    // A word that is all variable may be such an option.
+    rerouted |= urls.iter().any(|u| u.starts_with(DYN));
     urls.into_iter().find_map(|u| match github_path(u) {
+        _ if !rerouted && local(u) => None,
         // curl expands `[1-3]` itself.
         Some(_) if u.contains('[') => Some(UNREAD_PATH),
         Some(p) => write_rule(&p, &mut body, default),
-        None => (named && u.starts_with(DYN)).then_some(UNREAD_PATH),
+        None => authority(u).contains(API).then_some(UNREAD_PATH),
     })
 }
 
 /// Judges every command a shell runs in `text` (its nested groups are judged on their own).
 pub(super) fn shell_rule(text: &str, default_branch: &str) -> Option<String> {
-    let named = norm(text).to_ascii_lowercase().contains("api.github.com");
-    commands(&split_heredocs(text).0)
-        .iter()
-        .find_map(|c| command_rule(c, named, default_branch))
+    let cmds = all_commands(text, 8);
+    let vars = Vars::new(&cmds, text);
+    let judge = |words: &[Word], fed: bool| {
+        let words = vars.text(words);
+        command_rule(&Command { words, fed }, vars.proxy, default_branch)
+    };
+    // As written, then with each value the text gives its variables.
+    cmds.iter().find_map(|c| {
+        judge(&c.words, c.fed).or_else(|| {
+            let holes = c.words.iter().any(|w| !w.spans.is_empty());
+            (0..if holes { vars.rounds() } else { 0 })
+                .find_map(|k| judge(&vars.expand(&c.words, k)?, c.fed))
+        })
+    })
 }
 
-fn command_rule(cmd: &Command, named: bool, default_branch: &str) -> Option<String> {
+fn command_rule(cmd: &Command, proxy: bool, default_branch: &str) -> Option<String> {
     let all: Vec<&str> = cmd.words.iter().map(String::as_str).collect();
     let mut words = &all[..];
     // Assignments, wrappers and runners before the command, in any order.
@@ -745,7 +921,7 @@ fn command_rule(cmd: &Command, named: bool, default_branch: &str) -> Option<Stri
     let why = match name {
         "gh" => gh(args, false, default_branch),
         "curl" | "wget" | "http" | "https" | "xh" | "xhs" => {
-            http(cmd, name, args, named, default_branch)
+            http(cmd, name, args, proxy, default_branch)
         }
         "find" | "fd" | "fdfind" => {
             let at = args.iter().position(|a| {
@@ -758,48 +934,11 @@ fn command_rule(cmd: &Command, named: bool, default_branch: &str) -> Option<Stri
                 words: args[at + 1..].iter().map(|w| w.to_string()).collect(),
                 fed: cmd.fed,
             };
-            return command_rule(&run, named, default_branch);
+            return command_rule(&run, proxy, default_branch);
         }
         _ => None,
     }?;
     Some(format!("this `{name}` call is refused ({why})"))
-}
-
-/// A statement of interpreter code that writes to an owner endpoint through an HTTP library
-/// (`requests.post("https://api.github.com/repos/o/r/dispatches")`) or approves a review.
-pub(super) fn code_http(statement: &str) -> Option<&'static str> {
-    let s = norm(statement).to_ascii_lowercase();
-    if !s.contains("api.github.com") && !s.contains("/repos/") {
-        return None;
-    }
-    let verbs = ["post", "put", "patch", "delete"];
-    let words: Vec<&str> = s
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let write = verbs.iter().any(|v| s.contains(&format!(".{v}(")))
-        || words
-            .windows(2)
-            .any(|w| matches!(w[0], "method" | "x" | "request") && verbs.contains(&w[1]));
-    if !write {
-        return None;
-    }
-    let path = |w: &&str| w.contains("api.github.com") || w.contains("/repos/");
-    s.split(|c: char| c.is_whitespace() || matches!(c, ',' | '(' | ')' | '`'))
-        .filter(path)
-        .find_map(|w| {
-            let w = github_path(w)?;
-            let segs: Vec<&str> = w.split(['/', '?']).skip(4).collect();
-            if segs.first() == Some(&"contents") {
-                None
-            } else if segs.contains(&"reviews") {
-                words.contains(&"approve").then_some(APPROVE)
-            } else {
-                segs.iter()
-                    .any(|t| OWNER_SEGMENTS.contains(t))
-                    .then_some(OWNER_STEP)
-            }
-        })
 }
 
 /// The workflow `bosun approve --via-signer` asks a session to start (spec §8). It signs nothing

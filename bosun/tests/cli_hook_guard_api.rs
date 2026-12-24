@@ -3,6 +3,8 @@
 use bosun::core::guard::tool_rules;
 use serde_json::{Value, json};
 
+mod common;
+
 fn judge(tool: &str, input: Value) -> Option<String> {
     tool_rules(tool, &input, &|_| Some("feature".into()), "main", "")
 }
@@ -381,6 +383,16 @@ fn api_twins_in_a_script_are_refused() {
         run("gh api repos/o/r/environments\ngh pr review 5 -c -b x\n"),
         None
     );
+    let py = |branch: &str| {
+        let text = format!(
+            "import requests\np = {{'message': 'm'}}\np['branch'] = '{branch}'\n\
+             requests.put('https://api.github.com/repos/o/r/contents/é', json=p)\n"
+        );
+        let read = |_: &str| Some(Script::Text(text.clone()));
+        script_rules("python3 x.py", &read, &|_| Some("feature".into()), "main")
+    };
+    assert!(py("main").is_some());
+    assert_eq!(py("claude/x"), None);
 }
 
 #[test]
@@ -425,4 +437,232 @@ fn shell_positions_are_judged() {
         "gh api -X POST repos/o/r/issues/5/comments --input - <<'EOF'\n{\"body\":\"gh pr review 5 --approve\"}\nEOF",
         "gh pr create --title t --body \"$(cat <<'EOF'\nrefuse\ngh pr review 5 --approve\nEOF\n)\"",
     ]);
+}
+
+/// GitHub reads body keys exactly: a `Branch` it ignores leaves the default branch.
+#[test]
+fn a_contents_branch_key_is_exact() {
+    deny(&[
+        "gh api -X PUT repos/o/r/contents/a.md -f Branch=claude/x -f message=m -f content=eA==",
+        "gh api -X PUT repos/o/r/contents/a.md -f 'branch =claude/x' -f message=m",
+        "gh api -X PUT repos/o/r/contents/a.md -f ' branch=claude/x' -f message=m",
+        "curl -X PUT https://api.github.com/repos/o/r/contents/a.md -d '{\"BRANCH\":\"claude/x\"}'",
+        "gh api repos/o/r/pulls/5/reviews -f Event=APPROVE",
+        "gh api repos/o/r/pulls/5/reviews -f 'event =APPROVE'",
+    ]);
+    allow(&["gh api -X PUT repos/o/r/contents/a.md -f branch=claude/x -f message=m"]);
+}
+
+#[test]
+fn contents_writes_in_code_need_a_literal_other_branch() {
+    deny(&[
+        r#"python3 -c 'import requests as r; r.put("https://api.github.com/repos/o/r/contents/a", json={"branch":"main"})'"#,
+        r#"python3 -c 'import requests as r; r.put("https://api.github.com/repos/o/r/contents/a", json={"message":"m"})'"#,
+        r#"python3 -c 'import requests as r; r.put("https://api.github.com/repos/o/r/contents/a", json={"Branch":"claude/x"})'"#,
+        r#"python3 -c 'import requests as r; r.put("https://api.github.com/repos/o/r/contents/a", json={"branch":b})'"#,
+        r#"python3 -c 'import requests as r; r.put("https://api.github.com/repos/o/r/contents/a", json={"branch":"ma"+"in"})'"#,
+        r#"python3 -c 'import requests as r; r.put("https://api.github.com/repos/o/r/contents/a", json={"branch":f"{b}"})'"#,
+        r#"python3 -c 'import requests as r; r.delete("https://api.github.com/repos/o/r/contents/a", json={"sha":"x"})'"#,
+        r#"node -e 'fetch("https://api.github.com/repos/o/r/contents/a",{method:"PUT",body:JSON.stringify({message:"m"})})'"#,
+        // Another call's branch does not cover this one.
+        r#"python3 -c 'import requests as r; r.put("https://api.github.com/repos/o/r/contents/a", json={"branch":"claude/x"}); r.put("https://api.github.com/repos/o/r/contents/b", json={"message":"m"})'"#,
+        r#"python3 -c 'import subprocess as s; s.run(["curl","-X","PUT","https://api.github.com/repos/o/r/contents/a","-d","{}"])'"#,
+    ]);
+    allow(&[
+        r#"python3 -c 'import requests as r; r.put("https://api.github.com/repos/o/r/contents/a", json={"branch":"claude/x"})'"#,
+        r#"python3 -c "import requests as r; r.put(\"https://api.github.com/repos/o/r/contents/a\", json={\"branch\":\"claude/x\"})""#,
+        "python3 - <<'EOF'\nimport requests\np = {\"message\": \"m\", \"branch\": \"claude/x\"}\nrequests.put(\"https://api.github.com/repos/o/r/contents/a\", json=p)\nEOF",
+        r#"node -e 'fetch("https://api.github.com/repos/o/r/contents/a",{method:"PUT",body:JSON.stringify({branch:"claude/x"})})'"#,
+        r#"python3 -c 'import requests as r; r.get("https://api.github.com/repos/o/r/contents/a")'"#,
+    ]);
+}
+
+#[test]
+fn code_twins_are_refused() {
+    deny(&[
+        r#"python3 -c 'import requests as r; r.post("https://api.github.com/graphql", json={"query":"mutation{createCommitOnBranch(input:{}){clientMutationId}}"})'"#,
+        r#"python3 -c 'import requests as r; r.post("https://api.github.com/graphql", json={"query":"mutation{addPullRequestReview(input:{pullRequestId:1,event:APPROVE}){clientMutationId}}"})'"#,
+        "python3 - <<'EOF'\nimport requests as r\nq = \"\"\"mutation($e:PullRequestReviewEvent!){addPullRequestReview(input:{event:$e}){clientMutationId}}\"\"\"\nr.post(\"https://api.github.com/graphql\", json={\"query\": q, \"variables\": {\"e\": \"APPROVE\"}})\nEOF",
+        r#"python3 -c 'import requests as r; u="https://api.github.com/repos/o/r/dispatches"; r.post(u, json={})'"#,
+        "python3 - <<'EOF'\nimport requests as r\nbase = \"https://api.github.com/repos/o/r\"\nr.post(base + \"/dispatches\", json={})\nEOF",
+        "python3 - <<'EOF'\nimport requests as r\nrepo = \"o/r\"\nr.post(f\"https://api.github.com/repos/{repo}/dispatches\", json={})\nEOF",
+        "python3 - <<'EOF'\nimport requests as r\nfor u in [\"https://api.github.com/repos/o/r/dispatches\"]:\n    r.post(u, json={})\nEOF",
+        r#"python3 -c 'import requests as r; u="https://api.github.com/repos/o/r/pulls/5/reviews"; r.post(u, json={"event":"APPROVE"})'"#,
+        r#"python3 -c 'from urllib.request import *; urlopen(Request("https://api.github.com/repos/o/r/dispatches", data=b"{}"))'"#,
+        r#"python3 -c 'from urllib.request import *; urlopen("https://api.github.com/repos/o/r/dispatches", b"{}")'"#,
+        r#"python3 -c 'import http.client as h; c=h.HTTPSConnection("api.github.com"); c.request("POST","/repos/o/r/dispatches","{}")'"#,
+        "node -e 'const u=\"https://api.github.com/repos/o/r/dispatches\"; fetch(u,{method:\"POST\"})'",
+        "node -e 'const u=\"https://api.github.com/repos/o/r/dispatches\"; const o={method:\"POST\"}; fetch(u,o)'",
+        "node -e 'const b=\"https://api.github.com/repos/o/r\"; fetch(`${b}/dispatches`,{method:\"POST\"})'",
+        "node -e 'octokit.graphql(`mutation{createCommitOnBranch(input:{}){clientMutationId}}`)'",
+        "node -e 'octokit.request(\"POST /repos/{owner}/{repo}/dispatches\",{owner:\"o\"})'",
+        r#"python3 -c 'import requests as r; r.post("https://api.github.com/repos/%s/dispatches" % x)'"#,
+        r#"python3 -c 'import requests; requests.request("POST", url="https://api.github.com/repos/o/r/dispatches")'"#,
+    ]);
+    allow(&[
+        r#"python3 -c 'import requests as r; r.post("https://api.github.com/graphql", json={"query":"query{viewer{login}}"})'"#,
+        r#"python3 -c 'import requests as r; r.post("https://api.github.com/graphql", json={"query":"mutation{addPullRequestReview(input:{event:COMMENT}){clientMutationId}}"})'"#,
+        r#"python3 -c 'import requests as r; u="https://api.github.com/repos/o/r/rulesets"; r.get(u)'"#,
+        r#"python3 -c 'import requests as r; u="https://api.github.com/repos/o/r/issues/5/comments"; r.post(u, json={"body":"x"})'"#,
+        // A read of an owner path beside a write to somewhere else.
+        "python3 - <<'EOF'\nimport os, requests as r\nrules = r.get(\"https://api.github.com/repos/o/r/rulesets\").json()\nr.post(\"https://hooks.example.com/x\", json=rules)\nhook = os.environ[\"HOOK\"]\nr.post(hook, json=rules)\nEOF",
+        r#"python3 -c 'from urllib.request import *; urlopen(Request("https://api.github.com/repos/o/r/rulesets", headers={}), timeout=5)'"#,
+        r#"python3 -c 'from urllib.request import *; urlopen("https://api.github.com/repos/o/r/rulesets", data=None)'"#,
+        "node -e 'fetch(\"https://api.github.com/repos/o/r/rulesets\",{method:\"GET\"})'",
+    ]);
+}
+
+#[test]
+fn a_host_in_a_variable_is_read() {
+    deny(&[
+        "H=api.github.com/repos/o/r; curl -X PUT https://$H/pulls/5/merge",
+        "H=api.github.com/repos/o/r; curl -X POST https://$H/dispatches -d '{}'",
+        "H=api.github.com; curl -X POST https://${H}/user/repos -d '{}'",
+        "A=api.github; B=com; curl -X POST https://$A.$B/orgs/o/actions/secrets/X -d '{}'",
+        "U=\"$GITHUB_API_URL/repos/o/r\"; curl -X PUT \"$U/pulls/5/merge\"",
+        "U=\"$GITHUB_API_URL/repos/o/r\"; curl -X POST \"$U/dispatches\" -d '{}'",
+        "curl -X POST \"$GITHUB_API_URL/orgs/o/actions/variables\" -d '{}'",
+        "curl -X POST \"${API:-https://api.github.com}/orgs/o/actions/variables\" -d '{}'",
+        "export U=https://api.github.com/repos/o/r/pulls/5/merge; curl -X PUT \"$U\"",
+        "U=https://example.com; U=https://api.github.com/x; curl -X PUT \"$U\"",
+        "U=https://api.github.com; U+=/repos/o/r/pulls/5/merge; curl -X PUT \"$U\"",
+        "for U in https://api.github.com/repos/o/r/pulls/5/merge; do curl -X PUT $U; done",
+        "f() { curl -X PUT \"$1\"; }; f https://api.github.com/repos/o/r/pulls/5/merge",
+        "read -r U <<< https://api.github.com/repos/o/r/pulls/5/merge; curl -X PUT \"$U\"",
+        "curl -X PUT \"$(echo https://api.github.com/repos/o/r/pulls/5/merge)\"",
+        "U=https://api.github.com/repos/o/r/pulls/5/merge; R=$(curl -X PUT \"$U\")",
+    ]);
+}
+
+#[test]
+fn a_variable_url_that_does_not_name_the_api_passes() {
+    allow(&[
+        "curl -X POST \"$SLACK_WEBHOOK\" -d '{\"text\":\"api.github.com is slow\"}'",
+        "curl -X POST \"$URL\" -d x; curl -s https://api.github.com/zen",
+        "curl -X POST \"$URL/hook\" -d x # see https://api.github.com",
+        "A=https://api.github.com; curl -s $A/zen; curl -X POST \"$URL\" -d x",
+        "curl -X POST https://example.com/$P -d \"$GITHUB_API_URL\"",
+        "curl -s \"$GITHUB_API_URL/repos/o/r/rulesets\"",
+        "curl \"$GITHUB_API_URL/graphql\" -d '{\"query\":\"query{viewer{login}}\"}'",
+    ]);
+}
+
+#[test]
+fn operands_the_shell_adds_are_read() {
+    deny(&[
+        "gh api repos/o/r/dispatches $ARGS",
+        "gh api $ARGS repos/o/r/dispatches",
+        "gh api repos/o/r/actions/secrets/T \"${args[@]}\"",
+        "gh api repos/o/r/environments/x \"-$F\"",
+        "a=(-X POST repos/o/r/dispatches); gh api \"${a[@]}\"",
+        "a=(-X POST); a+=(repos/o/r/dispatches); gh api \"${a[@]}\"",
+        "declare -a a=(-X POST repos/o/r/dispatches); gh api \"${a[@]}\"",
+        "ARGS=\"-X PUT repos/o/r/pulls/5/merge\"; gh api $ARGS",
+        "ARGS=\"-X PUT\"; gh api $ARGS repos/o/r/pulls/5/merge",
+        "M=POST; ARGS=\"-X $M repos/o/r/dispatches\"; gh api $ARGS",
+        "set -- -X POST repos/o/r/dispatches; gh api \"$@\"",
+    ]);
+    allow(&[
+        "gh api \"$URL\"",
+        "gh api $P",
+        "P=repos/o/r/pulls/5; gh api $P",
+        "P=repos/o/r/rulesets; gh api \"$P\" --jq \"$Q\"",
+        "a=(--paginate repos/o/r/rulesets); gh api \"${a[@]}\"",
+        "gh api repos/o/r/rulesets --jq $Q",
+        "gh api \"repos/o/r/rulesets/$ID\"",
+        "gh api repos/o/r/pulls $ARGS",
+        "gh api repos/o/r/rulesets > \"$F\"",
+    ]);
+}
+
+#[test]
+fn local_servers_are_not_github() {
+    allow(&[
+        "curl -X POST http://127.0.0.1:8080/repos/o/r/dispatches -d '{}'",
+        "curl -X POST localhost:8080/repos/o/r/dispatches -d '{}'",
+        "curl -X POST 'http://[::1]:8080/repos/o/r/dispatches' -d '{}'",
+        "http POST http://localhost:8080/repos/o/r/dispatches a=b",
+        r#"python3 -c 'import requests as r; r.post("http://127.0.0.1:8080/repos/o/r/dispatches", json={})'"#,
+        r#"python3 -c 'import requests as r; u="http://localhost:8080/repos/o/r/dispatches"; r.post(u, json={})'"#,
+        "node -e 'app.post(\"/repos/o/r/secrets\", h)'",
+    ]);
+    deny(&[
+        "curl -X POST http://127.0.0.1@api.github.com/repos/o/r/dispatches -d '{}'",
+        "curl -X POST http://127.0.0.1:80@api.github.com/repos/o/r/dispatches -d '{}'",
+        "curl -X POST http://127.0.0.1.example.com/repos/o/r/dispatches -d '{}'",
+        "curl -X POST http://localhost$X/repos/o/r/dispatches -d '{}'",
+        "curl --connect-to ::api.github.com:443 -X POST https://localhost/repos/o/r/dispatches -d '{}'",
+        "curl --connect-t ::api.github.com:443 -X POST https://localhost/repos/o/r/dispatches -d '{}'",
+        "curl --resolve localhost:443:140.82.112.5 -X POST https://localhost/repos/o/r/dispatches -d '{}'",
+        "curl -x http://p:1 -X POST http://localhost/repos/o/r/dispatches -d '{}'",
+        "curl -sx http://p:1 -X POST http://localhost/repos/o/r/dispatches -d '{}'",
+        "curl --proxy http://p:1 -X POST http://localhost/repos/o/r/dispatches -d '{}'",
+        "http_proxy=http://p:1 curl -X POST http://localhost/repos/o/r/dispatches -d '{}'",
+        "curl -H 'Host: api.github.com' -X POST http://localhost/repos/o/r/dispatches -d '{}'",
+        "curl $O -X POST http://localhost/repos/o/r/dispatches -d '{}'",
+        "curl -X POST http://localhost/x -d '{}' https://api.github.com/repos/o/r/dispatches",
+        r#"python3 -c 'import requests as r; r.post("http://127.0.0.1@api.github.com/repos/o/r/dispatches")'"#,
+        r#"python3 -c 'import requests as r; r.post("http://localhost/repos/o/r/dispatches", proxies={"http":"http://p:1"})'"#,
+        "node -e 'const app=axios.create({baseURL:\"https://api.github.com\"}); app.post(\"/repos/o/r/secrets\", h)'",
+    ]);
+}
+
+/// The signer run is allowed only in the repo the session works in.
+#[test]
+fn the_signer_run_is_for_this_repo() {
+    let dir = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .arg("-C")
+            .arg(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{args:?}");
+    };
+    git(&["init", "-q", "-b", "feature"]);
+    let hook = |repo: Value| {
+        let mut input =
+            json!({"method": "run_workflow", "workflow_id": "signer.yml", "ref": "main"});
+        for (k, v) in repo.as_object().unwrap() {
+            input[k] = v.clone();
+        }
+        let call = json!({"tool_name": "mcp__github__actions_run_trigger", "tool_input": input});
+        let out = common::bosun()
+            .env_remove("BOSUN_REPO")
+            .arg("-C")
+            .arg(dir.path())
+            .args(["hook", "pre-tool-use"])
+            .write_stdin(call.to_string())
+            .output()
+            .unwrap();
+        let text = String::from_utf8(out.stdout).unwrap();
+        text.contains("\"deny\"") && text.contains("signer.yml")
+    };
+    assert!(hook(json!({"owner": "o", "repo": "r"})), "no origin");
+    git(&["remote", "add", "origin", "https://github.com/O/r.git"]);
+    assert!(!hook(json!({"owner": "o", "repo": "r"})));
+    assert!(hook(json!({"owner": "o", "repo": "other"})));
+    assert!(hook(json!({"owner": "evil", "repo": "r"})));
+    assert!(hook(json!({})));
+}
+
+/// Many calls, assignments and open groups in one text: no panic on a cut, and still fast.
+#[test]
+fn long_programs_stay_fast() {
+    let start = std::time::Instant::now();
+    for unit in [
+        "a=(",
+        "a=$a$b; ",
+        "$(a=$b ",
+        "u=f(u,\"é{u}\"+u);r.post(u);",
+        "r.post(\"{",
+        "é,\\\"r.put(é",
+    ] {
+        let text = unit.repeat(500);
+        for head in ["U=$a curl -X PUT $a ", "python3 -c 'api.github.com "] {
+            let _ = judge("Bash", json!({ "command": format!("{head}{text}") }));
+        }
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(20));
 }

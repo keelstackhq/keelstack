@@ -3,9 +3,9 @@
 //! into statements and words, and each `gh`/`git` word is judged like a shell command.
 
 use super::{
-    BranchAt, MAX_DEPTH, MERGE_FIX, RUNNERS, SEP, Sinks, Target, WRAPPERS, api, base, check,
-    gh_rule, git_rule, heredoc_at, http_rule, literal_path, nested, shell_words, shell_words_seps,
-    split_heredocs, strip_comments, unwrap_runners,
+    BranchAt, MAX_DEPTH, MERGE_FIX, RUNNERS, SEP, Sinks, Target, WRAPPERS, api, api_code, base,
+    check, gh_rule, git_rule, heredoc_at, http_rule, literal_path, nested, shell_words,
+    shell_words_seps, split_heredocs, strip_comments, unwrap_runners,
 };
 use regex::Regex;
 use std::sync::LazyLock;
@@ -860,8 +860,12 @@ fn words(statement: &str) -> Vec<String> {
 /// GitHub API rules of `curl` on each statement.
 pub(super) fn code_rule(code: &str, target: &Target) -> Option<&'static str> {
     let calls = api::code_calls(code);
+    if let Some(why) = api_code::program_rule(code, target.default_branch).filter(|_| calls) {
+        return Some(why);
+    }
     for st in statements(code) {
-        if let Some(why) = http_rule(&st).or_else(|| api::code_http(&st).filter(|_| calls)) {
+        let api = || api_code::code_http(&st, code, target.default_branch).filter(|_| calls);
+        if let Some(why) = http_rule(&st).or_else(api) {
             return Some(why);
         }
         let w = words(&st);

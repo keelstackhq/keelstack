@@ -179,3 +179,27 @@ fn report_fails_on_anything_but_advisories() {
     let (code, v) = r.deps_out("1", "advisories FAILED, bans ok, licenses ok, sources ok");
     assert_eq!(code, 0, "{v}");
 }
+
+/// npm puts words between the number and the noun (`1 high severity vulnerability`).
+#[test]
+fn report_counts_an_npm_finding_and_still_fails_on_a_crash() {
+    let r = repo("deps = \"report\"\n");
+    for (out, count) in [
+        ("1 high severity vulnerability", 1),
+        ("found 2 vulnerabilities", 2),
+        ("5 vulnerabilities (1 low, 4 high)", 5),
+        ("Found 3 known vulnerabilities in 2 packages", 3),
+    ] {
+        let (code, v) = r.deps_out("1", out);
+        assert_eq!(code, 0, "{out}: {v}");
+        assert_eq!(v["data"]["advisories"]["count"], count, "{out}");
+    }
+    for out in [
+        "npm error 500 cannot fetch the vulnerability database",
+        "error 503: vulnerability service is down",
+        "found 0 vulnerabilities\npanic",
+    ] {
+        let (code, v) = r.deps_out("1", out);
+        assert_eq!(code, 1, "{out}: {v}");
+    }
+}

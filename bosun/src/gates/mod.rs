@@ -613,20 +613,34 @@ fn spawn_capture(argv: &[String], dir: &Path) -> Result<(i64, f64, String), Bosu
     Ok((out.status.code().map_or(-1, i64::from), secs, text))
 }
 
-/// Advisories in an audit's output: `N vulnerabilities found` (pnpm, npm), else the number of
+/// The advisory findings an audit names: a number above 0 before `vulnerabilit..` with only
+/// words of severity between them (`3 vulnerabilities found`, npm's `1 high severity
+/// vulnerability`), so `error 500: vulnerability database down` is none.
+fn findings(out: &str) -> Option<u64> {
+    const BETWEEN: &[&str] = &[
+        "critical", "high", "moderate", "medium", "low", "info", "severity", "known", "security",
+    ];
+    out.lines().find_map(|line| {
+        let mut n = None;
+        for w in line.split_whitespace() {
+            if w.starts_with("vulnerabilit") && n.is_some() {
+                return n;
+            }
+            match w.parse::<u64>() {
+                Ok(k) => n = (k > 0).then_some(k),
+                Err(_) if BETWEEN.contains(&w.to_ascii_lowercase().as_str()) => {}
+                Err(_) => n = None,
+            }
+        }
+        None
+    })
+}
+
+/// Advisories in an audit's output: its [`findings`] (pnpm, npm), else the number of
 /// `error[...]` lines (cargo-deny), else 1 (the command failed).
 fn advisory_count(out: &str) -> u64 {
-    for line in out.lines() {
-        let mut w = line.split_whitespace();
-        if let (Some(n), Some(v)) = (w.next(), w.next())
-            && let Ok(n) = n.parse::<u64>()
-            && v.starts_with("vulnerabilit")
-        {
-            return n;
-        }
-    }
-    let n = out.lines().filter(|l| l.starts_with("error[")).count() as u64;
-    n.max(1)
+    let lines = || out.lines().filter(|l| l.starts_with("error[")).count() as u64;
+    findings(&strip_ansi(out)).unwrap_or_else(lines).max(1)
 }
 
 /// What a failed audit failed on besides advisories: the cargo-deny checks its summary line
@@ -641,10 +655,7 @@ fn non_advisory_failures(out: &str) -> Vec<&'static str> {
     if !failed.is_empty() {
         return failed;
     }
-    let words: Vec<&str> = text.split_whitespace().collect();
-    let found =
-        (words.windows(2)).any(|w| w[0].parse::<u64>().is_ok() && w[1].starts_with("vulnerabilit"));
-    if found || text.contains("advisories FAILED") {
+    if findings(&text).is_some() || text.contains("advisories FAILED") {
         Vec::new()
     } else {
         vec!["crash"]

@@ -9,3 +9,5 @@
 - setup scripts: the cargo fallback after a bad checksum or failed download builds the pinned version (`--version`).
 - bosun channel: `verdict.yml` judges the PR again with `risk-check` after it records a verdict.
 - bosun channel and `bosun adopt --policy`: `unattended` (D-033) is allowed; it needs a pin of 0.28.0 or later.
+- bosun: the guard reads variables, arrays and URLs in code from the same command's assignments, covers contents writes, GraphQL and reviews in interpreter code, needs the exact `branch` key, allows `localhost` servers and webhooks beside API mentions, and starts `signer.yml` only in the session's own repo.
+- bosun: `deps = "report"` counts npm's `1 high severity vulnerability` as an advisory, not a crash.

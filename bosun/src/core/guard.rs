@@ -12,6 +12,8 @@ use crate::core::lease::{Conflict, Lease};
 use crate::core::meta::OPEN;
 
 mod api;
+mod api_code;
+mod api_vars;
 mod interp;
 mod literals;
 mod prose;
