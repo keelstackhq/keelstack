@@ -739,3 +739,29 @@ fn every_channel_action_is_pinned_by_commit_sha() {
     assert!(seen >= 15, "found only {seen} uses: lines");
     assert!(bad.is_empty(), "{bad:#?}");
 }
+
+/// The pins exist so a repo gets the version it named: a setup script that falls back to cargo
+/// (bad sha256, failed download) must build that version, never the newest one.
+#[test]
+fn every_setup_script_cargo_fallback_keeps_the_pinned_version() {
+    let repo = channel().join("../..");
+    let mut bad = Vec::new();
+    for f in [
+        "bosun/channel/pieces/core/files/docs/setup-script.sh.jinja",
+        "bosun/docs/setup-script.sh",
+        "hoard/docs/setup-script.sh",
+        "hoist/docs/setup-script.sh",
+        "hull/docs/setup-script.sh",
+        "site/docs/setup-script.sh",
+        "splice/docs/setup-script.sh",
+    ] {
+        for (n, line) in fs::read_to_string(repo.join(f)).unwrap().lines().enumerate() {
+            if line.trim_start().starts_with("cargo install --locked \"$crate\"")
+                && !line.contains("--version \"$ver\"")
+            {
+                bad.push(format!("{f}:{}", n + 1));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "cargo install without the pin: {bad:#?}");
+}
