@@ -1,7 +1,7 @@
 {
   "name": "hoard-e2e-fixture",
   "private": true,
-  "packageManager": "pnpm@10.28.0",
+  "packageManager": "pnpm@10.34.10",
   "devDependencies": {
     "turbo": "2.11.8"
   }

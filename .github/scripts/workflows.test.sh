@@ -18,6 +18,9 @@
 # 6. release.yml crates and npm steps: the release job runs `hoist release publish --only <registry>` (a
 #    package not published yet is skipped with a notice, see scripts/release-result.sh) and
 #    major waits for skipped packages.
+# 7. No checkout is a blobless partial clone (`filter: blob:none`): the checkout step's lazy blob
+#    fetch is not retried, so one failed connection fails the run.
+# 8. ci.yml ci-repo runs `pnpm audit --prod` for hull, hoard/action and site, affected ones only.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 wf="$here/../workflows"
@@ -385,5 +388,19 @@ cr="$(job_text "$wf/ci.yml" ci-repo)"
 grep -qF 'run: cargo package --workspace --exclude keel-splice --locked' <<<"$cr" || bad "ci.yml ci-repo: no 'cargo package --workspace' step"
 grep -qF "needs.detect.outputs.rust == 'true'" <<<"$(grep -B2 'cargo package --workspace' <<<"$cr")" || bad "ci.yml ci-repo: cargo package is not gated on Rust being affected"
 [ "$fail" = 1 ] || ok "ci.yml: ci-repo runs cargo package --workspace --locked when Rust is affected"
+
+# --- 7. no blobless clones -------------------------------------------------------------------
+partial="$(grep -nE '^[[:space:]]*filter:[[:space:]]*.?blob:none' "$wf"/*.yml | grep -v '/review\.yml:' || true)"
+[ -z "$partial" ] || bad "checkout with filter: blob:none (its lazy blob fetch is not retried): $partial"
+[ "$fail" = 1 ] || ok "no workflow checks out a blobless partial clone"
+
+# --- 8. npm audit in ci-repo ------------------------------------------------------------------
+for pair in hull:hull hoard/action:hoard site:site; do
+  dir="${pair%:*}"
+  blk="$(grep -B1 -F "run: pnpm --dir $dir audit --prod" <<<"$cr" || true)"
+  [ -n "$blk" ] || { bad "ci.yml ci-repo: no 'pnpm --dir $dir audit --prod' step"; continue; }
+  grep -qF "needs.detect.outputs.${pair#*:} == 'true'" <<<"$blk" || bad "ci.yml ci-repo: audit of $dir is not gated on ${pair#*:}"
+done
+[ "$fail" = 1 ] || ok "ci.yml: ci-repo audits the affected pnpm projects"
 
 exit "$fail"

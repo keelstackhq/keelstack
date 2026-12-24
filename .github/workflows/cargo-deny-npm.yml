@@ -48,7 +48,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: The version is x.y.z
@@ -91,11 +91,11 @@ jobs:
           echo "$got"
           test "$got" = "cargo-deny ${VERSION}"
       # npm >= 11.5.1 and Node >= 22.14.0 do the OIDC exchange for trusted publishing.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false # this job holds an id-token: no cache restore
-      - run: npm install -g npm@12.2.0
+      - run: npm install -g npm@12.2.3
       - name: Set the version in the three packages
         run: |
           for p in cargo-deny-linux-x64 cargo-deny-linux-arm64; do

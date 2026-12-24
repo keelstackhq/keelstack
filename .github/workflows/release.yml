@@ -45,8 +45,7 @@ name: release
 #     environment release. A package that is not on its registry yet is published once by
 #     `hoist release bootstrap` (trusted publishing cannot create one); the crates.io trusted
 #     publisher is added by hand.
-#   - repository variables: none. The repository must be public (npm provenance; the plan's
-#     partial clone also fetches blobs anonymously).
+#   - repository variables: none. The repository must be public (npm provenance).
 #   - tags: a ruleset on `v*` whose only bypass actor is that deploy key (it creates `vX.Y.Z` and
 #     moves `v<major>`; nothing else may).
 #
@@ -116,9 +115,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha || inputs.sha || github.sha }}
           fetch-depth: 0
-          filter: blob:none
-          # The first parent's Cargo.toml is a blob this partial clone fetches on demand
-          # (anonymously: the repository is public). Nothing here pushes.
+          # Full history, for the first parent's Cargo.toml. Nothing here pushes.
           persist-credentials: false
       - name: Did the workspace version change?
         id: plan
@@ -298,7 +295,7 @@ jobs:
       - if: matrix.zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          version: 0.17.0
+          version: 0.17.1
           use-cache: false
       - if: matrix.zig
         run: cargo install --locked cargo-zigbuild@0.23.4
@@ -422,10 +419,10 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 10.28.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          version: 10.34.10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
@@ -503,7 +500,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.plan.outputs.released != 'true' && needs.build.result == 'success' && needs.action.result == 'success'
         with:
           node-version: 24
@@ -787,12 +784,12 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       # The toolchains run on every run, re-runs included: a re-run publishes what is missing.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
       # npm >= 11.5.1 does the OIDC exchange for trusted publishing.
-      - run: npm install -g npm@12.2.0
+      - run: npm install -g npm@12.2.3
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
           toolchain: "1.97"
@@ -939,7 +936,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.plan.outputs.released != 'true'
         with:
           node-version: 24

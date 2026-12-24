@@ -1,0 +1,1 @@
+- CI: full checkouts instead of `filter: blob:none` (its unretried lazy blob fetch turned main red), `pnpm audit --prod` for hull, the hoard action and site, and newer pinned actions and tools (pnpm 10.34.10, npm 12.2.3, zig 0.17.1, Go 1.27.5, age 1.4.0).
