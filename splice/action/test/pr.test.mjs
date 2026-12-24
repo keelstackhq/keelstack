@@ -15,7 +15,7 @@ const BRANCH = "splice/update";
 const GH = `#!/usr/bin/env bash
 echo "$*" >> "$GH_LOG"
 case "$1 $2" in
-  "pr list") echo "\${PR_NUMBER:-}" ;;
+  "pr list") jq -r "\${@: -1}" <<< "$PRS" ;; # the last argument is the --jq filter
   "pr create" | "pr edit") echo "https://example.invalid/pull/1" ;;
   "repo view") echo main ;;
 esac
@@ -82,6 +82,10 @@ function setup(t) {
         WORKDIR: clone,
         TITLE: "chore: splice update",
         BODY_FILE: body,
+        PRS: JSON.stringify([
+          ...(extra.FORK_PR ? [{ number: +extra.FORK_PR, isCrossRepository: true }] : []),
+          ...(extra.PR_NUMBER ? [{ number: +extra.PR_NUMBER, isCrossRepository: false }] : []),
+        ]),
         ...extra,
       },
     });
@@ -243,4 +247,12 @@ test("action.yml pushes and closes only through pr.sh", () => {
   assert.match(yml, /run: bash "\$GITHUB_ACTION_PATH\/pr\.sh" push$/m);
   assert.match(yml, /run: bash "\$GITHUB_ACTION_PATH\/pr\.sh" close$/m);
   assert.doesNotMatch(yml, /git .*push|--delete-branch/);
+});
+
+test("a fork's pull request with the same branch name is not the bot's", (t) => {
+  const s = setup(t);
+  s.botBranch([BOT, BOT]);
+  const r = s.run("close", { FORK_PR: "7" });
+  assert.equal(r.status, 0, r.stderr);
+  assert.doesNotMatch(r.gh, /pr (close|comment)/);
 });

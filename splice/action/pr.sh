@@ -59,7 +59,9 @@ if [ "$BRANCH" = "$base" ]; then
 fi
 
 open_pr() {
-  gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty'
+  # --head matches the branch name in forks too: only a PR from this repository is the bot's.
+  gh pr list --head "$BRANCH" --state open --json number,isCrossRepository \
+    --jq 'map(select(.isCrossRepository | not))[0].number // empty'
 }
 
 case "$mode" in
