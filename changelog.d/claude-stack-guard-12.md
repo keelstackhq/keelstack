@@ -1,0 +1,1 @@
+- bosun: the guard reads variables, arrays and URLs in code from the same command's assignments, covers contents writes, GraphQL and reviews in interpreter code, needs the exact `branch` key, allows `localhost` servers and webhooks beside API mentions, and starts `signer.yml` only in the session's own repo.

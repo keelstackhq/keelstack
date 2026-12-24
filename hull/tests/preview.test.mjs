@@ -68,7 +68,8 @@ test("checkout has full history; detect step is right after it", () => {
   const co = steps[0];
   assert.match(co.uses, /^actions\/checkout@/);
   assert.equal(co.with["fetch-depth"], 0);
-  assert.equal(co.with.filter, "blob:none");
+  // Full clone: a lazy blob fetch has no credential here (persist-credentials: false).
+  assert.equal(co.with.filter, undefined);
   assert.equal(detectIdx, 1);
   assert.ok(detect.id);
   assert.match(detect.run, /deploy=(true|false)/);
@@ -81,17 +82,7 @@ test("every step after detect is guarded by the deploy output", () => {
 });
 
 test("job env carries the PR number and the turbo scm range only", () => {
-  assert.deepEqual(Object.keys(job.env).sort(), [
-    "GIT_CONFIG_COUNT",
-    "GIT_CONFIG_KEY_0",
-    "GIT_CONFIG_VALUE_0",
-    "PR_NUMBER",
-    "TURBO_SCM_BASE",
-    "TURBO_SCM_HEAD",
-  ]);
-  // blobless clone without a stored token: rename detection must not fetch blobs
-  assert.equal(job.env.GIT_CONFIG_KEY_0, "diff.renames");
-  assert.equal(job.env.GIT_CONFIG_VALUE_0, false);
+  assert.deepEqual(Object.keys(job.env).sort(), ["PR_NUMBER", "TURBO_SCM_BASE", "TURBO_SCM_HEAD"]);
   assert.equal(job.env.PR_NUMBER, "${{ github.event.pull_request.number }}");
   assert.match(job.env.TURBO_SCM_BASE, /pull_request\.base\.sha/);
   assert.match(job.env.TURBO_SCM_HEAD, /github\.sha/);

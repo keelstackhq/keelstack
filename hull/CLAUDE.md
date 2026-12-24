@@ -68,7 +68,7 @@ change under `template/` or `scripts/`, run dogfood for the combos `affected-com
   `@voidzero-dev/vite-plus-core` at the build `vite-plus` depends on (`scripts/check-pins.mjs` checks it); a combo's lockfile has one vite.
 - **Turbo caches, Vite+ does not.** Packages call `vp build/test/lint/fmt/pack`; never `vp run`.
 - **CI of generated repos is one job + `ci-ok`**, `pull_request` + `merge_group`, no path filters,
-  `fetch-depth: 0` + `filter: blob:none`, `turbo query affected` early exit, `--affected` runs.
+  `fetch-depth: 0` (full clone: no stored credential for lazy fetches), `turbo query affected` early exit, `--affected` runs.
   Budget (`template`, TS) ≤ 45 s typical PR, ≤ 15 s docs-only; `template-rust` has no measured
   budget yet. Heavy work (Tauri, Storybook build, Playwright) never on the PR path.
 - **CI task list** is `CI_TASKS` in `scripts/lib/ci-tasks.mjs`; the parity test keeps the generated

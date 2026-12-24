@@ -1,0 +1,1 @@
+- bosun: `deps = "report"` covers advisories only: a crashed audit tool and cargo-deny bans, licences and sources failures fail the deps gate.

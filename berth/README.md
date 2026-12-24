@@ -14,7 +14,7 @@ cargo install keel-berth        # installs the binary `berth`
 # or download berth-<target> from GitHub Releases (SHA256SUMS next to it)
 ```
 
-From source (Rust 1.97, git >= 2.36):
+From source (Rust 1.100, git >= 2.36):
 
 ```bash
 cargo install --path .        # package `keel-berth`, installs the binary `berth`

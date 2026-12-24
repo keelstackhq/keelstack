@@ -1,0 +1,1 @@
+- bosun: `deps = "report"` counts npm's `1 high severity vulnerability` as an advisory, not a crash.

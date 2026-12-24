@@ -21,7 +21,8 @@ never work around a refusal.
 5. `bosun pr <issue>` — after the push: opens or reuses the draft PR, moves the task to review.
 6. Review locally: a fresh subagent reads `bosun review-pack <pr>` and returns the verdict JSON;
    post it with `bosun verdict post --from -` (cloud session: `bosun verdict comment --from -`).
-   Fix request-changes findings, review again.
+   Under the `unattended` policy the PR author's session and its subagents do not count: a separate
+   reviewer session posts its own verdict. Fix request-changes findings, review again.
 7. `bosun risk-check <pr>` runs in CI. A high-risk PR waits for an owner: `bosun ask <issue> "<question>"`.
 8. `bosun pr <issue> --ready` once the gates are green locally on the pushed head and the review
    is clean: it marks the PR ready and turns on auto-merge; do not wait for checks. `missing_gates`

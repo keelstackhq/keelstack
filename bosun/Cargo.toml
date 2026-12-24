@@ -2,7 +2,7 @@
 name = "keel-bosun"
 version.workspace = true
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.100"
 description = "Orchestration helper for repos where agents write all the code"
 license = "MIT"
 repository = "https://github.com/keelstackhq/keelstack"

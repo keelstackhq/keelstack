@@ -119,7 +119,7 @@ fn judge(
     let separate = (l.step == Step::SpawnReviewer).then(|| {
         let mut why = "the reviewer must be a separate session: the PR author's session does not count (unattended, D-033)".to_string();
         if cfg.review.mode == ReviewMode::Ci && !read.ci {
-            why.push_str("; review-ci has no verdict on this head, so re-running .github/workflows/review.yml for the PR is the other way");
+            why.push_str("; review-ci has no verdict on this head, so re-running .github/workflows/review.yml for the PR is the other way (only while the repository variable BOSUN_REVIEW_CI is true)");
         }
         why
     });

@@ -65,7 +65,7 @@ cargo install keel-bosun        # installs the binary `bosun`
 # or download bosun-<target> from GitHub Releases (SHA256SUMS next to it)
 ```
 
-From source (Rust 1.97): `cargo install --path .` (package `keel-bosun`, binary `bosun`).
+From source (Rust 1.100): `cargo install --path .` (package `keel-bosun`, binary `bosun`).
 Releases: `docs/releasing.md`.
 
 ## Update bosun

@@ -2,7 +2,7 @@
 name = "keel-hoist"
 version.workspace = true
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.100"
 description = "Provision and verify a repo's GitHub and Cloudflare setup from what the repo already says"
 license = "MIT"
 repository = "https://github.com/keelstackhq/keelstack"

@@ -51,10 +51,10 @@ test("job env sets TURBO_SCM_BASE and TURBO_SCM_HEAD", () => {
   assert.ok(wf.jobs.ci.env.TURBO_SCM_HEAD);
 });
 
-test("checkout has full blobless history", () => {
+test("checkout has full history and every blob", () => {
   const s = step("actions/checkout");
   assert.equal(s.with["fetch-depth"], 0);
-  assert.equal(s.with.filter, "blob:none");
+  assert.equal(s.with.filter, undefined);
 });
 
 test("early exit uses turbo query affected with CI_TASKS and affected.mjs", async () => {

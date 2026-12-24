@@ -11,7 +11,7 @@ Design: `docs/superpowers/specs/2026-10-16-hoist-design.md`.
 
 ## Install
 
-From source (Rust 1.97, see `rust-toolchain.toml`):
+From source (Rust 1.100, see `rust-toolchain.toml`):
 
 ```bash
 cargo install --path .

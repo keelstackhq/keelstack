@@ -129,7 +129,10 @@ test("preact-app and astro-site seed public/_headers with a starter CSP", () => 
     assert.match(text, /^\/\*$/m);
     assert.match(text, /X-Content-Type-Options: nosniff/);
     assert.match(text, /Referrer-Policy: strict-origin-when-cross-origin/);
-    assert.match(text, /Content-Security-Policy: .*default-src 'self'.*frame-ancestors 'none'/);
+    assert.match(
+      text,
+      /Content-Security-Policy-Report-Only: .*default-src 'self'.*frame-ancestors 'none'/,
+    );
     assert.match(read(`template/pieces/${piece}/piece.toml`), /^seed = \[.*"public\/\*\*"/m);
   }
 });

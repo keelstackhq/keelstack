@@ -1,0 +1,1 @@
+- bosun: `bosun completions <bash|zsh|fish>` prints a shell completion script.

@@ -32,10 +32,11 @@ the one JSON object it prints (`ok`, `exit_code`, `data`, `error.fix`, `next`). 
    on a draft) and moves the task to review.
 6. Review: pack with `bosun review-pack <pr>`. Under the `unattended` policy (D-033) the verdict must
    come from a separate session or from CI review (`[review] mode = "ci"`); one from the PR author's
-   session or its subagents does not count. The reviewer reads the pack and
+   session, its subagents or its relay does not count, so there the reviewer session posts its own
+   verdict with `bosun verdict comment --from -`. The reviewer reads the pack and
    returns the verdict JSON, listing every chunk number of the pack in `chunks_reviewed` (a
    missing one is refused). The reviewer's final message is only the verdict JSON and it writes no
-   file; the orchestrator keeps the copy and relays it with `bosun verdict comment --from -`
+   file; under every other policy the orchestrator keeps the copy and relays it with `bosun verdict comment --from -`
    (JSON on stdin); name `bosun verdict post --from -` only for repos without `[checks]`. Merge
    needs a clean verdict of at least 0.9 here (D-028). `bosun review-loop <pr>` says the next
    step (reviewer, fix, ready, or ask the owner at the round limit). Fix findings, then review again.

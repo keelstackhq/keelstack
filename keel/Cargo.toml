@@ -2,7 +2,7 @@
 name = "keelstack-cli"
 version.workspace = true
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.100"
 description = "Bootstrap a repo with the keelstackhq tools: one manifest, one command, one human step at a time"
 license = "MIT"
 repository = "https://github.com/keelstackhq/keelstack"
