@@ -20,6 +20,7 @@ path = "src/main.rs"
 [dependencies]
 base64.workspace = true
 clap = { workspace = true, features = ["derive"] }
+clap_complete = { workspace = true }
 crypto_box = { workspace = true, features = ["seal", "salsa20", "getrandom", "std"] }
 jsonc-parser = { workspace = true, features = ["serde"] }
 regex.workspace = true

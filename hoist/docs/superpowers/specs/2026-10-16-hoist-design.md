@@ -93,8 +93,12 @@ hoist release publish --only crates,npm [--npm-dir DIR]... [--npm-tag T] [--prov
                                                     registry-only publish of every package (§9.3.1)
 hoist release check                                 read-only: per package published?, newest vs workspace, trust (§9.6.1)
 hoist release bootstrap [--dry-run] [--yes]       first publish + trusted publishers (local, once; §9.6)
+hoist completions <shell>              bash, zsh, fish, elvish or powershell script on stdout
 hoist export --tofu <dir>              M4
 ```
+
+`completions` needs no repo, config or token and sends nothing. It is the one command whose stdout
+is not a report: with `--json` it is a usage error (exit 3, the usual error object).
 
 Areas: `github`, `cloudflare`, `npm`, `crates`, `release`. Global flags: `-C <dir>`, `--json`,
 `--no-color`, `-v`.

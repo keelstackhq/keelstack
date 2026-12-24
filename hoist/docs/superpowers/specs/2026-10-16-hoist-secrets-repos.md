@@ -409,26 +409,21 @@ build forked PRs on, pass secrets to forks **off**.
 
 hoist runs `sops` and `age-keygen`; it never reimplements them (design decision S10). Every place
 that installs them (hoist CI, `secrets/install.sh`, the action) checks these SHA-256 values.
-Checked on 2026-10-27:
+Checked on 2026-10-27 (sops) and 2026-12-24 (age):
 
 | Tool | Asset | SHA-256 | Source |
 |---|---|---|---|
 | sops 3.13.3 | `sops-v3.13.3.linux.amd64` | `e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b` | the release asset `sops-v3.13.3.checksums.txt` (github.com/getsops/sops); the downloaded binary matched |
 | sops 3.13.3 | `sops-v3.13.3.linux.arm64` | `53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77` | the same checksums file (binary not downloaded) |
-| age 1.3.2 | `age-v1.3.2-linux-amd64.tar.gz` | `cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10` | see below |
-| age 1.3.2 | `age-v1.3.2-linux-arm64.tar.gz` | `6b8dc4333c53a5a57c9e5834e3a48f92605d7154014cd07269ff3327db5d37f4` | see below |
+| age 1.4.0 | `age-v1.4.0-linux-amd64.tar.gz` | `63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd` | see below |
+| age 1.4.0 | `age-v1.4.0-linux-arm64.tar.gz` | `2d6f8a8c3eb30f365103993601a71fce71e57eeccf6a4c43c42192f899eab436` | see below |
 
 age publishes no checksum file. It publishes a Sigsum proof (`<asset>.proof`) next to each
-release asset (`SIGSUM.md` in the age repo at v1.3.2). What was verified for the two age
+release asset (`SIGSUM.md` in the age repo at v1.4.0). What was verified for the two age
 tarballs:
 
 1. The SHA-256 above was computed from the official GitHub release asset.
-2. The proof's leaf signature verifies. It is the ed25519 signature over
-   `"sigsum.org/v1/tree-leaf\0" || SHA-256(SHA-256(file))`, made with one of the two age Sigsum
-   keys copied into the script from `SIGSUM.md` at v1.3.2 (`…xXLebukZEZFS`). A short local Python
-   script checked it with the `cryptography` library; it reads only the proof's `leaf=` line.
-3. Log inclusion and the witness cosignatures (`sigsum-verify -k age-sigsum-key.pub -P
-   sigsum-generic-2025-1`, `sigsum-verify@v0.13.1`): not run in the author's session (blocked);
-   the orchestrator's reviewer reported exit 0 for both tarballs on 2026-10-27 (cross-session
-   report, not reproduced here). hoist CI (`ci.yml`) runs it on every run and fails when it
-   fails. The sops checksums file's own signature (cosign) was not checked.
+2. `sigsum-verify -k age-sigsum-key.pub -P sigsum-generic-2025-1` (`sigsum-verify@v0.13.1`, keys
+   from `SIGSUM.md` at v1.4.0) passed for both tarballs: leaf signature, log inclusion and witness
+   cosignatures. hoist CI (`ci.yml`) runs it on every run and fails when it fails.
+The sops checksums file's own signature (cosign) was not checked.
