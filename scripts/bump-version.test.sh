@@ -318,6 +318,7 @@ else
 fi
 
 # set -u with bash < 4.4 (macOS 3.2) fails on "${empty[@]}": every optional array is guarded.
+# shellcheck disable=SC2016 # the literal text of the script, not an expansion
 check "no unguarded sha_expr expansion" grep -qF '${sha_expr[@]+"${sha_expr[@]}"}' "$root/scripts/bump-version.sh"
 
 # --- shell hygiene -------------------------------------------------------------------------------
