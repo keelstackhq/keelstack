@@ -1,0 +1,39 @@
+# Dependency update PRs: monthly, grouped, only releases older than 3 days, never automerged.
+version: 2
+updates:
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 3
+    groups:
+      cargo:
+        patterns: ["*"]
+  - package-ecosystem: npm
+    directories:
+      - /hull
+      - /site
+      - /hoard/action
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 3
+    groups:
+      npm:
+        patterns: ["*"]
+  # "/" covers .github/workflows; the others are the composite actions.
+  - package-ecosystem: github-actions
+    directories:
+      - /
+      - /hoard
+      - /hoist/release
+      - /hoist/secrets
+      - /splice/action
+    schedule:
+      interval: monthly
+    cooldown:
+      default-days: 3
+    groups:
+      github-actions:
+        patterns: ["*"]

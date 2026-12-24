@@ -22,7 +22,7 @@ or a second clone, and never start a dev server on a fixed port.
   afterwards. `down` of an unknown task exits 0 with `no such task`: check the name with `berth ls`.
 - **Clean up after merges:** `berth gc --dry-run`, then `berth gc` (merged, clean, ready tasks).
   **Killed or odd state:** run `berth up <task>` again (it redoes an interrupted one), or
-  `berth doctor --fix` (removes interrupted tasks and stale ports).
+  `berth doctor --fix` (removes interrupted tasks and stale ports; keeps uncommitted work).
 
 ## Reading `berth up <task> --json`
 

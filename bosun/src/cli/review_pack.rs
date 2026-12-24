@@ -56,7 +56,7 @@ Its fail-safe values (request-changes, confidence 0) never approve.";
 
 /// Added under the unattended policy (D-033): a sensitive PR passes with a notice, so an
 /// escalated verdict would never turn green.
-const UNATTENDED_NOTE: &str = " This repo runs the unattended policy (D-033): do not set `escalate_risk`; a harmful change is a blocker finding.";
+pub(crate) const UNATTENDED_NOTE: &str = " This repo runs the unattended policy (D-033): do not set `escalate_risk`; a harmful change is a blocker finding.";
 
 /// Pack fields whose text comes from people or agents (never from the base branch).
 const UNTRUSTED: [&str; 18] = [

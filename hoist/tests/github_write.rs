@@ -357,11 +357,84 @@ fn release_environment() -> Change {
 const USER: (&str, u16, &str, &[(&str, &str)]) =
     ("GET /user", 200, r#"{"id":42,"login":"owner"}"#, &[]);
 
+/// GitHub's own text for a private repo whose plan has no required reviewers.
+const PLAN_LIMIT: &str = r#"{"message":"Failed to create the environment protection rule. Please ensure the billing plan supports the required reviewers protection rule."}"#;
+const GET_RELEASE: &str = "GET /repos/acme/x/environments/release";
+const PUT_RELEASE: &str = "PUT /repos/acme/x/environments/release";
+
+/// Apply the release environment when its PUT answers 422 with `message` (a retry would pass)
+/// and its live read `(status, body)`: the error and the PUT bodies.
+fn release_422(message: &str, live: (u16, &str)) -> (hoist::error::HoistError, Vec<String>) {
+    let (_dir, d) = desired();
+    let api = FakeApi::start(&[
+        (GET_RELEASE, live.0, live.1, &[]),
+        (PUT_RELEASE, 422, message, &[]),
+        (PUT_RELEASE, 200, "{}", &[]),
+        (
+            "POST /repos/acme/x/environments/release/deployment-branch-policies",
+            200,
+            "{}",
+            &[],
+        ),
+    ]);
+    let err = execute_github(&http(&api), &d, &release_environment()).unwrap_err();
+    let puts = api
+        .requests()
+        .into_iter()
+        .filter(|r| r.method == "PUT")
+        .filter_map(|r| r.body)
+        .collect();
+    (err, puts)
+}
+
+#[test]
+fn a_reviewer_422_never_drops_live_reviewers() {
+    // The plan said the environment does not exist; it does, with an approver.
+    let reviewed = r#"{"name":"release","protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{"id":7}}]}]}"#;
+    let denied = r#"{"message":"Resource not accessible"}"#;
+    for live in [(200, reviewed), (403, denied), (500, "{}")] {
+        let (err, puts) = release_422(PLAN_LIMIT, live);
+        assert_eq!(puts.len(), 1, "{live:?}: {puts:?}");
+        assert!(
+            !matches!(err, hoist::error::HoistError::PlanLimited(_)),
+            "{err}"
+        );
+        assert!(err.to_string().contains("422"), "{err}");
+    }
+}
+
+#[test]
+fn a_422_about_an_invalid_reviewer_is_a_real_error() {
+    for message in [
+        r#"{"message":"Validation Failed","errors":["reviewers: user 42 could not be resolved"]}"#,
+        r#"{"message":"Reviewer 42 is not available"}"#,
+        r#"{"message":"Invalid protection rule"}"#,
+    ] {
+        let (err, puts) = release_422(message, (404, "{}"));
+        assert_eq!(puts.len(), 1, "{message}");
+        assert!(err.to_string().contains("422"), "{err}");
+    }
+}
+
+#[test]
+fn the_retry_without_reviewers_keeps_the_live_wait_timer() {
+    let live = r#"{"name":"release","protection_rules":[{"type":"wait_timer","wait_timer":30}]}"#;
+    let (err, puts) = release_422(PLAN_LIMIT, (200, live));
+    assert!(
+        matches!(err, hoist::error::HoistError::PlanLimited(_)),
+        "{err}"
+    );
+    let retry: Value = serde_json::from_str(&puts[1]).unwrap();
+    assert_eq!(retry["wait_timer"], 30);
+    assert!(retry.get("reviewers").is_none(), "{retry}");
+}
+
 #[test]
 fn release_422_about_reviewers_creates_the_environment_without_one() {
     for message in [
         r#"{"message":"Failed to create the environment: required reviewers are not available on this plan"}"#,
         r#"{"message":"Environment protection rules are not available for this repository"}"#,
+        PLAN_LIMIT,
     ] {
         let (_dir, d) = desired();
         let api = FakeApi::start(&[

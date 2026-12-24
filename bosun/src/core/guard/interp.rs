@@ -3,9 +3,9 @@
 //! into statements and words, and each `gh`/`git` word is judged like a shell command.
 
 use super::{
-    BranchAt, MAX_DEPTH, MERGE_FIX, RUNNERS, SEP, Sinks, Target, WRAPPERS, base, check, gh_rule,
-    git_rule, heredoc_at, http_rule, literal_path, nested, shell_words, shell_words_seps,
-    split_heredocs, strip_comments, unwrap_runners,
+    BranchAt, MAX_DEPTH, MERGE_FIX, RUNNERS, SEP, Sinks, Target, WRAPPERS, api, api_code, base,
+    check, gh_rule, git_rule, heredoc_at, http_rule, literal_path, nested, room, shell_words,
+    shell_words_seps, split_heredocs, strip_comments, unwrap_runners,
 };
 use regex::Regex;
 use std::sync::LazyLock;
@@ -859,15 +859,21 @@ fn words(statement: &str) -> Vec<String> {
 /// Merge-lock over code: each `gh` or `git` word with the rest of its statement, and the
 /// GitHub API rules of `curl` on each statement.
 pub(super) fn code_rule(code: &str, target: &Target) -> Option<&'static str> {
+    let calls = api::code_calls(code);
+    if let Some(why) = api_code::program_rule(code, target.default_branch).filter(|_| calls) {
+        return Some(why);
+    }
     for st in statements(code) {
-        if let Some(why) = http_rule(&st) {
+        let api = || api_code::code_http(&st, code, target.default_branch).filter(|_| calls);
+        if let Some(why) = http_rule(&st).or_else(api) {
             return Some(why);
         }
         let w = words(&st);
         for (i, word) in w.iter().enumerate() {
             let rest: Vec<&str> = w[i + 1..].iter().map(String::as_str).collect();
             let why = match base(word) {
-                "gh" => gh_rule(&rest, &st),
+                "gh" => gh_rule(&rest, &st)
+                    .or_else(|| api::code_gh(&rest, target.default_branch).filter(|_| calls)),
                 "git" => git_rule(&rest, target),
                 _ => None,
             };
@@ -2045,6 +2051,7 @@ pub fn script_rules(
     branch_at: BranchAt,
     default_branch: &str,
 ) -> Option<String> {
+    room::begin(command);
     script_walk(command, read, branch_at, default_branch, None)
 }
 
@@ -2211,6 +2218,7 @@ fn walk(
         if let Some(why) = super::identity_tamper(&code, "") {
             return Some(format!("in the script `{path}`: {why}"));
         }
+        room::see(&code);
         let line = code.lines().next().unwrap_or("");
         let shell =
             shell || path.ends_with(".sh") || path.ends_with(".bash") || shell_shebang(line);

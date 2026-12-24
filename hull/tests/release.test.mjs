@@ -192,8 +192,8 @@ test("release.yml: on.push.tags deep-equals ['*-v[0-9]*'] only; top-level permis
   });
 });
 
-test("jobs plan/binaries/github-release/npm; id-token: write only on github-release and npm", () => {
-  assert.deepEqual(Object.keys(WF.jobs), ["plan", "binaries", "github-release", "npm"]);
+test("jobs plan/binaries/github-release/pack/npm; id-token: write only on github-release and npm", () => {
+  assert.deepEqual(Object.keys(WF.jobs), ["plan", "binaries", "github-release", "pack", "npm"]);
   const withIdToken = Object.entries(WF.jobs)
     .filter(([, j]) => j.permissions?.["id-token"] === "write")
     .map(([k]) => k);
@@ -204,7 +204,6 @@ test("jobs plan/binaries/github-release/npm; id-token: write only on github-rele
     attestations: "write",
   });
   assert.deepEqual(WF.jobs.npm.permissions, {
-    contents: "read",
     "id-token": "write",
   });
   assert.equal(WF.jobs["github-release"].environment, "release");
@@ -217,22 +216,24 @@ test("jobs plan/binaries/github-release/npm; id-token: write only on github-rele
   }
 });
 
-test("npm job: environment release; every npm publish has --access public (no --provenance) and a 'npm view' skip", () => {
+test("npm job: environment release; publish has --access public (no --provenance) and a 'npm view' skip", () => {
   const npm = WF.jobs.npm;
   assert.equal(npm.environment, "release");
   const node = steps("npm").find((s) => s.uses?.startsWith("actions/setup-node@"));
   assert.equal(node.with["node-version"], 24);
   assert.equal(node.with["registry-url"], "https://registry.npmjs.org");
   const publishing = runs("npm").filter((r) => /\bnpm publish\b/.test(r));
-  assert.equal(publishing.length, 2); // npm-cli packages, the ts-lib tarball
-  for (const r of publishing) {
-    const lines = r.split("\n").filter((l) => /\bnpm publish\b/.test(l));
-    assert.equal(lines.length, 1);
-    assert.match(lines[0], /npm publish "\$[a-z]+" --access public --tag "\$dist_tag"$/);
-    assert.match(r, /dist_tag=latest\n\s*case "\$VERSION" in \*-\*\) dist_tag=next ;; esac\n/);
-    assert.match(r, /if npm view "\$name@\$ver" version >\/dev\/null 2>&1; then/);
-  }
-  const lib = runs("npm").join("\n");
+  assert.equal(publishing.length, 1); // every packed tarball
+  const [r] = publishing;
+  const lines = r.split("\n").filter((l) => /\bnpm publish\b/.test(l));
+  assert.equal(lines.length, 1);
+  assert.match(
+    lines[0],
+    /npm publish "\$tgz" --access public --tag "\$dist_tag" --ignore-scripts$/,
+  );
+  assert.match(r, /dist_tag=latest\n\s*case "\$VERSION" in \*-\*\) dist_tag=next ;; esac\n/);
+  assert.match(r, /if npm view "\$name@\$ver" version >\/dev\/null 2>&1; then/);
+  const lib = runs("pack").join("\n");
   assert.match(lib, /pnpm install --frozen-lockfile/);
   assert.match(lib, /pnpm turbo run build test --filter "\$name"/);
   assert.match(
@@ -346,7 +347,7 @@ test("prereleases: dist-tag next on npm, --prerelease on the GitHub release", ()
 });
 
 test("npm_dirs loop reads jq output line by line; plan drops unsafe package dir names", () => {
-  const loop = runs("npm").find((r) => r.includes("stage.mjs"));
+  const loop = runs("pack").find((r) => r.includes("stage.mjs"));
   assert.match(loop, /while read -r dir; do/);
   assert.match(loop, /done < <\(jq -r '\.\[\]' <<< "\$NPM_DIRS"\)/);
   assert.doesNotMatch(loop, /for dir in \$\(/);

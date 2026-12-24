@@ -15,6 +15,7 @@ use crate::git::{self, Repo};
 use crate::hooks::run_hooks;
 use crate::lock::{self, LockGuard};
 use crate::manifest::{DbEntry, Entry, Manifest, Owner, PortBlock, SetupStatus, State};
+use crate::ops::down::{Mode, rollback_risk};
 use crate::ports::{self, BindProber};
 use crate::registry::{self, Block, Registry};
 use crate::report::{Action, Item, Report};
@@ -89,8 +90,8 @@ pub fn up(ctx: &Ctx, args: &UpArgs) -> Result<Report, BerthError> {
     up_once(ctx, args, true)
 }
 
-/// `heal`: an entry left `creating` by a dead `up` is removed (`down --force`) and created anew,
-/// once. The old worktree was never ready, so nothing of value is lost.
+/// `heal`: an entry left `creating` by a dead `up` is removed (`Mode::Repair`) and created anew,
+/// once. A worktree someone already worked in is refused, never deleted.
 fn up_once(ctx: &Ctx, args: &UpArgs, heal: bool) -> Result<Report, BerthError> {
     let repo = &ctx.repo;
     let main = &repo.main;
@@ -134,13 +135,11 @@ fn up_once(ctx: &Ctx, args: &UpArgs, heal: bool) -> Result<Report, BerthError> {
     // 3. An existing entry is confirmed or reported; otherwise check before creating anything.
     let mut manifest = Manifest::load(main)?;
     if let Some(entry) = manifest.find(task) {
-        if heal
-            && entry.state == State::Creating
-            && !sys::pid_alive(entry.owner.pid, &entry.owner.host)
-        {
+        if heal && entry.state == State::Creating && !entry.owner.alive() {
             drop(repo_guard);
-            let down = super::down::down_task(ctx, task, true, false)?;
+            let mut down = super::down::down_task(ctx, task, Mode::Repair, false)?;
             if down.exit_code != 0 {
+                down.command = "up".into();
                 return Ok(down);
             }
             return up_once(ctx, args, false);
@@ -405,7 +404,7 @@ fn existing(
         report.exit_code = 1;
         return Ok(report);
     }
-    let owner_alive = sys::pid_alive(entry.owner.pid, &entry.owner.host);
+    let owner_alive = entry.owner.alive();
     if entry.state == State::Creating && owner_alive {
         report.items.push(Item::new(
             "worktree",
@@ -670,10 +669,7 @@ fn create_worktree(
             secs: 0.0,
         },
         created_at: sys::now_rfc3339(),
-        owner: Owner {
-            pid: std::process::id(),
-            host: sys::hostname(),
-        },
+        owner: Owner::me(),
         db: cfg
             .db
             .as_ref()
@@ -774,14 +770,30 @@ struct Job<'a> {
 }
 
 impl Job<'_> {
-    /// Roll back, or with `--keep-on-failure` mark the entry `failed` and keep everything.
+    /// Roll back, or with `--keep-on-failure` mark the entry `failed` and keep everything. A
+    /// worktree with work in it (`rollback_risk`) is kept too, also when only the teardown hook of
+    /// the rollback made it.
     /// Cleanup errors are reported on stderr; the caller returns the original failure.
     fn fail(&self, keep: bool, copied: &[String], setup: SetupStatus) {
-        if keep {
+        if keep || self.has_work_at_risk() || !self.rollback() {
             cleanup("mark the entry failed", self.mark_failed(copied, setup));
-        } else {
-            self.rollback();
         }
+    }
+
+    /// A check that fails counts as work: nobody knows what is there.
+    fn has_work_at_risk(&self) -> bool {
+        let why = match rollback_risk(&self.repo.main, self.path, self.base_sha) {
+            Ok(risk) => risk.map(|risk| risk.what),
+            Err(err) => Some(format!("cannot check for work ({})", err.reason())),
+        };
+        if let Some(why) = &why {
+            eprintln!(
+                "warning: not rolled back, {why} in {}; berth down {} once it is safe",
+                self.path.display(),
+                self.task
+            );
+        }
+        why.is_some()
     }
 
     fn mark_failed(&self, copied: &[String], setup: SetupStatus) -> Result<(), BerthError> {
@@ -818,8 +830,9 @@ impl Job<'_> {
 
     /// Teardown (errors ignored), drop the database this run created (errors are warnings),
     /// remove the worktree, delete the branch if berth made it and it
-    /// has no commits, free the ports, drop the entry. One lock at a time.
-    fn rollback(&self) {
+    /// has no commits, free the ports, drop the entry. One lock at a time. Returns false, with
+    /// the worktree, branch, ports and entry left, when there is work at risk after the hooks.
+    fn rollback(&self) -> bool {
         let main = &self.repo.main;
         if !self.cfg.teardown.run.is_empty() && self.path.is_dir() {
             let timeout = Duration::from_secs(self.cfg.teardown.timeout_secs);
@@ -832,11 +845,14 @@ impl Job<'_> {
             );
         }
         self.drop_db();
+        // Looked up again: the hook, or an agent beside it, may have worked since `fail` looked.
+        if self.has_work_at_risk() {
+            return false;
+        }
         cleanup(
             "remove the worktree",
             git::worktree_remove(main, self.path, true),
         );
-        cleanup("prune worktrees", git::worktree_prune(main));
         if !self.branch_existed
             && matches!(git::commits_since(main, self.base_sha, self.branch), Ok(0))
         {
@@ -856,5 +872,6 @@ impl Job<'_> {
             "remove the entry",
             repo_lock(self.repo).and_then(|_guard| remove_entry(main, self.task)),
         );
+        true
     }
 }

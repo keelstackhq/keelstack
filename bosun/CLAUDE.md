@@ -51,8 +51,9 @@ commit. Release: lockstep, one version for all tools; see the root `AGENTS.md`.
 
 - **Exit codes:** 0 ok · 1 error · 2 usage · 3 conflict · 4 halted · 5 needs-human · 6 limit.
 - **stdout is exactly one JSON object** `{version:1, command, ok, exit_code, data, error, next}`,
-  also for errors and usage errors. `error.fix` is never empty. Logs go to stderr. Only `bosun hook`
-  writes the Claude Code hook protocol instead.
+  also for errors and usage errors. `error.fix` is never empty. Logs go to stderr. Two exceptions:
+  `bosun hook` writes the Claude Code hook protocol, and `bosun completions` writes the raw shell
+  script (its usage errors are still the JSON object).
 - **Agents never merge, tag or force-push** (spec D13). bosun turns on auto-merge; the one
   exception is `bosun merge` (D-019): orchestrator only, gates re-checked on the exact head.
 - **bosun never calls claude-code-remote tools** (D29): it returns them in `next`.

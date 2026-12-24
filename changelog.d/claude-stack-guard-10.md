@@ -1,0 +1,1 @@
+- bosun channel: `verdict.yml` judges the PR again with `risk-check` after it records a verdict.

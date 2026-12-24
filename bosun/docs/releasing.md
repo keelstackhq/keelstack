@@ -51,8 +51,8 @@ of building it (145 s). Three packages, all `MIT OR Apache-2.0` like upstream:
 - `@keelstackhq/cargo-deny`: the launcher (`npm/cargo-deny/bin/cargo-deny.js`, bin `cargo-deny`).
 
 The npm version is the upstream version. The owner starts each run by hand, on `main`
-(Actions → cargo-deny-npm → Run workflow, input `version`), and approves the `release`
-deployment. The run checks each tarball against upstream's `.sha256`, runs `cargo-deny
+(Actions → cargo-deny-npm → Run workflow, inputs `version`, `sha256_x64`, `sha256_arm64`), and approves the `release`
+deployment. The run checks each tarball against the sha256 inputs, runs `cargo-deny
 --version`, sets the version in the three `package.json` files, and publishes the platform
 packages, then the launcher, through npm trusted publishing with provenance. A re-run skips what
 npm already has. `pnpm-workspace.yaml` lists the bosun packages one by one and leaves
@@ -65,7 +65,7 @@ Never `npm publish` inside `npm/cargo-deny*`: its `package.json` carries a real 
 the binary, npm versions are final, and the workflow then fails for that version.
 
 ```bash
-npm install -g npm@12.2.0 && npm login
+npm install -g npm@12.2.3 && npm login
 for p in cargo-deny-linux-x64 cargo-deny-linux-arm64 cargo-deny; do
   d=$(mktemp -d)
   printf '{"name":"@keelstackhq/%s","version":"0.0.0","license":"MIT OR Apache-2.0","description":"placeholder"}\n' "$p" > "$d/package.json"

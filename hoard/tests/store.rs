@@ -78,7 +78,7 @@ async fn unconditional_backend_already_exists_is_already_exists() {
         layer.unconditional = true;
         let calls = layer.calls.clone();
         let (s, _d) = layered_fs_store(layer);
-        assert!(!s.op.info().capability().write_with_if_not_exists);
+        assert!(!s.op.info().capability().write_with_if_not_exists());
         let out = s.put("cache/k", &header(1), body(b"x")).await.unwrap();
         assert_eq!(out, PutOutcome::AlreadyExists, "{kind:?}");
         // Stat first (nothing there), then the write that the backend rejects.

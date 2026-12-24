@@ -10,7 +10,7 @@ The design stays the source for the parts outside hoist (hull templates, bosun, 
 section is the source for hoist's behaviour. `design §N` points at a section of the design that was
 not copied. Plan: `docs/superpowers/plans/2026-10-27-m5-secrets-repos.md`.
 
-### 15.1 Layout (rendered from `template-secrets/`)
+### 15.1 Layout (written by hand until a template exists)
 
 ```
 README.md              what is here, who may decrypt what, how to rotate (seed)
@@ -99,13 +99,13 @@ GCP_CREDENTIALS_FILE = "site:prod/gcp.sops.yaml#service_account"   # env var hol
 | `hoist secrets rotate-key <recipient> [--public age1…]` | **routine** rotation of a `ci` key (yearly via `expires`; for a suspected exposure use `revoke`): a new key `<name>-YYYYMM` (a trailing `-YYYYMM` is replaced; twice in one month is refused) joins exactly the old recipient's rules, sealed over the consumer's `SOPS_AGE_KEY` (branch rules as in `grant`); the old recipient leaves and `sync --rotate` gives every file a new data key. It lists no values to rotate, not even sync's per-file steps (the old key was never exposed). Before any write it checks that the owner's key opens every file of the old key's rules (they are re-keyed after the PUT; sops runs with a deadline in its own process group) that no path under its env is one sync cannot open or enter, and that every file already has its rule's recipients (another pending change would lose its steps: run `sync` first). The key is shared: in every other secrets repo that lists the consumer, `rotate-key <its recipient> --public <new key>` does the same with the key already sealed (the environment must hold one) and writes no secret; until then `exec` there fails, and the first run lists that as a human step. Prints the git commands like `grant` | owner | yes (owner) |
 | `hoist secrets edit <file>` | `sops edit` with the owner's key in their `$EDITOR`, on a `*.sops.yaml` under a rule, named in `[A-Za-z0-9._-]` (a new file gets its rule's recipients); refused while `.sops.yaml` or the file's recipients differ from `access.toml` (`sync` first), or when its directory is missing or leads outside the repo; sops runs without the variables that would pick other recipients (`SOPS_AGE_RECIPIENTS` …), and a written file whose recipients still differ is drift; no `--json` (the editor owns the terminal); prints the git commands like `grant` | owner | yes (owner) |
 | `hoist secrets rotate [NAME] --to <src>:<path>#<key>` | existing Cloudflare rotation (mint, verify, revoke old) writes the new value into the sops file instead of a GitHub secret | owner | yes (owner) |
-| `hoist secrets repo init <owner/name> [--require-check NAME]… [--dry-run]` | create the private repo if missing (`/user/repos` for the token's own account, else `/orgs/<owner>/repos`; a public or internal repo is refused: `visibility` must be `private`) and its own ruleset `hoist: secrets repo` (a PR with one approval, no force push, no deletion, the given required checks; `apply`'s `hoist: default branch` is a separate ruleset and both apply). Rulesets are read before any write (unreadable is an error, not "missing"); an existing `hoist: secrets repo` of the repo itself (`source_type: Repository`; an organization's of that name does not count) that protects less is drift: not `active`, not a `branch` target, the default branch not included (`~DEFAULT_BRANCH`, `~ALL` or its name) or excluded (anything but the plain name of another branch, since GitHub matches with fnmatch), a bypass actor, no approval, or a missing rule or check. Environments none. Without `--require-check`, a human step says to add the template CI's gate once it runs; the default becomes `ci-ok` when hull's `template-secrets` lands. Prints the `splice new gh:keelstackhq/hull//template-secrets` command. `--dry-run` reads only and exits 1 when something would be made | owner | no |
+| `hoist secrets repo init <owner/name> [--require-check NAME]… [--dry-run]` | create the private repo if missing (`/user/repos` for the token's own account, else `/orgs/<owner>/repos`; a public or internal repo is refused: `visibility` must be `private`) and its own ruleset `hoist: secrets repo` (a PR with one approval, no force push, no deletion, the given required checks; `apply`'s `hoist: default branch` is a separate ruleset and both apply). Rulesets are read before any write (unreadable is an error, not "missing"); an existing `hoist: secrets repo` of the repo itself (`source_type: Repository`; an organization's of that name does not count) that protects less is drift: not `active`, not a `branch` target, the default branch not included (`~DEFAULT_BRANCH`, `~ALL` or its name) or excluded (anything but the plain name of another branch, since GitHub matches with fnmatch), a bypass actor, no approval, or a missing rule or check. Environments none. Without `--require-check`, a human step says to add the repo CI's gate once it runs. No secrets template exists yet: it prints the manual steps (write `access.toml` and the README from §15.1-15.2, then `hoist secrets sync`). `--dry-run` reads only and exits 1 when something would be made | owner | no |
 | `hoist secrets exec --env E --keys A,B [--workflow-run-path P] -- cmd…` | the CI runtime (§15.7); `secrets.toml` from `-C`; unix only (exit 3 on Windows); no `--json` | CI only | yes (CI key) |
 
 Every decrypting command refuses to run when `CLAUDECODE` or `CLAUDE_CODE_REMOTE` is set (agent
 sessions), exit 2 with "secrets: decryption is owner- or CI-only". `exec` also refuses outside CI
-(§15.7.2). Agents may run `check`, author `access.toml`/`secrets.toml` changes in PRs, and render
-`template-secrets`; the owner runs `sync` after merging an access change.
+(§15.7.2). Agents may run `check`, author `access.toml`/`secrets.toml` changes in PRs, and write the
+other files of §15.1; the owner runs `sync` after merging an access change.
 
 ### 15.5 Rotation and revocation
 
@@ -256,11 +256,14 @@ get `kind = "kms"` recipients; `check` treats them like `ci` recipients. Not bui
     app-key: ${{ secrets.SECRETS_READ_APP_KEY }}
     age-key: ${{ secrets.SOPS_AGE_KEY }}
     workflow-run-path: .github/workflows/preview.yml   # only in a workflow_run job
+    sha256: <sha256>                   # optional: the hoist binary of the runner's architecture
 ```
 
 Consumers pin it by full commit SHA of a release tag with the tag in a comment (`@<sha> # v0.x.y`;
 Renovate bumps it); a hull test fails on a tag-only reference in a decrypting job. Linux x64 and
-arm64 runners only. It installs sops 3.13.3 (SHA-256 pinned: amd64 as in hoist's CI, arm64 from
+arm64 runners only. The optional `sha256` input pins the hoist binary of the runner's architecture: a
+mismatch fails before it runs, and an empty input warns (npm's integrity alone guards against
+corruption, not a tampered release). Every download retries and times out. It installs sops 3.13.3 (SHA-256 pinned: amd64 as in hoist's CI, arm64 from
 `sops-v3.13.3.checksums.txt`) and the
 hoist release named by the `version` in the action's own `Cargo.toml`, from the public npm
 platform package `@keelstackhq/hoist-linux-<arch>` (anonymous: hoist's repository and its release
@@ -334,7 +337,8 @@ creates it with these rules first (`check --remote` flags drift). The check and 
 requests: the owner must not loosen the rules while granting. Whether the environment already holds
 `SOPS_AGE_KEY` is read before the PUT, also a separate request; that race is accepted (only the owner
 grants). If the PUT succeeds but `access.toml` cannot be written, grant reports drift and prints
-`grant … --public <key>` to finish; after a crash between the two, `grant --replace` recovers. Org variable `SECRETS_READ_APP_ID`, org secret `SECRETS_READ_APP_KEY` restricted to the
+`grant … --public <key>` to finish; after a crash between the two, `grant --replace` recovers. An ambiguous PUT
+(design spec §8.3) exits 3 naming the new public key and the exact rerun (`grant … --replace`, or `rotate-key`). Org variable `SECRETS_READ_APP_ID`, org secret `SECRETS_READ_APP_KEY` restricted to the
 consumer repos.
 
 #### 15.8.3 CircleCI setup per consumer
@@ -428,4 +432,5 @@ tarballs:
    sigsum-generic-2025-1`, `sigsum-verify@v0.13.1`): not run in the author's session (blocked);
    the orchestrator's reviewer reported exit 0 for both tarballs on 2026-10-27 (cross-session
    report, not reproduced here). hoist CI (`ci.yml`) runs it on every run and fails when it
-   fails. The sops checksums file's own signature (cosign) was not checked.
+   fails. The sops checksums file's own signature (cosign) was not checked. age 1.4.0 is held back:
+its `age-keygen` makes post-quantum keys (`age1pq1…`) by default, which hoist refuses.

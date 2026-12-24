@@ -21,9 +21,9 @@ allow_auto_merge = true
 delete_branch_on_merge = true
 # Every secret lives in the environment of the jobs that read it, never in the repository.
 secret_scope = "environment"
-# review.yml runs only when this is `true` (set with bosun `[review] mode = "ci"`); unset = off.
+# `false` turns review.yml off; unset = on.
 optional_variables = ["BOSUN_REVIEW_CI"]
-# Needed only when BOSUN_REVIEW_CI is `true`.
+# With it review.yml reviews every PR push; without it a separate session does.
 optional_secrets = ["ANTHROPIC_API_KEY"]
 # The bosun gate app posts risk-check, review-verdict and main-open.
 apps = ["keelstackhq-bosun-gate"]

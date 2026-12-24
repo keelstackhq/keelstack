@@ -608,7 +608,8 @@ esac"#
             "tokens list -a myapp --json",
             "tokens create deploy -a myapp --expiry 720h",
             "tokens list -a myapp --json",
-            "secrets import -a myapp",
+            "secrets import --stage -a myapp",
+            "secrets deploy -a myapp",
             "tokens revoke old-id",
         ]
     );
@@ -682,7 +683,7 @@ fn first_storage_write_failing_revokes_the_new_token_and_changes_nothing() {
     let text = system(&[CF_CRED]);
     let dir = repo(&text);
     let (_, key_json) = keypair();
-    let api = cf_api(&key_json, &[(PUT_REPO, 500, "empty.json")]);
+    let api = cf_api(&key_json, &[(PUT_REPO, 422, "empty.json")]);
     let run = rotate(&api, dir.path(), "site-deploy", 1);
     let w = writes(&api);
     assert!(w.contains(&DEL_NEW.to_string()), "{w:?}");
@@ -1017,32 +1018,158 @@ fn fly_failed_test_revokes_only_the_new_token() {
     assert_eq!(run.after, run.text);
 }
 
+/// `run` revoked nothing and recorded the new token for the next rotation.
+fn assert_fly_kept(run: &FlyRun) {
+    assert!(
+        !run.log.iter().any(|l| l.starts_with("tokens revoke")),
+        "{:?}",
+        run.log
+    );
+    assert_eq!(
+        run.after,
+        run.text.replace(
+            r#"rotation = { strategy = "auto" }"#,
+            r#"rotation = { strategy = "auto", pending_ref = "new-fly-id" }"#
+        )
+    );
+    let title = run.json["human_steps"][0]["title"].as_str().unwrap();
+    assert!(title.contains("new-fly-id"), "{title}");
+    assert!(title.contains("hoist secrets rotate fly-deploy"), "{title}");
+}
+
 #[test]
-fn fly_failed_secrets_import_keeps_the_old_token() {
+fn fly_failed_secrets_import_keeps_both_tokens() {
+    // The import may have stored the value before it failed.
     let run = fly_case(r#""secrets import") cat > /dev/null; exit 1;;"#, 200, 1);
+    assert_fly_kept(&run);
     assert!(
-        run.log.iter().any(|l| l.starts_with("secrets import")),
+        !run.log.iter().any(|l| l.starts_with("secrets deploy")),
         "{:?}",
         run.log
     );
+    let all = run.json.to_string();
+    assert!(all.contains("may be stored in fly:"), "{all}");
+    assert!(!all.contains("is stored in"), "{all}");
+}
+
+#[test]
+fn fly_failed_deploy_keeps_both_tokens_and_a_rerun_finishes() {
+    let run = fly_case(
+        r#""secrets deploy") echo 'Error: health checks failed' >&2; exit 1;;"#,
+        200,
+        1,
+    );
+    assert_fly_kept(&run);
+    let all = run.json.to_string();
+    assert!(all.contains("fly secrets deploy -a myapp"), "{all}");
+    assert!(all.contains("may still run the old value"), "{all}");
+    // The rerun mints a fresh token and, once it is live, revokes the kept one and the old one.
+    let again = fly_case_with(&fly_cred_pending("kept-id"), "", 200, 0);
+    let at = |l: &str| again.log.iter().position(|x| x == l).expect(l);
+    assert!(at("secrets deploy -a myapp") < at("tokens revoke kept-id"));
+    assert!(at("tokens revoke kept-id") < at("tokens revoke old-id"));
+    assert!(!again.after.contains("pending_ref"), "{}", again.after);
+}
+
+const NO_MACHINES: &str = r#""secrets deploy") echo 'Error: no machines available to deploy' >&2; exit 1;;
+"machine list") echo 'LIST';;"#;
+
+#[test]
+fn fly_app_without_machines_takes_the_secret_for_its_first_deploy() {
+    for list in ["[]", "null"] {
+        let run = fly_case(&NO_MACHINES.replace("LIST", list), 200, 0);
+        assert!(
+            run.log.contains(&"tokens revoke old-id".to_string()),
+            "{:?}",
+            run.log
+        );
+    }
+}
+
+#[test]
+fn fly_machines_the_deploy_does_not_manage_keep_both_tokens() {
+    // They still run the old value.
+    let run = fly_case(&NO_MACHINES.replace("LIST", r#"[{"id":"m1"}]"#), 200, 1);
+    assert_fly_kept(&run);
+    let run = fly_case(&NO_MACHINES.replace("echo 'LIST'", "exit 1"), 200, 1);
+    assert_fly_kept(&run);
+}
+
+#[test]
+fn an_unanswered_first_write_keeps_and_records_the_new_token() {
+    let text = system(&[&CF_CRED.replace(r#"provider_ref = "tok-1""#, NAME_REF)]);
+    let (_, key_json) = keypair();
+    for status in [500, 0] {
+        let dir = repo(&text);
+        let first = minted().replace("new-id", "kept-id");
+        let api = cf_api(
+            &key_json,
+            &[(PUT_REPO, status, "{}"), ("POST /user/tokens", 200, &first)],
+        );
+        let run = rotate(&api, dir.path(), "site-deploy", 1);
+        let w = writes(&api);
+        assert!(!w.iter().any(|x| x.starts_with("DELETE")), "{w:?}");
+        assert!(!w.contains(&PUT_ENV.to_string()), "{w:?}");
+        let step = &run.json["human_steps"][0];
+        assert_eq!(step["id"], "partial:site-deploy");
+        let title = step["title"].as_str().unwrap();
+        assert!(
+            title.contains("new token kept-id may be stored in gh:CLOUDFLARE_API_TOKEN"),
+            "{title}"
+        );
+        assert!(
+            title.contains("hoist secrets rotate site-deploy"),
+            "{title}"
+        );
+        assert!(!run.all.contains("is stored in"), "{}", run.all);
+        let after = read(dir.path());
+        assert!(after.contains(r#"pending_ref = "kept-id""#), "{after}");
+        assert!(
+            after.contains(r#"provider_ref = "token id tok-1""#),
+            "{after}"
+        );
+        // The rerun stores a fresh token everywhere, then revokes the kept one and the old one.
+        let api = cf_api(&key_json, &[("DELETE /user/tokens/kept-id", 200, DELETED)]);
+        rotate(&api, dir.path(), "site-deploy", 0);
+        let w = writes(&api);
+        let n = w.len();
+        assert_eq!(
+            w[n - 2..],
+            ["DELETE /user/tokens/kept-id", DEL_OLD],
+            "{w:?}"
+        );
+        assert!(!read(dir.path()).contains("pending_ref"));
+    }
+}
+
+#[test]
+fn a_refused_second_of_three_writes_keeps_both_tokens() {
+    let third = r#"  { kind = "gh-secret", repo = "acme/x", key = "THIRD" },"#;
+    let text = system(&[&CF_CRED.replace(
+        "key = \"CF_TOKEN\" },",
+        &format!("key = \"CF_TOKEN\" }},\n{third}"),
+    )]);
+    let dir = repo(&text);
+    let (_, key_json) = keypair();
+    let api = cf_api(&key_json, &[(PUT_ENV, 422, "empty.json")]);
+    let run = rotate(&api, dir.path(), "site-deploy", 1);
+    let w = writes(&api);
     assert!(
-        !run.log.contains(&"tokens revoke old-id".to_string()),
-        "{:?}",
-        run.log
+        !w.iter()
+            .any(|x| x.starts_with("DELETE") || x.ends_with("THIRD")),
+        "{w:?}"
+    );
+    let title = run.json["human_steps"][0]["title"].as_str().unwrap();
+    assert!(
+        title.contains("is stored in gh:CLOUDFLARE_API_TOKEN"),
+        "{title}"
     );
     assert!(
-        run.log.contains(&"tokens revoke new-fly-id".to_string()),
-        "{:?}",
-        run.log
+        title.contains("not in ") && title.contains("THIRD"),
+        "{title}"
     );
-    assert_eq!(run.after, run.text);
-    assert!(
-        run.json["items"]
-            .to_string()
-            .contains("nothing was written"),
-        "{}",
-        run.json
-    );
+    assert!(!title.contains("may be stored"), "{title}");
+    assert!(read(dir.path()).contains(r#"pending_ref = "new-id""#));
 }
 
 #[test]
@@ -1058,7 +1185,8 @@ fn fly_old_token_is_revoked_last_after_the_stamp() {
             "tokens list -a myapp --json",
             "tokens create deploy -a myapp --expiry 720h",
             "tokens list -a myapp --json",
-            "secrets import -a myapp",
+            "secrets import --stage -a myapp",
+            "secrets deploy -a myapp",
             "tokens revoke old-id",
         ]
     );
@@ -1071,6 +1199,12 @@ fn fly_old_token_is_revoked_last_after_the_stamp() {
         at_revoke.contains("provider_ref = \"token id new-fly-id\""),
         "{at_revoke}"
     );
+    // Killed here, a rerun must still find the old token.
+    assert!(
+        at_revoke.contains(r#"pending_ref = "old-id""#),
+        "{at_revoke}"
+    );
+    assert!(!run.after.contains("pending_ref"), "{}", run.after);
 }
 
 #[test]
@@ -1103,6 +1237,7 @@ fn stamp_failure_step_names_the_new_token_ref() {
 fn failed_stamp_keeps_pending_tokens_live_and_recorded() {
     // The stamp cannot be written, so pending_ref still names the pending token: it is not
     // revoked now (the next rotation revokes it), and the old token, replaced everywhere, is.
+    // The new id, recorded before the import, stays too: ignored once provider_ref names it.
     let cred = FLY_CRED.replace("REF", "old-id").replace(
         r#"rotation = { strategy = "auto" }"#,
         r#"rotation = { strategy = "auto", pending_ref = "tok-p" }"#,
@@ -1124,7 +1259,7 @@ fn failed_stamp_keeps_pending_tokens_live_and_recorded() {
         run.log
     );
     assert!(
-        run.after.contains(r#"pending_ref = "tok-p""#),
+        run.after.contains(r#"pending_ref = "tok-p new-fly-id""#),
         "{}",
         run.after
     );
@@ -1254,12 +1389,12 @@ fn count(log: &[String], line: &str) -> usize {
 fn fly_partial_write_records_the_new_token_in_pending_ref() {
     let run = fly_case_with(
         &fly_two_apps(""),
-        r#""secrets import") if [ "$4" = other ]; then cat > /dev/null; exit 1; fi; cat > '{t}/import.in';;"#,
+        r#""secrets import") if [ "$5" = other ]; then cat > /dev/null; exit 1; fi; cat > '{t}/import.in';;"#,
         200,
         1,
     );
     assert_eq!(
-        count(&run.log, "secrets import -a myapp"),
+        count(&run.log, "secrets import --stage -a myapp"),
         1,
         "{:?}",
         run.log
@@ -1288,7 +1423,7 @@ fn fly_partial_write_whose_record_fails_says_what_to_set() {
     // The first import breaks system.toml, so recording the new token's id fails.
     let run = fly_case_with(
         &fly_two_apps(""),
-        r#""secrets import") cat > /dev/null; if [ "$4" = other ]; then exit 1; fi; echo '[[credential' >> '{d}/system.toml';;"#,
+        r#""secrets import") cat > /dev/null; if [ "$5" = other ]; then exit 1; fi; echo '[[credential' >> '{d}/system.toml';;"#,
         200,
         1,
     );
@@ -1325,7 +1460,7 @@ fn fly_rerun_revokes_the_pending_token_while_it_is_still_recorded() {
     // Until the pending token is revoked, system.toml still names it.
     let at_pending = fs::read_to_string(run.tools.path().join("at-pending.toml")).unwrap();
     assert!(
-        at_pending.contains(r#"pending_ref = "tok-p""#),
+        at_pending.contains(r#"pending_ref = "tok-p old-id""#),
         "{at_pending}"
     );
     assert!(
@@ -1495,4 +1630,166 @@ fn stamp_file_edits_the_named_file_only() {
         3,
     );
     assert!(!dir.path().join("nope.toml").exists());
+}
+
+#[test]
+fn a_refused_retry_of_an_unanswered_first_write_keeps_both_tokens() {
+    let dir = repo(&system(&[CF_CRED]));
+    let (_, key_json) = keypair();
+    let api = cf_api(&key_json, &[(PUT_REPO, 0, "{}"), (PUT_REPO, 403, "{}")]);
+    rotate(&api, dir.path(), "site-deploy", 1);
+    let w = writes(&api);
+    assert!(!w.iter().any(|x| x.starts_with("DELETE")), "{w:?}");
+    assert!(read(dir.path()).contains(r#"pending_ref = "new-id""#));
+}
+
+// ---- the new token is recorded before anything can hold it ----
+
+#[test]
+fn the_new_token_is_recorded_before_the_first_storage_write() {
+    // A hoist killed during the import or the deploy leaves this file behind.
+    let cred = fly_cred_pending("tok-p").replace(
+        r#"provider_ref = "old-id""#,
+        r#"provider_ref = "deploy-name""#,
+    );
+    let run = fly_case_with(
+        &cred,
+        r#""tokens list") if [ -f '{t}/listed' ]; then echo '[{"id":"old-id","name":"deploy-name"},{"id":"new-fly-id","name":"deploy-name"}]'; else touch '{t}/listed'; echo '[{"id":"old-id","name":"deploy-name"}]'; fi;;
+"secrets import") cat > /dev/null; cp '{d}/system.toml' '{t}/at-import';;"#,
+        200,
+        0,
+    );
+    let during = fs::read_to_string(run.tools.path().join("at-import")).unwrap();
+    assert!(
+        during.contains(r#"pending_ref = "tok-p new-fly-id""#),
+        "{during}"
+    );
+    assert!(
+        during.contains(r#"provider_ref = "token id old-id""#),
+        "{during}"
+    );
+    assert!(!run.after.contains("pending_ref"), "{}", run.after);
+    assert!(
+        run.after
+            .contains(r#"provider_ref = "token id new-fly-id""#),
+        "{}",
+        run.after
+    );
+    assert_eq!(count(&run.log, "tokens revoke tok-p"), 1, "{:?}", run.log);
+    assert_eq!(count(&run.log, "tokens revoke new-fly-id"), 0);
+}
+
+#[test]
+fn a_record_that_cannot_be_written_stops_before_any_storage() {
+    let run = fly_case(
+        r#""tokens create") echo '[[credential' >> '{d}/system.toml'; echo 'FlyV1 canary-fly-new-token';;"#,
+        200,
+        1,
+    );
+    assert!(
+        !run.log.iter().any(|l| l.starts_with("secrets")),
+        "{:?}",
+        run.log
+    );
+    assert_eq!(count(&run.log, "tokens revoke new-fly-id"), 1);
+    assert_eq!(count(&run.log, "tokens revoke old-id"), 0);
+    let items = run.json["items"].to_string();
+    assert!(items.contains("nothing was stored"), "{items}");
+}
+
+#[test]
+fn a_refused_first_write_restores_the_record_byte_for_byte() {
+    // Odd spacing and a duplicate: what the owner wrote comes back.
+    let text = system(&[&CF_CRED
+        .replace(
+            r#"rotation = { strategy = "auto" }"#,
+            r#"rotation = {strategy = "auto",   pending_ref = "tok-p tok-p"}"#,
+        )
+        .replace(r#"provider_ref = "tok-1""#, NAME_REF)]);
+    let dir = repo(&text);
+    let (_, key_json) = keypair();
+    let api = cf_api(&key_json, &[(PUT_REPO, 422, "empty.json")]);
+    rotate(&api, dir.path(), "site-deploy", 1);
+    assert_eq!(writes(&api).last().map(String::as_str), Some(DEL_NEW));
+    assert_eq!(read(dir.path()), text);
+}
+
+#[test]
+fn a_new_token_that_cannot_be_revoked_stays_recorded() {
+    let text = system(&[&CF_CRED.replace(
+        r#"rotation = { strategy = "auto" }"#,
+        r#"rotation = { strategy = "auto", pending_ref = "tok-p" }"#,
+    )]);
+    let (_, key_json) = keypair();
+    // The write is refused, or the token fails its test.
+    for over in [
+        (PUT_REPO, 422, "empty.json"),
+        (VERIFY, 200, "cloudflare/token_verify_inactive.json"),
+    ] {
+        let dir = repo(&text);
+        let api = cf_api(&key_json, &[over, (DEL_NEW, 500, "empty.json")]);
+        let run = rotate(&api, dir.path(), "site-deploy", 1);
+        let after = read(dir.path());
+        assert!(after.contains(r#"pending_ref = "tok-p new-id""#), "{after}");
+        let steps = run.json["human_steps"].to_string();
+        assert!(steps.contains("revoke-token:new-id"), "{steps}");
+    }
+}
+
+// ---- a create that fails may still have made a token ----
+
+#[test]
+fn a_cloudflare_token_without_a_value_is_named_when_its_revoke_fails() {
+    let no_value =
+        r#"{"success":true,"errors":[],"messages":[],"result":{"id":"new-id","name":"n"}}"#;
+    let (_, key_json) = keypair();
+    for (status, live) in [(200, false), (500, true)] {
+        let dir = repo(&system(&[CF_CRED]));
+        let api = cf_api(
+            &key_json,
+            &[
+                ("POST /user/tokens", 200, no_value),
+                (DEL_NEW, status, DELETED),
+            ],
+        );
+        let run = rotate(&api, dir.path(), "site-deploy", 1);
+        let steps = run.json["human_steps"].to_string();
+        assert_eq!(steps.contains("revoke-token:new-id"), live, "{steps}");
+        assert_eq!(run.all.contains("new-id was revoked"), !live, "{}", run.all);
+    }
+}
+
+#[test]
+fn a_failed_fly_create_names_the_token_it_left_or_says_one_may_exist() {
+    let listed = r#""tokens list") echo '[{"id":"old-id"}]';;"#;
+    for create in [
+        r#""tokens create") exit 1;;"#,
+        r#""tokens create") echo;;"#,
+        r#""tokens create") printf '\377';;"#,
+    ] {
+        let run = fly_case(create, 200, 1);
+        let steps = run.json["human_steps"].to_string();
+        assert!(steps.contains("revoke-token:new-fly-id"), "{steps}");
+        assert!(run.json["items"].to_string().contains("new-fly-id"));
+        assert_eq!(run.after, run.text);
+
+        let run = fly_case(&format!("{listed}\n{create}"), 200, 1);
+        let items = run.json["items"].to_string();
+        assert!(items.contains("may exist"), "{items}");
+        assert!(items.contains("fly tokens list -a myapp"), "{items}");
+        assert_eq!(count(&run.log, "tokens revoke old-id"), 0);
+    }
+}
+
+#[test]
+fn a_failed_fly_deploy_shows_why_without_the_value() {
+    let run = fly_case(
+        r#""secrets import") cat > '{t}/import.in';;
+"secrets deploy") cat '{t}/import.in' >&2; printf 'Error: health\n  checks failed\n' >&2; exit 1;;"#,
+        200,
+        1,
+    );
+    let items = run.json["items"].to_string();
+    assert!(items.contains("Error: health checks failed"), "{items}");
+    assert!(items.contains("FLY_KEY=[redacted]"), "{items}");
 }

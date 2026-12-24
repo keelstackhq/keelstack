@@ -7,6 +7,8 @@ use chrono::{DateTime, Duration, Utc};
 use futures::StreamExt;
 use opendal::ErrorKind;
 use opendal::raw::normalize_path;
+use serde::Serialize;
+use serde_json::{Map, Value};
 use tracing::warn;
 
 use crate::config::{Config, Storage};
@@ -21,7 +23,7 @@ const THROTTLE_HOURS: i64 = 24;
 /// Deletes in flight at once: thousands of sequential round trips to R2 would take minutes.
 const DELETE_CONCURRENCY: usize = 16;
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct PruneReport {
     /// The marker is younger than 24 h and the run was not forced; nothing was listed.
     pub skipped_throttled: bool,
@@ -34,6 +36,7 @@ pub struct PruneReport {
     /// Deletes that failed; the marker is not written then, so the next run retries.
     pub delete_errors: u64,
     /// The last delete error, for the log.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub last_error: Option<String>,
 }
 
@@ -98,6 +101,7 @@ pub async fn prune(
     // list the whole bucket and `cache//` would no longer match `{prefix}_hoard/`.
     let normal = prefix.ends_with('/')
         && normalize_path(prefix) == prefix
+        && prefix.trim() == prefix
         && !prefix.split('/').any(|seg| seg == "." || seg == "..");
     if !normal || prefix == "/" {
         return Err(StoreError::BadPrefix(prefix.to_string()));
@@ -163,26 +167,36 @@ pub async fn prune(
 }
 
 /// `hoard prune [--force]` (spec §4.1): prunes the configured storage now and prints one
-/// line. Fails on a listing, marker or delete error.
-pub async fn run_prune(cfg: &Config, force: bool) -> anyhow::Result<()> {
+/// line, or with `json` prints nothing and adds the report and `max_bytes` to it. Fails on a
+/// listing, marker or delete error.
+pub async fn run_prune(
+    cfg: &Config,
+    force: bool,
+    json: Option<&mut Map<String, Value>>,
+) -> anyhow::Result<()> {
     if cfg.storage == Storage::Github {
         bail!("prune is only for r2/fs storage; GitHub evicts old cache entries itself");
     }
     let (prefix, _) = storage_layout(cfg)?;
     let store = Store::new(build_operator(cfg)?);
     let r = prune(&store, &prefix, cfg.max_size, Utc::now(), force).await?;
-    if r.skipped_throttled {
+    if let Some(json) = json {
+        if let Value::Object(fields) = serde_json::to_value(&r)? {
+            json.extend(fields);
+        }
+        json.insert("max_bytes".into(), cfg.max_size.into());
+    } else if r.skipped_throttled {
         println!("skipped: last prune < 24 h ago (use --force)");
-        return Ok(());
+    } else {
+        println!(
+            "pruned {} of {} objects, freed {}, {} remain (max {})",
+            r.deleted,
+            r.listed,
+            human_bytes(r.freed_bytes),
+            human_bytes(r.remaining_bytes),
+            human_bytes(cfg.max_size)
+        );
     }
-    println!(
-        "pruned {} of {} objects, freed {}, {} remain (max {})",
-        r.deleted,
-        r.listed,
-        human_bytes(r.freed_bytes),
-        human_bytes(r.remaining_bytes),
-        human_bytes(cfg.max_size)
-    );
     if r.delete_errors > 0 {
         bail!(
             "{} delete(s) failed (last: {}); run `hoard prune --force` again",

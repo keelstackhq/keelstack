@@ -131,3 +131,16 @@ fn requests_without_authorization_are_401() {
         .into();
     assert_eq!(agent.get(&url).call().unwrap().status().as_u16(), 401);
 }
+
+#[test]
+fn a_page_that_is_not_the_expected_list_is_an_error() {
+    let (fake, http) = setup();
+    fake.issue(1, "t", &[], "");
+    fake.fail_path("/comments", 200);
+    for e in [
+        http.get_all(COMMENTS).unwrap_err(),
+        http.get_all_in(COMMENTS, "jobs").unwrap_err(),
+    ] {
+        assert!(e.message.ends_with("the page is not a list"), "{e:?}");
+    }
+}

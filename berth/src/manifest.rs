@@ -6,6 +6,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 
 use crate::error::BerthError;
+use crate::sys;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Manifest {
@@ -96,6 +97,36 @@ pub struct SetupStatus {
 pub struct Owner {
     pub pid: u32,
     pub host: String,
+    /// `sys::process_started` of `pid`: tells a reused pid from the owner. Absent in manifests of
+    /// older versions and where the OS does not say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub started: Option<String>,
+}
+
+impl Owner {
+    /// This process.
+    pub fn me() -> Owner {
+        let pid = std::process::id();
+        Owner {
+            pid,
+            host: sys::hostname(),
+            started: sys::process_started(pid),
+        }
+    }
+
+    /// Whether the owner may still be running. Unknown (another host, no start time) counts as yes.
+    pub fn alive(&self) -> bool {
+        if !sys::pid_alive(self.pid, &self.host) {
+            return false;
+        }
+        if self.host != sys::hostname() {
+            return true;
+        }
+        match (&self.started, sys::process_started(self.pid)) {
+            (Some(then), Some(now)) => *then == now,
+            _ => true,
+        }
+    }
 }
 
 /// Write `bytes` to `path` atomically: temp file `.<name>.tmp.<pid>` in the same directory,

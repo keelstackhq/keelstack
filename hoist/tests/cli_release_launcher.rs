@@ -1013,7 +1013,9 @@ fn only_npm_with_an_unreadable_crates_io_fails_instead_of_holding() {
     for status in [403, 503] {
         let p = pub_setup();
         crate_on_crates_io(&p);
-        let api = api(&p.head, &[(TOOL_V, status, r#"{"message":"no"}"#, &[])]);
+        // Three times: a 503 is retried, and the route after these answers 404.
+        let down: common::RouteSpec = (TOOL_V, status, r#"{"message":"no"}"#, &[]);
+        let api = api(&p.head, &[down; 3]);
         let output = publish_cmd(&p, &api)
             .args(["--only", "npm"])
             .output()

@@ -1,0 +1,1 @@
+- bosun: the guard reads GitHub API calls through split quotes, backslashes, line continuations and percent-encoding, and refuses a non-GET API path the shell builds (`$`, backtick).

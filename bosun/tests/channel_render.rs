@@ -1213,14 +1213,17 @@ fn ts_pnpm_runs_pr_code_only_in_the_required_check_after_bosun_trusted() {
                 if let Some(u) = s["uses"].as_str() {
                     assert!(
                         [
-                            "actions/checkout@v4",
-                            "actions/setup-node@v4",
+                            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                            "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
                             "taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21"
                         ]
                         .contains(&u.split(" #").next().unwrap_or(u)),
                         "{u} in {TRUSTED}"
                     );
                     assert!(s["with"].get("cache").is_none(), "{s}");
+                    if u.starts_with("actions/setup-node@") {
+                        assert_eq!(s["with"]["package-manager-cache"], false, "{s}");
+                    }
                 }
                 let run = s["run"].as_str().unwrap_or_default();
                 assert!(!run.contains("pnpm install"), "{run}");
@@ -1795,7 +1798,7 @@ fn the_pnpm_steps_follow_the_configured_ts_stack_paths() {
     for u in [
         "pnpm/action-setup@",
         "actions/setup-node@",
-        "keelstackhq/keelstack/hoard@v0",
+        "keelstackhq/keelstack/hoard@",
     ] {
         let s = b
             .iter()
@@ -2338,7 +2341,7 @@ fn setup_scripts_install_cargo_deny_without_a_toolchain_file() {
         }
         assert_eq!(
             tool_calls(&calls, "cargo"),
-            ["cargo install --locked cargo-deny"],
+            ["cargo install --locked cargo-deny --version 0.20.2"],
             "{name}: {calls}"
         );
         assert!(!calls.contains("nextest"), "{name}: {calls}");
@@ -2606,8 +2609,8 @@ fn setup_scripts_download_prebuilt_cargo_tools_verified_and_fall_back_to_cargo()
         assert_eq!(
             tool_calls(&calls, "cargo"),
             [
-                "cargo install --locked cargo-deny",
-                "cargo install --locked cargo-nextest"
+                "cargo install --locked cargo-deny --version 0.20.2",
+                "cargo install --locked cargo-nextest --version 0.9.152"
             ],
             "{name}: {calls}"
         );
@@ -2722,7 +2725,7 @@ fn setup_scripts_install_cargo_deny_from_its_pin_when_set() {
             "{name}: {err}"
         );
         assert!(
-            calls.contains("cargo install --locked cargo-deny"),
+            calls.contains("cargo install --locked cargo-deny --version 0.20.2"),
             "{name}: {calls}"
         );
     }

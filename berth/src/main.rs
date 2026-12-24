@@ -55,7 +55,16 @@ fn print_report(report: &Report, json: bool, color: bool) {
     }
 }
 
-const COMMANDS: [&str; 7] = ["up", "down", "ls", "env", "gc", "doctor", "hook"];
+const COMMANDS: [&str; 8] = [
+    "up",
+    "down",
+    "ls",
+    "env",
+    "gc",
+    "doctor",
+    "hook",
+    "completions",
+];
 
 /// A clap usage error with `--json` anywhere in argv still prints one Report (exit 2) on stdout;
 /// the usage text has already gone to stderr.

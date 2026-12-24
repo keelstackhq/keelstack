@@ -23,6 +23,45 @@ const CHUNK: usize = 256 * 1024;
 /// Chunks in flight between the two sides (bounds memory to about `CHUNK * (DEPTH + 1)`).
 const DEPTH: usize = 4;
 
+/// Slack on top of twice `vp-max-size` for tar headers and padding.
+const RESTORE_SLACK: u64 = 64 << 20;
+
+/// Most bytes a restore unpacks for a `vp-max-size` of `vp_max_size`. `vp save` only checks
+/// the file contents, so the margin covers tar overhead, growth during the save and a saver
+/// with a somewhat larger setting.
+pub const fn restore_limit(vp_max_size: u64) -> u64 {
+    vp_max_size.saturating_mul(2).saturating_add(RESTORE_SLACK)
+}
+
+/// The limit of [`extract_stream`] and [`extract_archive`]: the one of the default
+/// `vp-max-size` (2 GB).
+const DEFAULT_LIMIT: u64 = restore_limit(2_000_000_000);
+
+/// A `Read` that fails once more than `left` bytes would come out.
+struct Limited<R> {
+    inner: R,
+    left: u64,
+    exceeded: bool,
+}
+
+impl<R: Read> Read for Limited<R> {
+    fn read(&mut self, out: &mut [u8]) -> io::Result<usize> {
+        // One byte more than allowed tells "exactly at the limit" from "over it".
+        let cap = self.left.saturating_add(1).min(out.len() as u64) as usize;
+        let n = self.inner.read(&mut out[..cap])?;
+        match self.left.checked_sub(n as u64) {
+            Some(left) => {
+                self.left = left;
+                Ok(n)
+            }
+            None => {
+                self.exceeded = true;
+                Err(invalid("archive too large"))
+            }
+        }
+    }
+}
+
 fn invalid(msg: impl Into<String>) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, msg.into())
 }
@@ -308,8 +347,26 @@ fn check_entry<R: Read>(e: &tar::Entry<'_, R>) -> io::Result<bool> {
     }
 }
 
-fn unpack_into(r: impl Read, dir: &Path) -> io::Result<()> {
-    let mut archive = tar::Archive::new(zstd::Decoder::new(r)?);
+fn unpack_into(r: impl Read, dir: &Path, limit: u64) -> io::Result<()> {
+    // The limit sits on the decompressed stream: every byte written comes through it,
+    // whatever the entry headers claim.
+    let mut stream = Limited {
+        inner: zstd::Decoder::new(r)?,
+        left: limit,
+        exceeded: false,
+    };
+    let unpacked = unpack_entries(&mut stream, dir);
+    if stream.exceeded {
+        return Err(invalid(format!(
+            "archive unpacks to more than {limit} bytes (the limit follows vp-max-size)"
+        )));
+    }
+    unpacked?;
+    check_links_inside(dir)
+}
+
+fn unpack_entries(r: impl Read, dir: &Path) -> io::Result<()> {
+    let mut archive = tar::Archive::new(r);
     archive.set_preserve_mtime(true);
     archive.set_overwrite(true);
     for entry in archive.entries()? {
@@ -323,13 +380,22 @@ fn unpack_into(r: impl Read, dir: &Path) -> io::Result<()> {
     }
     // Read to the end so a truncated or corrupt zstd frame (checksum) is an error.
     io::copy(&mut archive.into_inner(), &mut io::sink())?;
-    check_links_inside(dir)
+    Ok(())
 }
 
 /// Extracts a tar.zst from `body` into `dir` (which must exist).
 pub async fn extract_stream(
     body: impl Stream<Item = io::Result<Bytes>>,
     dir: &Path,
+) -> io::Result<()> {
+    extract_stream_within(body, dir, DEFAULT_LIMIT).await
+}
+
+/// [`extract_stream`] failing once the archive unpacks to more than `limit` bytes.
+pub async fn extract_stream_within(
+    body: impl Stream<Item = io::Result<Bytes>>,
+    dir: &Path,
+    limit: u64,
 ) -> io::Result<()> {
     let (tx, rx) = mpsc::channel::<io::Result<Bytes>>(DEPTH);
     let dir = dir.to_path_buf();
@@ -340,6 +406,7 @@ pub async fn extract_stream(
                 cur: Bytes::new(),
             },
             &dir,
+            limit,
         )
     });
     let mut body = std::pin::pin!(body);
@@ -628,6 +695,28 @@ mod tests {
         let dst = tempfile::tempdir().unwrap();
         let cut = &bytes[..bytes.len() - 8];
         assert!(extract_archive(cut, dst.path()).await.is_err());
+    }
+
+    /// The limit counts what comes out of the decompressor, so a small archive cannot fill
+    /// the disk.
+    #[tokio::test]
+    async fn unpacked_bytes_are_bounded() {
+        let src = tempfile::tempdir().unwrap();
+        std::fs::write(src.path().join("zeros"), vec![0u8; 4_000_000]).unwrap();
+        let bytes = archive_bytes(src.path()).await;
+        assert!(bytes.len() < 100_000);
+        let chunks = |b: Vec<u8>| futures::stream::iter([Ok(Bytes::from(b))]);
+        let dst = tempfile::tempdir().unwrap();
+        let err = extract_stream_within(chunks(bytes.clone()), dst.path(), 1_000_000)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("unpacks to more than"), "{err}");
+        let written = dir_size(dst.path()).unwrap().0;
+        assert!(written <= 1_000_000, "{written}");
+        let dst = tempfile::tempdir().unwrap();
+        extract_stream_within(chunks(bytes), dst.path(), 5_000_000)
+            .await
+            .unwrap();
     }
 
     #[test]

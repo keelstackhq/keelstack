@@ -700,3 +700,99 @@ fn the_splice_action_is_pinned_by_commit() {
         }
     }
 }
+
+/// Every action a channel workflow runs is pinned by full commit SHA: several of these jobs hold
+/// `BOSUN_APP_KEY`, and a moved tag would run in them. Local `./` workflows are the repo's own.
+#[test]
+fn every_channel_action_is_pinned_by_commit_sha() {
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                files(&p, out);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    let mut all = Vec::new();
+    files(&channel().join("pieces"), &mut all);
+    let (mut seen, mut bad) = (0, Vec::new());
+    for p in all {
+        for line in fs::read_to_string(&p).unwrap().lines() {
+            // Jinja may precede a step on its line (`{% raw %}      - uses: x`).
+            let t = line.rsplit("%}").next().unwrap().trim_start();
+            let t = t.strip_prefix("- ").unwrap_or(t);
+            let Some(spec) = t.strip_prefix("uses: ") else {
+                continue;
+            };
+            let spec = spec.split_whitespace().next().unwrap_or_default();
+            seen += 1;
+            let sha = spec.split_once('@').map_or("", |(_, r)| r);
+            if !spec.starts_with("./")
+                && !(sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                bad.push(format!("{}: {spec}", p.display()));
+            }
+        }
+    }
+    assert!(seen >= 15, "found only {seen} uses: lines");
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+/// The pins exist so a repo gets the version it named: a setup script that falls back to cargo
+/// (bad sha256, failed download) must build that version, never the newest one.
+#[test]
+fn every_setup_script_cargo_fallback_keeps_the_pinned_version() {
+    let repo = channel().join("../..");
+    let mut bad = Vec::new();
+    for f in [
+        "bosun/channel/pieces/core/files/docs/setup-script.sh.jinja",
+        "bosun/docs/setup-script.sh",
+        "hoard/docs/setup-script.sh",
+        "hoist/docs/setup-script.sh",
+        "hull/docs/setup-script.sh",
+        "site/docs/setup-script.sh",
+        "splice/docs/setup-script.sh",
+    ] {
+        for (n, line) in fs::read_to_string(repo.join(f))
+            .unwrap()
+            .lines()
+            .enumerate()
+        {
+            if line
+                .trim_start()
+                .starts_with("cargo install --locked \"$crate\"")
+                && !line.contains("--version \"$ver\"")
+            {
+                bad.push(format!("{f}:{}", n + 1));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "cargo install without the pin: {bad:#?}");
+}
+
+/// D-033: a rendered repo can take `unattended`, and its comment names the first release that
+/// reads it, so an older explicit pin is not handed a value it cannot parse.
+#[test]
+fn the_channel_offers_the_unattended_policy_with_its_minimum_release() {
+    let m = toml_at(&channel().join("splice.toml"));
+    let pattern = m["vars"]["policy"]["pattern"].as_str().unwrap();
+    assert!(pattern.contains("|unattended"), "{pattern}");
+    let t =
+        fs::read_to_string(channel().join("pieces/core/files/.bosun/bosun.toml.jinja")).unwrap();
+    assert!(t.contains("unattended: 0.28.0"), "{t}");
+}
+
+/// The verdict workflow judges the PR again after it records: a record written with
+/// `GITHUB_TOKEN` starts no other workflow, so `risk-check` would stay red (spec §8).
+#[test]
+fn the_channel_verdict_workflow_runs_risk_check_after_the_record() {
+    let y =
+        fs::read_to_string(channel().join("pieces/core/files/.github/workflows/verdict.yml.jinja"))
+            .unwrap();
+    let record = y.find("bosun verdict apply \"$COMMENT\" $REQUIRE");
+    let again = y.find("bosun risk-check \"$PR\" || rc=$?");
+    assert!(record.is_some() && again > record, "{record:?} {again:?}");
+    assert!(y.contains("[ \"$rc\" = 0 ] || [ \"$rc\" = 5 ]"), "{y}");
+}

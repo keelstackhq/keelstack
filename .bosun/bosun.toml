@@ -45,8 +45,9 @@ signer = true
 
 [review]
 # "ci" (mode b): the review workflow runs `bosun review-ci` on every PR push and posts the verdict,
-# so no session has to. Needs the repo variable BOSUN_REVIEW_CI = "true" and ANTHROPIC_API_KEY in
-# the `review` environment. Undo: mode = "subagent" (a fresh reviewer subagent posts the verdict).
+# so no session has to. Needs ANTHROPIC_API_KEY in the `review` environment; without it a separate
+# session reviews. The repo variable BOSUN_REVIEW_CI = "false" turns the workflow off.
+# Undo: that variable and mode = "subagent" (a fresh reviewer subagent posts the verdict).
 mode = "ci"
 # D-028 (flow v2, owner decision 2026-11-25): one clean independent verdict on the exact head is
 # enough, and only a blocker finding blocks; the rest goes to the rolling `bosun:followups` issue

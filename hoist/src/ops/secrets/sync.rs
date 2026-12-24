@@ -281,7 +281,7 @@ pub(super) fn commit_hint(dir: &Path, branch: &str, message: &str, items: &[Item
 }
 
 /// `s` in single quotes for a POSIX shell.
-fn sh(s: &str) -> String {
+pub(super) fn sh(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
 }
 

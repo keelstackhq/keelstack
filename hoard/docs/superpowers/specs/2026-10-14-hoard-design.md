@@ -65,7 +65,7 @@ GitHub job ─┬─ action main (node24, ~100 KB)  ── downloads + verifies 
             │                                   ├─ Turborepo API (/v8/artifacts…)
             │                                   ├─ Store (OpenDAL operator: ghac | s3→R2 | fs)
             │                                   └─ stats
-            └─ action post  ── POST /_hoard/shutdown → drain, prune (R2), write summary, final stats, exit
+            └─ action post  ── POST /_hoard/shutdown → drain, prune (R2, fs), write summary, final stats, exit
 ```
 
 One Rust crate (`hoard`, lib + bin) and one small TypeScript action in `action/`.
@@ -83,6 +83,16 @@ One Rust crate (`hoard`, lib + bin) and one small TypeScript action in `action/`
 | `hoard prune` | Enforce `max-size` on R2 (or fs) now (ignores the 24 h throttle with `--force`); prints `pruned N of M objects, freed X, Y remain (max Z)` or `skipped: last prune < 24 h ago (use --force)`. With `storage=github` it fails: `prune is only for r2/fs storage; GitHub evicts old cache entries itself`. |
 | `hoard doctor` | Check storage credentials, bucket access and the R2 lifecycle rule; print fixes. The access check writes, reads and deletes `{prefix}_hoard/doctor`, also with `mode=read`. With `storage=github` it only checks that the GitHub Actions cache environment is complete and prints `✓ GitHub cache environment`; it never writes (entries are immutable and count against the quota). |
 | `hoard vp restore` / `vp save` | Restore or save the Vite+ task-cache directory (milestone 3; §6.1). Same storage flags as `serve`, plus `--workspace <dir>` (default `.`), `--os-arch` (default this machine in Node-style names: `linux-x64`, `linux-arm64`, `darwin-x64`, `darwin-arm64`, `windows-x64`), `--run-key` (default `${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-<8 random hex>`, so matrix legs of one run get distinct keys, else `local-<unix secs>-<8 random hex>`) and `--vp-max-size`. `os-arch` and `run-key` are one key segment (`[A-Za-z0-9._-]`, not `.`, `..` or `latest`). Prints one line: `restored <key> (<size>)`, `no cache found`, `saved <key> (<size>)` (`saved <key> (<size>; N symlinks left out)` when symlinks were left out of the archive, §6.1), `skipped: unchanged since restore`, ``skipped: the task cache is <size>, larger than vp-max-size (<max>); run `vp cache clean` ``, ``skipped: cache directory is empty or missing (<dir>); Vite Task caches only `vp run` tasks, not direct `vp build`/`vp test` calls`` (`<dir>` is the task-cache directory hoard looked at; a repository whose packages call `vp build`/`vp test` directly, e.g. under turbo, has nothing in it, so restore keeps printing `no cache found` and that is correct), `skipped: mode=off`, `skipped: mode=read (nothing is written)` (save), `skipped: no-reads (the cache is not read)` (restore), or on a storage or disk error `warning: Vite+ cache <save\|restore> failed (<redacted error>); the build continues without it`. The `skipped: mode…`/`no-reads` checks come before any storage setup (e.g. `mode=off` with `storage=github` needs no GitHub env). SIGTERM or Ctrl-C ends the command with the `warning: … failed (interrupted)` line, after removing its spooled archive and any half-extracted directory. All of these exit 0; only setup errors (bad flags, missing GitHub env) exit non-zero. |
+| `hoard completions <shell>` | Print a completion script for `bash`, `elvish`, `fish`, `powershell` or `zsh` to stdout; reads no settings or storage. An unknown shell is a usage error (exit 2). |
+
+`hoard doctor --json` and `hoard prune --json` print exactly one JSON object on stdout and nothing
+else; logs and the `error:` line go to stderr, and the exit code is the same as without `--json`.
+Every object has `version` (1), `command`, `ok`, `exit_code` and, on failure, `error` (the message,
+redacted like all errors), also for usage (exit 2) and setup errors. `doctor` adds `checks`:
+`[{"name", "ok", "error"?}]`. `prune` adds `skipped_throttled`, `listed`, `deleted`,
+`freed_bytes`, `remaining_bytes`, `delete_errors`, `last_error` (only after a failed delete) and
+`max_bytes`. `checks` and the prune counts are absent when the run failed before producing them.
+`--json` is a flag only (no env var).
 
 ### 4.2 Configuration
 
@@ -110,8 +120,8 @@ secrets as `""`).
 | `r2-prefix` | `cache/` | One or more segments of `[A-Za-z0-9._-]` (not `.` or `..`), each followed by `/`, e.g. `cache/` or `team/turbo/`. No leading `/`, `//`, whitespace or control characters: the S3 layer would normalise them and reach keys outside the prefix (`/` = the whole bucket). |
 | `r2-lifecycle` | `auto` | `auto` \| `verify` \| `manual`; see §7.1 |
 | `max-age-days` | `7` | R2 lifecycle expiry; 1–36500 |
-| `max-size` | `5GB` | R2 size cap; accepts `KB`, `MB`, `GB`, `TB` (powers of 1000) |
-| `vp-max-size` | `2GB` | `vp save` only: when the regular files of the task-cache directory add up to more, the save is skipped with a hint to run `vp cache clean` (hoard never edits Vite+'s SQLite cache). Same units as `max-size` |
+| `max-size` | `5GB` | R2 and fs size cap; accepts `KB`, `MB`, `GB`, `TB` (powers of 1000) |
+| `vp-max-size` | `2GB` | For `vp save`: when the regular files of the task-cache directory add up to more, the save is skipped with a hint to run `vp cache clean` (hoard never edits Vite+'s SQLite cache). Same units as `max-size`. `vp restore` fails (one warning line, exit 0, the directory stays as it was) when the archive unpacks, tar headers included, to more than twice this plus 64 MiB |
 | `workspace`, `os-arch`, `run-key` | `.`, this machine, run id | `vp restore` / `vp save` only (§4.1) |
 | `refresh-on-hit` | on (r2) | Boolean (`--refresh-on-hit[=true\|false]`, `HOARD_REFRESH_ON_HIT=true\|false`, also `yes`/`no`, `1`/`0`; action input of the same name, default `true`): acts only with `storage=r2` and `mode=read-write`, where it is on unless set to `false`. Elsewhere it does nothing: silently when not set, with one info log when set to `true` (§7.3) |
 | `pack` | `auto` | `auto` \| `on` \| `off`; `auto` = on for `storage=github`, off for `fs`; ignored for `r2`. Turborepo artifacts are packed into a few large entries plus an index instead of one entry each (§6.5). When on, `write-behind` is not used for Turborepo artifacts |
@@ -132,13 +142,15 @@ Bound to `127.0.0.1` only. Every route except `/_hoard/health` requires
 | `HEAD /v8/artifacts/{hash}` | `200` + `Content-Length` and `x-artifact-duration`/`x-artifact-tag` headers if present, else `404`. Must not download the body. Counts misses only (the following GET counts the hit). With `no-reads`: always `404`, counted as a miss, store not read. |
 | `GET /v8/artifacts/{hash}` | `200` streaming body (`application/octet-stream`, `Content-Length`, artifact headers) or `404`. With `no-reads`: always `404`, counted as a miss, store not read. |
 | `PUT /v8/artifacts/{hash}` | Stream body to the store; `200 {"urls":[]}`. Existing key → also `200`. `mode=read`/`off` → `403` with `{"error":{"code":"read_only","message":"hoard is in read-only mode"}}` (code `off`, message `hoard is off (mode=off)` for `off`), the error shape Turborepo prints. The code is never `forbidden` or `remote_caching_*`: Turborepo answers those by disabling the remote cache for the whole run, reads included. Needs `Content-Length` (becomes the envelope `size`); missing, a body of a different length, or a header over 4096 bytes → not stored, `200`, counted as `put_errors`. A backend rate limit → `200`, counted as `rate_limited`, and uploads pause (§6.4): while paused, a PUT (after the auth, hash and mode checks) is answered `200` and counted as `rate_limited` without touching the store or reading the body. |
-| `PUT` with `write-behind` on (`mode=read-write` only) | After the same checks (auth, hash, mode, rate-limit pause, `Content-Length`, header size), the body is streamed to a spool file in `<RUNNER_TEMP or ./.hoard>/hoard-spool-<random>` (created at startup, removed on shutdown) and length-checked; then `200`. A spool error (disk full, a short or long body) → no file kept, `200`, counted as `put_errors`. A hash already queued or uploading is not spooled again: `200`, counted as `put_skipped_existing`. A body that would push the spool past 2 GB, or a PUT that arrives after the shutdown drain started, is uploaded synchronously as without write-behind (one warning the first time the spool is full). Up to 8 background uploads run at once, each an if-not-exists write of the complete envelope streamed from the spool file (the spool file is deleted after the attempt); they count `puts`/`bytes_up` (on upload, not on enqueue), `put_skipped_existing` or `put_errors`. They obey the rate-limit pause: a queued upload waits while uploads are paused, and a `429` pauses uploads and retries the item once the pause ends (not counted as `rate_limited`, which counts only PUTs the handler skipped; an item that never gets through is dropped at shutdown and counted as `put_errors`). While the spool dir is missing, PUTs are uploaded synchronously. A GET/HEAD of a hash that is still queued is a miss (Turborepo has the artifact locally). Shutdown (`/_hoard/shutdown`, SIGTERM, Ctrl-C) drains the queue for at most 120 s (and within the 270 s shutdown budget) before the prune and the summary; uploads still running then are aborted (no object is left at their keys) and counted as `put_errors`. |
+| `PUT` with `write-behind` on (`mode=read-write` only) | After the same checks (auth, hash, mode, rate-limit pause, `Content-Length`, header size), the body is streamed to a spool file in `<RUNNER_TEMP or ./.hoard>/hoard-spool-<random>` (created at startup, removed on shutdown; see "Leftovers" below) and length-checked; then `200`. A spool error (disk full, a short or long body) → no file kept, `200`, counted as `put_errors`. A hash already queued or uploading is not spooled again: `200`, counted as `put_skipped_existing`. A body that would push the spool past 2 GB, or a PUT that arrives after the shutdown drain started, is uploaded synchronously as without write-behind (one warning the first time the spool is full). Up to 8 background uploads run at once, each an if-not-exists write of the complete envelope streamed from the spool file (the spool file is deleted after the attempt); they count `puts`/`bytes_up` (on upload, not on enqueue), `put_skipped_existing` or `put_errors`. They obey the rate-limit pause: a queued upload waits while uploads are paused, and a `429` pauses uploads and retries the item once the pause ends (not counted as `rate_limited`, which counts only PUTs the handler skipped; an item that never gets through is dropped at shutdown and counted as `put_errors`). While the spool dir is missing, PUTs are uploaded synchronously. A GET/HEAD of a hash that is still queued is a miss (Turborepo has the artifact locally). Shutdown (`/_hoard/shutdown`, SIGTERM, Ctrl-C) drains the queue for at most 120 s (and within the 270 s shutdown budget) before the prune and the summary; uploads still running then are aborted (no object is left at their keys) and counted as `put_errors`. |
 | `HEAD`/`GET`/`PUT` and the batch query with `pack` on | As above (auth, validation, modes, `no-reads`, never failing the build), but artifacts live in packs (§6.5): reads use only the pack index (HEAD and the batch query make no storage request; GET is one Range read of a pack), and a PUT is spooled and later uploaded as part of a pack. `write-behind` does not apply. The shutdown drain (120 s) seals and uploads the last pack and writes the index. |
 | `POST /v8/artifacts/events` | Accept (body ignored); `200` |
 | `POST /v8/artifacts` | Body `{"hashes":[…]}` → `200` JSON object mapping each found hash to `{"size":<u64>,"taskDurationMs":<u64\|null>}`; missing hashes are left out (`{}` with `mode=off` or `no-reads`) |
 | `GET /_hoard/health` | `200 ok` (no auth) |
 | `GET /_hoard/stats` | `200` JSON `Stats` (§9) |
-| `POST /_hoard/shutdown` | Drain the write-behind queue, run prune (R2), write summary, respond `200` with the final `Stats` JSON (§9; after the drain, so it includes background uploads), exit 0. All of this is bounded by one 270 s shutdown budget (the action waits 300 s): the drain gets at most 120 s, the prune at most 5 minutes but never more than what is left of the budget. A shutdown request while shutdown is already under way answers `200` with the current stats. |
+| `POST /_hoard/shutdown` | Drain the write-behind queue, run prune (R2 and fs), write summary, respond `200` with the final `Stats` JSON (§9; after the drain, so it includes background uploads), exit 0. All of this is bounded by one 270 s shutdown budget (the action waits 300 s): the drain gets at most 120 s, the prune at most 5 minutes but never more than what is left of the budget. A shutdown request while shutdown is already under way answers `200` with the current stats. After the reply, open connections get 10 s to finish; then they are dropped. |
+
+**Leftovers.** A server holds an OS file lock on `.<spool dir name>.lock` next to its spool dir while it runs. At startup `serve` removes, in the background, `hoard-spool-<16 hex>` dirs next to its own whose lock is free; dirs without a lock file (older versions) and orphaned lock files only when older than 7 days. With `storage=fs` it also removes files in `<fs-root>/.hoard-tmp` not modified for 24 h. Failures are warnings.
 
 Validation: `{hash}` must match `^[a-fA-F0-9]{1,128}$` → otherwise `400`. Query params `teamId`
 and `slug` are accepted and ignored.
@@ -153,28 +165,51 @@ printed storage error is redacted first (the values of the query parameters `sig
 
 ### 6.1 Keys
 
-`{prefix}{tool}/{cache_version}/{hash}` — e.g. `cache/turbo/v1/9f2c…`. `tool` is `turbo` or `vp`.
+`{prefix}{tool}/{cache_version}/{hash}` — e.g. `cache/turbo/v1/9f2c…`. `tool` is `turbo`; Vite+ archives
+use the scoped layout below.
 For `github` storage the prefix is `hoard/` (GitHub keys are flat strings; max 512 chars).
 
 Vite+ (milestone 3). Vite+ remote caching is unreleased upstream, so hoard archives Vite Task's
 cache directory: `VITE_CACHE_PATH` when it is absolute, else `node_modules/.vite/task-cache`
 under the workspace root (the default of Vite+ 1.2.0). One archive per run:
-`{prefix}vp/{cache_version}/{os}-{arch}/{run_key}`, e.g. `cache/vp/v1/linux-x64/123456-1-9f3a0c2e`.
-Task-cache paths are OS-specific, so restore only ever looks at the same `{os}-{arch}`, and
-takes the newest archive there:
+`{prefix}vp2/{cache_version}/{repo}/{ref}/{os}-{arch}/{run_key}`. Task-cache paths are
+OS-specific, so restore only ever looks at the same `{os}-{arch}`. An archive is also scoped to
+the repository and ref that saved it, so a pull request cannot replace the default branch's cache
+and repositories can share a bucket. (The scope separates cooperating runs; it is not access
+control: whoever holds the bucket credentials can write any key.)
+
+- `{repo}` is `GITHUB_REPOSITORY` and `{ref}` is `GITHUB_REF` (`refs/heads/main`,
+  `refs/pull/7/merge`). Each is one segment: the first 40 characters with everything outside
+  `[A-Za-z0-9._-]` replaced by `_`, then `-` and the first 32 hex characters of the SHA-256 of the
+  whole, case-sensitive value; so two values never share a segment. E.g.
+  `cache/vp2/v1/o_r-<hash>/refs_heads_main-<hash>/linux-x64/123456-1-9f3a0c2e`.
+- A variable that is unset or empty (outside GitHub Actions) gives the fixed segment `local`,
+  which no real value encodes to. All such runs share one scope whatever their directory; use
+  `r2-prefix` or `cache-version` to separate them.
+- `vp restore` looks at the own ref, then the pull request's base (`refs/heads/$GITHUB_BASE_REF`),
+  then the default branch (`repository.default_branch` in the `GITHUB_EVENT_PATH` JSON; skipped
+  when unreadable), each once, and takes the newest archive of the first ref that has one.
+  `vp save` writes only under the own ref.
+- `pull_request_target` and `workflow_run` jobs have the base or default branch as `GITHUB_REF`,
+  so they save into that branch's scope; use `mode=read` there when they run pull request code.
+- `vp2` is the layout version. Archives of the older `{prefix}vp/{cache_version}/{os}-{arch}/`
+  layout are never read; the lifecycle rule and the size cap (§7), which cover all of `{prefix}`,
+  remove them on r2/fs, and GitHub evicts them.
 
 - r2/fs: `vp save` writes the archive as an HRD1 envelope (if-not-exists; an existing key is
-  success), then overwrites the pointer object `{prefix}vp/{cache_version}/{os}-{arch}/latest`,
-  whose content is the full archive key. `vp restore` reads the pointer, then the archive; a
-  missing pointer, a pointer naming a key outside that prefix, or a missing archive (pruned or
-  expired) is `no cache found`. Concurrent saves both succeed; the pointer ends on one of them.
-  Only the archive the pointer names can be restored, so after the archive upload `vp save`
-  reads the pointer, overwrites it, and then deletes the archive it named before (when that is
-  another key under the same prefix); a failed delete is only a logged warning. A concurrent
-  `vp restore` that read the old pointer just before gets `no cache found` (a miss), and two
-  saves racing on the pointer can leave one archive unreferenced until the lifecycle rule or the
-  size cap removes it. The archives live under the prefix, so the lifecycle rule and the size
-  cap (§7) bound them too.
+  success), then overwrites the own ref's pointer object
+  `{prefix}vp2/{cache_version}/{repo}/{ref}/{os}-{arch}/latest`, whose content is the full archive
+  key. `vp restore` reads a ref's pointer, then the archive; a missing pointer, a pointer naming a
+  key outside exactly that prefix, or a missing (pruned or expired) or corrupt archive moves on to
+  the next ref, and after the last one it is `no cache found`. Concurrent saves of one ref both
+  succeed; the pointer ends on one of them.
+  Only the archive a pointer names can be restored, so after the archive upload `vp save`
+  reads its pointer, overwrites it, and then deletes the archive it named before (when that is
+  another key under the same prefix, so never another ref's); a failed delete is only a logged
+  warning. A concurrent `vp restore` that read the old pointer just before misses on that ref, and
+  two saves racing on the pointer can leave one archive unreferenced. Those, and the one archive
+  each closed pull request or deleted branch leaves behind, stay until the lifecycle rule or the
+  size cap (§7) removes them.
 - Unchanged caches are not saved again: a successful `vp restore` writes a fingerprint of the
   restored directory (SHA-256 over the sorted relative path, size and mtime of its regular
   files; contents are not read) to `<RUNNER_TEMP, else ./.hoard>/hoard-vp-<os>-<arch>.fingerprint`;
@@ -185,8 +220,10 @@ takes the newest archive there:
   default run key). Restore takes the newest one of them: when the legs run different task
   subsets, the next run restores only one leg's task cache (the other legs' tasks miss once).
 - github: through the cache service v2 directly (§6.4), not OpenDAL: restore asks
-  `GetCacheEntryDownloadURL` with `key` and `restore_keys` both the prefix
-  `hoard/vp/{cache_version}/{os}-{arch}/`; GitHub returns the newest matching entry. Entries
+  `GetCacheEntryDownloadURL` with the refs' prefixes
+  (`hoard/vp2/{cache_version}/{repo}/{ref}/{os}-{arch}/`) as `restore_keys` in the order above and
+  the own ref's as `key`; GitHub returns the newest entry of the first that matches. A returned
+  key that is not an archive under one of them is `no cache found`. Entries
   are immutable and cannot be deleted through the runtime API; GitHub evicts unused ones, so
   here the unchanged-save skip above is what keeps superseded archives from piling up.
 
@@ -251,10 +288,10 @@ All backends go through one OpenDAL `Operator` (`services-ghac`, `services-s3`, 
   uploading); fs and GET paths stream; nothing is buffered beyond that bound.
 - S3/R2 and `ghac` requests are time-bounded (60 s per operation, 15 s per read/write IO step); a timeout is a
   storage error like any other (GET/HEAD miss, PUT counts `put_errors`), so a hung connection never
-  stalls the build. **Read breaker** (unpacked GET/HEAD/batch query): after 3 storage errors in a row (not
+  stalls the build. **Read breaker** (GET; unpacked also HEAD/batch query): after 3 storage errors in a row (not
   misses), reads are answered as misses without touching the store for 30 s, then one read probes the
   backend again (a hit or miss closes the breaker). A dead backend therefore costs a few slow requests,
-  not one Turborepo request timeout per task. One warning is logged when it opens. With `pack` on, reads are answered from the pack index and ranged pack reads, which the breaker does not gate (each is bounded by the same time limits).
+  not one Turborepo request timeout per task. One warning is logged when it opens. With `pack` on, `HEAD` and the batch query answer from the pack index, without a storage request and without the breaker; `GET` (the ranged pack read) feeds and obeys it, and a hash the index lacks does not count either way.
 
 ### 6.4 GitHub cache backend specifics
 
@@ -280,6 +317,12 @@ All backends go through one OpenDAL `Operator` (`services-ghac`, `services-s3`, 
   error or log line contains a URL. `CreateCacheEntry` `ok: false` (or HTTP 409) means the key
   exists: success. A `429` (or a blob `503`) is a storage error like any other: `vp` warns
   and exits 0.
+- Retries (Vite+ archives and packs): a request that fails with a `5xx` or a transport error (not
+  a timeout, `429` or blob `503`) is made at most 3 times, with a jittered pause of about 100 ms,
+  then 200 ms. Only repeatable requests: the URL lookup, Put Block, Put Block List, `Finalize`, the
+  blob GETs (only until bytes go to the client). `CreateCacheEntry` is never repeated for one
+  key (after a lost reply, "exists" would read as success); a pack upload whose reservation
+  failed that way is tried again under a new key, at most 3 keys.
 - Rate limits: 200 uploads/min, 1,500 downloads/min per repo. On `429`, pause all uploads for
   `Retry-After` seconds (default 60, at most 600; a pause is only ever extended), count `rate_limited`, keep
   serving reads. One warning is logged when the pause starts, not one per skipped upload.
@@ -352,7 +395,8 @@ request timeout is 30 s); a load that fails or is not done by then leaves the in
   pack turns out missing, the following `GET` is a miss);
 - `GET` reads `[offset, offset + len)` of the pack with one HTTP Range request. On github the
   pack's signed download URL is resolved once per pack per server (`GetCacheEntryDownloadURL`
-  with the exact key) and reused; a `401`/`403` from the blob resolves it once more. The
+  with the exact key) and reused (concurrent first reads of one pack share that lookup, and
+  lookups of different packs do not wait for each other); a `401`/`403` from the blob resolves it once more. The
   envelope's `hash` and `size` must equal the requested hash and the index entry, else the
   read is `corrupt` (miss) and the hash is remembered as corrupt. A pack the service reports
   as not found (evicted) is marked missing for the rest of the run; a `429` or another error
@@ -444,7 +488,7 @@ Implemented with `aws-sdk-s3` (rustls) against the R2 endpoint; OpenDAL has no l
 
 ### 7.2 Layer 2 — size cap
 
-On shutdown (`storage=r2`, `mode=read-write` only) and `hoard prune`: if the marker
+On shutdown (`storage=r2` or `fs`, `mode=read-write` only) and `hoard prune`: if the marker
 `{prefix}_hoard/last-prune` is younger than 24 h (and not `--force`), skip; a missing,
 unparseable or future marker does not throttle. Otherwise list `{prefix}`, sum sizes, delete
 objects in ascending `last_modified` order (ties by key) until total ≤ `max-size`, then

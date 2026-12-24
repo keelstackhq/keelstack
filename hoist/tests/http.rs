@@ -339,3 +339,180 @@ fn write_redirect_is_rejected_and_not_followed() {
     assert_eq!(requests.len(), 1, "{requests:?}");
     assert!(requests.iter().all(|r| r.path != "/moved"));
 }
+
+// ---- retries ----
+
+/// `method /x` answers `statuses` in order (0 = no HTTP answer, the last repeats).
+fn answers(method: &str, statuses: &[u16]) -> FakeApi {
+    let key = format!("{method} /x");
+    let routes: Vec<common::RouteSpec> = statuses
+        .iter()
+        .map(|s| (key.as_str(), *s, "{}", &[][..]))
+        .collect();
+    FakeApi::start(&routes)
+}
+
+const RETRIED: [Method; 3] = [Method::Put, Method::Patch, Method::Delete];
+
+#[test]
+fn idempotent_calls_retry_transport_errors_and_gateway_statuses() {
+    for bad in [0, 502, 503, 504] {
+        let api = answers("GET", &[bad, bad, 200]);
+        assert_eq!(
+            github(&api).get_json("/x").unwrap(),
+            Fetched::Ok(json!({})),
+            "{bad}"
+        );
+        let api = answers("GET", &[bad, 200]);
+        github(&api).same_host_only().get_json("/x").unwrap();
+        for method in RETRIED {
+            let api = answers(method.as_str(), &[bad, bad, 200]);
+            let got = github(&api).send_json(method, "/x", None).unwrap();
+            assert_eq!((got.status, api.requests().len()), (200, 3), "{method:?}");
+        }
+        let api = answers("PUT", &[bad, 200]);
+        github(&api)
+            .send_bytes(Method::Put, "/x", "text/plain", b"abc")
+            .unwrap();
+        let bodies: Vec<_> = api.requests().into_iter().map(|r| r.raw).collect();
+        assert_eq!(bodies, [b"abc", b"abc"]);
+    }
+}
+
+#[test]
+fn retries_stop_after_three_attempts() {
+    for bad in [0, 503] {
+        let api = answers("GET", &[bad]);
+        github(&api).get_json("/x").unwrap_err();
+        assert_eq!(api.requests().len(), 3);
+        let api = answers("PUT", &[bad]);
+        let err = github(&api).send_json(Method::Put, "/x", None).unwrap_err();
+        assert!(err.is_ambiguous(), "{err:?}");
+        assert_eq!(api.requests().len(), 3);
+    }
+}
+
+#[test]
+fn a_500_and_every_post_are_not_retried() {
+    let api = answers("PUT", &[500, 200]);
+    let err = github(&api).send_json(Method::Put, "/x", None).unwrap_err();
+    assert!(err.is_ambiguous(), "{err:?}");
+    assert_eq!(api.requests().len(), 1);
+    for bad in [0, 502, 503, 504] {
+        let api = answers("POST", &[bad, 200]);
+        let http = github(&api);
+        let err = http.send_json(Method::Post, "/x", None).unwrap_err();
+        assert!(err.is_ambiguous(), "{err:?}");
+        http.send_bytes(Method::Post, "/x", "text/plain", b"a")
+            .unwrap();
+        assert_eq!(api.requests().len(), 2, "one request per call");
+    }
+}
+
+#[test]
+fn a_refusal_after_an_unclear_attempt_stays_ambiguous() {
+    for bad in [0, 503] {
+        for refused in [401, 403, 404, 422] {
+            let api = answers("PUT", &[bad, refused]);
+            let err = github(&api).send_json(Method::Put, "/x", None).unwrap_err();
+            assert!(err.is_ambiguous(), "{bad} then {refused}: {err:?}");
+        }
+    }
+    for refused in [401, 403, 404, 422, 429] {
+        let api = answers("PUT", &[refused]);
+        let err = github(&api).send_json(Method::Put, "/x", None).unwrap_err();
+        assert!(!err.is_ambiguous(), "{refused}: {err:?}");
+    }
+    // The rate limit alone never makes a refusal unclear.
+    let api = answers("PUT", &[429, 422]);
+    let err = github(&api).send_json(Method::Put, "/x", None).unwrap_err();
+    assert!(!err.is_ambiguous(), "{err:?}");
+}
+
+#[test]
+fn a_retried_delete_still_reports_404() {
+    for bad in [0, 503] {
+        let api = answers("DELETE", &[bad, 404]);
+        let err = github(&api)
+            .send_json(Method::Delete, "/x", None)
+            .unwrap_err();
+        assert!(
+            matches!(err, HttpError::Rejected { status: 404, .. }),
+            "{err:?}"
+        );
+    }
+}
+
+#[test]
+fn delete_takes_a_404_as_done_only_after_an_unclear_attempt() {
+    for bad in [0, 503] {
+        let api = answers("DELETE", &[bad, 404]);
+        github(&api).delete("/x").unwrap();
+        assert_eq!(api.requests().len(), 2);
+    }
+    for statuses in [&[404][..], &[429, 404], &[503, 403]] {
+        let api = answers("DELETE", statuses);
+        github(&api).delete("/x").unwrap_err();
+    }
+}
+
+/// GET and PUT of a route rate limited with `headers`, then fine: the two errors (none when the
+/// call passed) and the number of requests.
+fn limited(status: u16, headers: &[(&str, &str)]) -> (Option<String>, Option<String>, usize) {
+    let api = FakeApi::start(&[
+        ("GET /x", status, "{}", headers),
+        ("GET /x", 200, "{}", &[]),
+        ("PUT /x", status, "{}", headers),
+        ("PUT /x", 200, "{}", &[]),
+    ]);
+    let http = github(&api);
+    let get = match http.get_json("/x").unwrap() {
+        Fetched::Forbidden(why) => Some(why),
+        _ => None,
+    };
+    let put = http.send_json(Method::Put, "/x", None).err();
+    if let Some(err) = &put {
+        assert!(!err.is_ambiguous(), "{err:?}");
+    }
+    (get, put.map(|e| e.to_string()), api.requests().len())
+}
+
+#[test]
+fn a_near_rate_limit_reset_is_waited_for() {
+    let reset = (hoist::timeutil::now_secs() + 30).to_string();
+    let headers = [
+        ("x-ratelimit-remaining", "0"),
+        ("x-ratelimit-reset", reset.as_str()),
+    ];
+    for status in [403, 429] {
+        assert_eq!(limited(status, &headers), (None, None, 4));
+    }
+}
+
+#[test]
+fn a_far_rate_limit_reset_fails_at_once_and_names_the_time() {
+    let at = hoist::timeutil::now_secs() + 3000;
+    let when = hoist::timeutil::format_rfc3339(at);
+    let reset = at.to_string();
+    let headers = [
+        ("x-ratelimit-remaining", "0"),
+        ("x-ratelimit-reset", reset.as_str()),
+    ];
+    for status in [403, 429] {
+        let (get, put, n) = limited(status, &headers);
+        assert_eq!(n, 2, "one request per call");
+        for text in [get.unwrap(), put.unwrap()] {
+            assert!(
+                text.contains("rate limited") && text.contains(&when),
+                "{text}"
+            );
+        }
+    }
+    // Retry-After comes first, and one beyond the cap is not slept short.
+    let (get, put, n) = limited(429, &[("Retry-After", "3600"), ("x-ratelimit-reset", "1")]);
+    assert_eq!(n, 2);
+    assert!(get.unwrap().contains("rate limited until 20"));
+    assert!(put.unwrap().contains("rate limited until 20"));
+    let far = u64::MAX.to_string();
+    assert_eq!(limited(429, &[("Retry-After", far.as_str())]).2, 2);
+}

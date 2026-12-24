@@ -93,7 +93,7 @@ jobs:
 {% endif %}{% raw %}    runs-on: ubuntu-latest
     timeout-minutes: 30
 {% endraw %}{% endif %}{% raw %}    steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -418,10 +418,11 @@ jobs:
       # base's package.json `packageManager` names (the PR's while the base names none), an exact
       # version 9 or later from the registry, never a path, URL or range. No install, no cache. Skipped
       # while no stack has a lockfile yet (a new repo).
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: steps.plan.outputs.work == 'true' && steps.plan.outputs.setup == 'true' && steps.stack.outputs.lock == 'true'
         with:
           node-version: 24
+          package-manager-cache: false
       - if: steps.plan.outputs.work == 'true' && steps.plan.outputs.setup == 'true' && steps.stack.outputs.lock == 'true'
         name: pnpm for the audit
 {% raw %}        env:
@@ -600,7 +601,7 @@ jobs:
           echo "bosun-trusted: $RESULT; gates here: ${PR_GATES:-none}"
           test "$RESULT" = success
       - if: needs.bosun-trusted.outputs.pr_gates != ''
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -679,11 +680,11 @@ jobs:
           tool: {% raw %}cargo-nextest@${{ needs.bosun-trusted.outputs.nextest }}{% endraw %}
 {% endif %}      # Node 24, pnpm from package.json `packageManager`, the Turborepo cache through hoard. A
       # plain install: the PR's install scripts run here, after bosun-trusted passed.
-{% raw %}      - uses: pnpm/action-setup@v4
+{% raw %}      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         if: needs.bosun-trusted.outputs.pr_gates != '' && needs.bosun-trusted.outputs.ts_lock == 'true'
         with:
           package_json_file: ${{ needs.bosun-trusted.outputs.ts_path }}/package.json
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.bosun-trusted.outputs.pr_gates != '' && needs.bosun-trusted.outputs.ts_lock == 'true'
         with:
           node-version: 24
@@ -698,7 +699,7 @@ jobs:
           for d in $TS_PATHS; do
             if [ -f "$d/pnpm-lock.yaml" ]; then (cd "$d" && pnpm install --frozen-lockfile); fi
           done
-      - uses: keelstackhq/keelstack/hoard@v0
+      - uses: keelstackhq/keelstack/hoard@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4 # v0.30.0
         if: needs.bosun-trusted.outputs.pr_gates != '' && needs.bosun-trusted.outputs.ts_lock == 'true'
 {% endraw %}{% raw %}      # The gates bosun-trusted left (fmt, lint, test), in order; the first failure stops the job.
       - if: needs.bosun-trusted.outputs.pr_gates != ''

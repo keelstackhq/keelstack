@@ -193,16 +193,22 @@ pub fn installed_apps(r: &dyn Runner, repo: &str, slugs: &[&str]) -> Result<Vec<
     Ok(found)
 }
 
-pub fn secret_exists(r: &dyn Runner, repo: &str, env: &str, name: &str) -> bool {
-    r.run(&Cmd::new(
+/// Whether the environment secret exists. Only an HTTP 404 says it does not; any other failure
+/// (no login, no permission, no network) is `Err`.
+pub fn secret_exists(r: &dyn Runner, repo: &str, env: &str, name: &str) -> Result<bool, String> {
+    let c = Cmd::new(
         "gh",
         &[
             "api",
             &format!("repos/{repo}/environments/{env}/secrets/{name}"),
         ],
-    ))
-    .code
-        == 0
+    );
+    let o = r.run(&c);
+    match o.code {
+        0 => Ok(true),
+        _ if o.stderr.contains("HTTP 404") => Ok(false),
+        _ => Err(failure(&c, &o)),
+    }
 }
 
 /// A run of a workflow.
@@ -337,16 +343,20 @@ pub fn pr_lookup(
     if o.code != 0 {
         return Err(o.stderr.trim().to_string());
     }
-    Ok(parse_pr(&o))
+    parse_pr(&o).ok_or_else(|| format!("`gh api repos/{repo}/pulls` printed no readable PR list"))
 }
 
-fn parse_pr(o: &Out) -> Option<Pr> {
+/// `None`: the answer is not a PR list. `Some(None)`: an empty list.
+fn parse_pr(o: &Out) -> Option<Option<Pr>> {
     let v = json(o)?;
     let list = v.as_array()?;
-    let v = list
+    let Some(v) = list
         .iter()
         .find(|p| p["state"].as_str() == Some("open"))
-        .or_else(|| list.first())?;
+        .or_else(|| list.first())
+    else {
+        return Some(None);
+    };
     let state = if v["state"].as_str() == Some("open") {
         "OPEN"
     } else if v["merged_at"].is_string() {
@@ -354,7 +364,7 @@ fn parse_pr(o: &Out) -> Option<Pr> {
     } else {
         "CLOSED"
     };
-    Some(Pr {
+    Some(Some(Pr {
         number: v["number"].as_u64()?,
         url: v["html_url"].as_str()?.to_string(),
         state: state.into(),
@@ -364,7 +374,7 @@ fn parse_pr(o: &Out) -> Option<Pr> {
         } else {
             String::new()
         },
-    })
+    }))
 }
 
 /// `gh api -X POST repos/R/pulls -f head=B -f base=BASE -f title=T -F body=@-`; the body goes on
@@ -474,6 +484,16 @@ mod tests {
         assert!(pr_lookup(&r, d, "o/n", "b").is_err());
         let r = FakeRunner::new().on(&["gh", "api"], Out::ok("[]"));
         assert_eq!(pr_lookup(&r, d, "o/n", "b"), Ok(None));
+    }
+
+    #[test]
+    fn pr_lookup_refuses_an_answer_it_cannot_read() {
+        let d = std::path::Path::new(".");
+        for bad in ["", "<html>", "{}", r#"[{"state":"open"}]"#] {
+            let r = FakeRunner::new().on(&["gh", "api"], Out::ok(bad));
+            let e = pr_lookup(&r, d, "o/n", "b").expect_err(bad);
+            assert!(e.contains("gh api"), "{e}");
+        }
     }
 
     #[test]

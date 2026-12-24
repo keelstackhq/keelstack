@@ -72,6 +72,15 @@ impl<'a> GateWriter<'a> {
         self.skipped.get()
     }
 
+    /// Exit 3 when `checks` mode has no App token: no post of this writer could succeed.
+    pub fn can_post(&self) -> Result<()> {
+        if self.mode != CheckMode::Checks || self.app.is_some() {
+            return Ok(());
+        }
+        let e = missing_token();
+        Err(BosunError::conflict(e.message, e.fix))
+    }
+
     /// Write the verdict record comment on `n`. In `checks` mode the App writes it (only its
     /// records count then) and the body is defused: an App comment starts workflows, so it never
     /// carries `<!--`, `/bosun approve` or `/bosun recheck` (UC-B2-7).

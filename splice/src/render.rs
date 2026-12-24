@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
+use minijinja::syntax::SyntaxConfig;
+use minijinja::value::Serde;
 
 use crate::classify::Classifier;
 use crate::error::SpliceError;
@@ -31,7 +33,12 @@ impl Renderer {
         env.add_filter("upper", |s: String| s.to_uppercase());
         env.set_undefined_behavior(minijinja::UndefinedBehavior::Strict);
         env.set_auto_escape_callback(|_| minijinja::AutoEscape::None);
-        env.set_keep_trailing_newline(true);
+        env.set_syntax(
+            SyntaxConfig::builder()
+                .keep_trailing_newline(true)
+                .build()
+                .expect("default delimiters are valid"),
+        );
         Renderer { env }
     }
 
@@ -110,7 +117,7 @@ fn context(
     }
     // The instance name always wins: target paths use `{{ name }}` (ruling C6).
     vars.insert("name", minijinja::Value::from(inst.name.as_str()));
-    vars.insert("pieces", minijinja::Value::from_serialize(pieces));
+    vars.insert("pieces", minijinja::Value::from(Serde(pieces)));
     vars.insert(
         "piece",
         minijinja::context! { id => inst.id.as_str(), name => inst.name.as_str() },
@@ -122,7 +129,7 @@ fn context(
             version => input.version.to_string(),
         },
     );
-    minijinja::Value::from_serialize(&vars)
+    minijinja::Value::from(Serde(&vars))
 }
 
 fn template_err(msg: String) -> SpliceError {

@@ -354,18 +354,26 @@ fn hoist_toml_required_checks_are_reported() {
 }
 
 #[test]
-fn the_env_overrides_hoist_toml() {
+fn the_env_adds_to_hoist_toml_and_drops_nothing() {
     let (fake, dir) = pr_setup(Some(HULL));
     stamps::ready_all(&fake, dir.path());
     let out = bosun()
         .env("BOSUN_GITHUB_API", fake.url())
-        .env("BOSUN_REQUIRED_CHECKS", "ci-ok")
+        .env("BOSUN_REQUIRED_CHECKS", "ci-ok,extra")
         .arg("-C")
         .arg(dir.path())
         .args(["pr", "7", "--auto-merge"])
         .output()
         .unwrap();
-    assert_eq!(out.status.code(), Some(0), "{}", one_object(&out.stdout));
+    let v = one_object(&out.stdout);
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    assert_eq!(
+        v["data"]["pending_checks"],
+        serde_json::json!([
+            {"context": "bosun-ok", "state": "missing"},
+            {"context": "extra", "state": "missing"}
+        ])
+    );
 }
 
 #[test]

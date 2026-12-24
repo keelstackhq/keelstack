@@ -555,7 +555,7 @@ impl Github for LiveGithub {
 
     fn team_child_teams(&self, org: &str, slug: &str) -> Result<Vec<String>> {
         let path = format!("/orgs/{}/teams/{}/teams?per_page=100", enc(org), enc(slug));
-        let (items, more) = self.http.get_pages_strict(&path, TEAM_PAGES)?;
+        let (items, more) = self.http.get_pages(&path, TEAM_PAGES)?;
         if more {
             return Err(team_error(org, slug, "too many child teams"));
         }
@@ -577,7 +577,7 @@ impl Github for LiveGithub {
             enc(org),
             enc(slug)
         );
-        let (items, more) = self.http.get_pages_strict(&path, TEAM_PAGES)?;
+        let (items, more) = self.http.get_pages(&path, TEAM_PAGES)?;
         if more || items.len() > TEAM_MEMBERS_MAX {
             return Err(team_error(org, slug, "more than 1000 members"));
         }
@@ -644,10 +644,11 @@ impl Github for LiveGithub {
     }
 
     fn list_releases(&self) -> Result<Vec<Release>> {
-        match self.http.get_json(&self.path("/releases?per_page=30"))? {
-            Some(Value::Array(a)) => a.into_iter().map(|v| self.parse("release", v)).collect(),
-            _ => Ok(Vec::new()),
-        }
+        // One page only: the newest 30 releases are enough for every caller.
+        let (items, _) = self
+            .http
+            .get_pages(&self.path("/releases?per_page=30"), 1)?;
+        self.parse_all("release", items)
     }
 
     fn list_issues(&self, labels: &[&str], state: IssueState) -> Result<Vec<Issue>> {
@@ -1008,7 +1009,7 @@ impl Github for LiveGithub {
 
     fn pull_commit_messages(&self, number: u64) -> Result<Vec<String>> {
         let path = self.path(&format!("/pulls/{number}/commits?per_page=100"));
-        let (commits, more) = self.http.get_pages_strict(&path, COMMIT_PAGES)?;
+        let (commits, more) = self.http.get_pages(&path, COMMIT_PAGES)?;
         if more {
             return Err(BosunError::error(
                 format!("PR #{number} has more commits than bosun reads"),

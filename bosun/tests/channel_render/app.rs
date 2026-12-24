@@ -61,9 +61,10 @@ fn bosun_app_puts_the_gate_jobs_on_the_app_token() {
                     1,
                     "{at} {path}"
                 );
+                // verdict has two bosun steps: record the verdict, then judge the PR again.
                 assert_eq!(
                     text.matches("steps.app.outputs.token").count(),
-                    1,
+                    if job == "verdict" { 2 } else { 1 },
                     "{at} {path}"
                 );
                 let Some(j) = yaml_json(text) else { return };
@@ -78,7 +79,7 @@ fn bosun_app_puts_the_gate_jobs_on_the_app_token() {
                 let s = &steps[token];
                 assert!(
                     s["uses"].as_str().unwrap().starts_with(
-                        "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+                        "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e"
                     ),
                     "{at} {path}"
                 );

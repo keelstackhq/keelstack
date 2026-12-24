@@ -231,7 +231,13 @@ pub async fn get_artifact(State(s): State<AppState>, Path(hash): Path<String>) -
     }
     let key = s.turbo_key(&hash);
     let (h, body) = if let Some(packs) = &s.packs {
-        match packs.reader.get(&hash).await {
+        // A hash the index lacks costs no storage request and says nothing about the storage.
+        if packs.reader.lookup(&hash).await.is_none() || !s.rate_gate.allow_read(Instant::now()) {
+            return miss();
+        }
+        let r = packs.reader.try_get(&hash).await;
+        note_read(&s, r.is_ok());
+        match r.unwrap_or(PackGet::Miss) {
             PackGet::Hit(h, body) => (h, body),
             PackGet::Miss => return miss(),
             PackGet::Corrupt => {

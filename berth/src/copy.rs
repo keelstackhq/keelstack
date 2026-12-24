@@ -153,23 +153,34 @@ pub(crate) fn symlink_in_parents(wt: &Path, rel: &str) -> Result<bool, BerthErro
     Ok(false)
 }
 
+/// A new file in `tmp_dir` that only this user can read: it holds a secret before the source's
+/// mode is applied. An existing name (a crashed berth, a planted link) is skipped, never opened.
+fn create_staging(tmp_dir: &Path) -> Result<(PathBuf, fs::File), BerthError> {
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    loop {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = tmp_dir.join(format!("copy-{}-{n}", std::process::id()));
+        match options.open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(io_err(&tmp, e)),
+        }
+    }
+}
+
 /// Stage `src` in `tmp_dir`, then link it into place. `Ok(false)` when `target` appeared
 /// meanwhile: an existing file is never replaced.
 pub(crate) fn copy_one(src: &Path, target: &Path, tmp_dir: &Path) -> Result<bool, BerthError> {
-    static COUNTER: AtomicUsize = AtomicUsize::new(0);
-    let n = COUNTER.fetch_add(1, Ordering::Relaxed);
-    let tmp: PathBuf = tmp_dir.join(format!("copy-{}-{n}", std::process::id()));
+    let (tmp, mut to) = create_staging(tmp_dir)?;
     let result = (|| {
         // Copy through a handle opened for writing: Windows only flushes (`sync_all`) a file
         // opened with write access. Permissions follow once the bytes are on disk.
         let mut from = fs::File::open(src).map_err(|e| io_err(src, e))?;
         let perms = from.metadata().map_err(|e| io_err(src, e))?.permissions();
-        let mut to = fs::OpenOptions::new()
-            .write(true)
-            .create(true)
-            .truncate(true)
-            .open(&tmp)
-            .map_err(|e| io_err(&tmp, e))?;
         std::io::copy(&mut from, &mut to).map_err(|e| io_err(&tmp, e))?;
         to.sync_all().map_err(|e| io_err(&tmp, e))?;
         drop(to);
@@ -273,6 +284,33 @@ pub fn execute_copy(
 #[cfg(test)]
 mod tests {
     use super::safe_relative_on;
+
+    #[cfg(unix)]
+    #[test]
+    fn staging_is_private_and_never_follows_a_planted_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "keep").unwrap();
+        let tmp = dir.path().join("tmp");
+        std::fs::create_dir(&tmp).unwrap();
+        // An agent (or a crashed berth with this pid) left something at the next names.
+        for n in 0..500 {
+            let name = format!("copy-{}-{n}", std::process::id());
+            std::os::unix::fs::symlink(&victim, tmp.join(name)).unwrap();
+        }
+        let (path, file) = super::create_staging(&tmp).unwrap();
+        assert_eq!(file.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+        assert!(!path.is_symlink());
+        let src = dir.path().join("src");
+        std::fs::write(&src, "secret").unwrap();
+        std::fs::set_permissions(&src, PermissionsExt::from_mode(0o640)).unwrap();
+        let target = dir.path().join("target");
+        assert!(super::copy_one(&src, &target, &tmp).unwrap());
+        assert_eq!(std::fs::read_to_string(&victim).unwrap(), "keep");
+        let mode = target.metadata().unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o640, "the source mode is kept");
+    }
 
     #[test]
     fn safe_relative_refuses_windows_escapes_only_on_windows() {

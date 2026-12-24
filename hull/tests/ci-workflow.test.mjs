@@ -51,10 +51,10 @@ test("job env sets TURBO_SCM_BASE and TURBO_SCM_HEAD", () => {
   assert.ok(wf.jobs.ci.env.TURBO_SCM_HEAD);
 });
 
-test("checkout has full blobless history", () => {
+test("checkout has full history and every blob", () => {
   const s = step("actions/checkout");
   assert.equal(s.with["fetch-depth"], 0);
-  assert.equal(s.with.filter, "blob:none");
+  assert.equal(s.with.filter, undefined);
 });
 
 test("early exit uses turbo query affected with CI_TASKS and affected.mjs", async () => {
@@ -97,8 +97,8 @@ test("install is frozen and prefer-offline; setup-node caches pnpm", () => {
 });
 
 test("hoard is the turbo remote cache: after install, before turbo run, no actions/cache", () => {
-  const i = steps.findIndex((s) => s.uses?.startsWith("keelstackhq/hoard@"));
-  assert.ok(i >= 0, "uses keelstackhq/hoard (v0.6.1, SHA-pinned)");
+  const i = steps.findIndex((s) => s.uses?.startsWith("keelstackhq/keelstack/hoard@"));
+  assert.ok(i >= 0, "uses keelstack/hoard (SHA-pinned)");
   assert.match(steps[i].if, /steps\.affected\.outputs\.skip != 'true'/);
   const install = steps.findIndex((s) => s.run?.startsWith("pnpm install"));
   const turbo = steps.findIndex((s) => s.run?.startsWith("pnpm turbo run"));

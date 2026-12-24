@@ -4,7 +4,8 @@
 
 use std::collections::HashMap;
 use std::path::Path;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 use futures::{StreamExt, TryStreamExt};
@@ -64,10 +65,28 @@ pub enum PackBackend {
         client: GhaTwirp,
         /// Cache entry version: SHA-256 of `hoard-pack-{cache_version}`.
         version: String,
-        /// Signed download URL per pack key, resolved lazily. The lock is held while a URL is
-        /// resolved, so concurrent first reads of one pack make one lookup.
-        urls: tokio::sync::Mutex<HashMap<String, String>>,
+        /// Signed download URL per pack key, resolved lazily.
+        urls: Urls,
     },
+}
+
+/// One slot per pack key; the map lock is never held across an await. A slot's own lock is
+/// held while its URL is resolved, so concurrent first reads of one pack make one lookup and
+/// other packs are not blocked. Keys come from the index, which bounds the map.
+pub struct Urls(Mutex<HashMap<String, Arc<tokio::sync::Mutex<Slot>>>>);
+
+#[derive(Default)]
+struct Slot {
+    url: Option<String>,
+    /// When the last lookup found nothing or failed: reads that were waiting for it give up
+    /// instead of repeating it one after another.
+    failed: Option<(Instant, Option<String>)>,
+}
+
+impl Urls {
+    fn lock(&self) -> MutexGuard<'_, HashMap<String, Arc<tokio::sync::Mutex<Slot>>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
 }
 
 impl PackBackend {
@@ -75,7 +94,7 @@ impl PackBackend {
         Self::Github {
             client,
             version: pack_version(cache_version),
-            urls: Default::default(),
+            urls: Urls(Default::default()),
         }
     }
 
@@ -181,18 +200,35 @@ impl PackBackend {
     /// Uploads the file at `path` as `key` unless `key` exists (then [`PackError::Exists`]).
     /// Returns the number of bytes uploaded.
     pub async fn upload(&self, key: &str, path: &Path) -> Result<u64, PackError> {
+        self.upload_new_key(key, path).await.map_err(|(e, _)| e)
+    }
+
+    /// [`Self::upload`]; the flag says that the key could not be reserved for a transient
+    /// reason, so nothing was uploaded and a caller with single-use keys may try another one.
+    /// (`CreateCacheEntry` itself is not repeated: after a lost reply "the key exists" would
+    /// be indistinguishable from success.)
+    pub(crate) async fn upload_new_key(
+        &self,
+        key: &str,
+        path: &Path,
+    ) -> Result<u64, (PackError, bool)> {
+        let fail = |e: GhaError| (PackError::from(e), false);
         match self {
             Self::Github {
                 client, version, ..
             } => {
-                let Some(url) = client.create_entry(key, version).await? else {
-                    return Err(PackError::Exists);
+                let reserved = client.create_entry(key, version).await.map_err(|e| {
+                    let transient = e.is_transient();
+                    (PackError::from(e), transient)
+                })?;
+                let Some(url) = reserved else {
+                    return Err((PackError::Exists, false));
                 };
-                let n = client.upload_blocks(&url, path).await?;
-                client.finalize(key, version, n).await?;
+                let n = client.upload_blocks(&url, path).await.map_err(fail)?;
+                client.finalize(key, version, n).await.map_err(fail)?;
                 Ok(n)
             }
-            Self::Store(op) => upload_to_store(op, key, path).await,
+            Self::Store(op) => upload_to_store(op, key, path).await.map_err(|e| (e, false)),
         }
     }
 
@@ -221,7 +257,7 @@ impl PackBackend {
                             status: 401 | 403, ..
                         }) if attempt == 0 => stale = Some(url),
                         Err(GhaError::Status { status: 404, .. }) => {
-                            urls.lock().await.remove(key);
+                            urls.lock().remove(key);
                             return Ok(None);
                         }
                         Err(e) => return Err(e.into()),
@@ -267,22 +303,43 @@ impl PackBackend {
 async fn resolve(
     client: &GhaTwirp,
     version: &str,
-    urls: &tokio::sync::Mutex<HashMap<String, String>>,
+    urls: &Urls,
     key: &str,
     stale: Option<String>,
 ) -> Result<Option<String>, PackError> {
-    let mut urls = urls.lock().await;
-    if let Some(cur) = urls.get(key) {
+    let asked = Instant::now();
+    let slot = urls.lock().entry(key.to_string()).or_default().clone();
+    let mut slot = slot.lock().await;
+    if let Some(cur) = &slot.url {
         if stale.as_deref() != Some(cur.as_str()) {
             return Ok(Some(cur.clone()));
         }
-        urls.remove(key);
+        slot.url = None;
     }
-    let Some((_, url)) = client.get_download_url(key, &[], version).await? else {
-        return Ok(None);
-    };
-    urls.insert(key.to_string(), url.clone());
-    Ok(Some(url))
+    if let Some((at, error)) = &slot.failed
+        && *at >= asked
+    {
+        return error.clone().map_or(Ok(None), |e| Err(PackError::Other(e)));
+    }
+    let found = client
+        .get_download_url(key, &[], version)
+        .await
+        .map_err(PackError::from);
+    match found {
+        Ok(Some((_, url))) => {
+            slot.url = Some(url.clone());
+            slot.failed = None;
+            Ok(Some(url))
+        }
+        Ok(None) => {
+            slot.failed = Some((Instant::now(), None));
+            Ok(None)
+        }
+        Err(e) => {
+            slot.failed = Some((Instant::now(), Some(e.to_string())));
+            Err(e)
+        }
+    }
 }
 
 /// A failed write: the key exists (the if-not-exists condition may fail on any call), or not.
@@ -295,7 +352,7 @@ fn from_write_error(e: opendal::Error) -> PackError {
 }
 
 async fn upload_to_store(op: &Operator, key: &str, path: &Path) -> Result<u64, PackError> {
-    let conditional = op.info().capability().write_with_if_not_exists;
+    let conditional = op.info().capability().write_with_if_not_exists();
     if !conditional {
         match op.stat(key).await {
             Ok(_) => return Err(PackError::Exists),

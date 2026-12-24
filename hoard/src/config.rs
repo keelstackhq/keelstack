@@ -198,7 +198,7 @@ pub struct ServeArgs {
     /// Days after the last write that R2 objects expire, 1-36500 (r2).
     #[arg(long, env = "HOARD_MAX_AGE_DAYS", default_value_t = 7)]
     pub max_age_days: u32,
-    /// R2 prefix size cap, e.g. 5GB; the oldest objects go first (r2).
+    /// Size cap of the stored cache, e.g. 5GB; the oldest objects go first (r2, fs).
     #[arg(long, env = "HOARD_MAX_SIZE", default_value = "5GB")]
     pub max_size: String,
     /// Upload in the background after spooling to disk (auto: on for github).

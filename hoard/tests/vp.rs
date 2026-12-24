@@ -6,16 +6,18 @@ mod common;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use common::{fs_config, gha_mock, minio_bucket, r2_config, s3_runtime};
 use hoard::envelope::Header;
 use hoard::store::{Store, build_operator};
 use hoard::vp::{
-    GhaTwirp, RestoreOutcome, SaveOutcome, VpBackend, default_os_arch, default_run_key, vp_restore,
-    vp_save, vp_version,
+    GhaTwirp, RestoreOutcome, SaveOutcome, Scope, VpBackend, default_os_arch, default_run_key,
+    vp_restore, vp_save, vp_version,
 };
 
+/// A run outside GitHub Actions.
+static LOCAL: LazyLock<Scope> = LazyLock::new(|| Scope::new(None, None, &[]));
 const V: &str = "v1";
 const LINUX: &str = "linux-x64";
 const MAC: &str = "darwin-arm64";
@@ -93,7 +95,7 @@ fn saved_key(o: SaveOutcome) -> String {
 async fn check_first_run_not_found(b: &VpBackend) {
     let (_ws, dir) = empty_target();
     assert_eq!(
-        vp_restore(b, V, LINUX, &dir).await.unwrap(),
+        vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
     assert!(!dir.exists());
@@ -102,21 +104,25 @@ async fn check_first_run_not_found(b: &VpBackend) {
 async fn check_other_os_never_restored(b: &VpBackend, prefix: &str) {
     let files: &[(&str, &[u8])] = &[("db.sqlite", b"tasks"), ("out/a.tar", &[1, 2, 3])];
     let (_src, src) = cache_with(files);
-    let key = saved_key(vp_save(b, V, LINUX, "100-1", &src, BIG).await.unwrap());
-    assert_eq!(key, format!("{prefix}vp/v1/linux-x64/100-1"));
+    let key = saved_key(
+        vp_save(b, V, &LOCAL, LINUX, "100-1", &src, BIG)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(key, format!("{prefix}vp2/v1/local/local/linux-x64/100-1"));
 
     let (_ws, dir) = empty_target();
     assert_eq!(
-        vp_restore(b, V, MAC, &dir).await.unwrap(),
+        vp_restore(b, V, &LOCAL, MAC, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
     assert!(!dir.exists());
     // Another cache version does not see it either.
     assert_eq!(
-        vp_restore(b, "v2", LINUX, &dir).await.unwrap(),
+        vp_restore(b, "v2", &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
-    match vp_restore(b, V, LINUX, &dir).await.unwrap() {
+    match vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap() {
         RestoreOutcome::Restored { key: k, bytes } => {
             assert_eq!(k, key);
             assert!(bytes > 0);
@@ -129,10 +135,14 @@ async fn check_other_os_never_restored(b: &VpBackend, prefix: &str) {
 async fn check_newer_save_wins(b: &VpBackend) {
     let (_a, a) = cache_with(&[("db", b"old")]);
     let (_b, bdir) = cache_with(&[("db", b"new"), ("extra", b"x")]);
-    vp_save(b, V, LINUX, "1-1", &a, BIG).await.unwrap();
-    let newer = saved_key(vp_save(b, V, LINUX, "2-1", &bdir, BIG).await.unwrap());
+    vp_save(b, V, &LOCAL, LINUX, "1-1", &a, BIG).await.unwrap();
+    let newer = saved_key(
+        vp_save(b, V, &LOCAL, LINUX, "2-1", &bdir, BIG)
+            .await
+            .unwrap(),
+    );
     let (_ws, dir) = empty_target();
-    match vp_restore(b, V, LINUX, &dir).await.unwrap() {
+    match vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap() {
         RestoreOutcome::Restored { key, .. } => assert_eq!(key, newer),
         other => panic!("{other:?}"),
     }
@@ -141,10 +151,12 @@ async fn check_newer_save_wins(b: &VpBackend) {
 
 async fn check_restore_replaces_the_directory(b: &VpBackend) {
     let (_s, src) = cache_with(&[("db", b"saved")]);
-    vp_save(b, V, LINUX, "5-1", &src, BIG).await.unwrap();
+    vp_save(b, V, &LOCAL, LINUX, "5-1", &src, BIG)
+        .await
+        .unwrap();
     let (_ws, dir) = cache_with(&[("db", b"stale"), ("leftover", b"x")]);
     assert!(matches!(
-        vp_restore(b, V, LINUX, &dir).await.unwrap(),
+        vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::Restored { .. }
     ));
     assert_eq!(read_tree(&dir), tree(&[("db", b"saved")]));
@@ -159,12 +171,14 @@ async fn check_restore_replaces_the_directory(b: &VpBackend) {
 async fn check_too_large_is_skipped(b: &VpBackend) {
     let (_s, src) = cache_with(&[("a", &[0u8; 600]), ("b/c", &[0u8; 500])]);
     assert_eq!(
-        vp_save(b, V, LINUX, "7-1", &src, 1000).await.unwrap(),
+        vp_save(b, V, &LOCAL, LINUX, "7-1", &src, 1000)
+            .await
+            .unwrap(),
         SaveOutcome::SkippedTooLarge { bytes: 1100 }
     );
     let (_ws, dir) = empty_target();
     assert_eq!(
-        vp_restore(b, V, LINUX, &dir).await.unwrap(),
+        vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
 }
@@ -172,12 +186,16 @@ async fn check_too_large_is_skipped(b: &VpBackend) {
 async fn check_empty_is_skipped(b: &VpBackend) {
     let (_ws, missing) = empty_target();
     assert_eq!(
-        vp_save(b, V, LINUX, "8-1", &missing, BIG).await.unwrap(),
+        vp_save(b, V, &LOCAL, LINUX, "8-1", &missing, BIG)
+            .await
+            .unwrap(),
         SaveOutcome::SkippedEmpty
     );
     std::fs::create_dir_all(missing.join("sub")).unwrap();
     assert_eq!(
-        vp_save(b, V, LINUX, "8-1", &missing, BIG).await.unwrap(),
+        vp_save(b, V, &LOCAL, LINUX, "8-1", &missing, BIG)
+            .await
+            .unwrap(),
         SaveOutcome::SkippedEmpty
     );
 }
@@ -195,8 +213,8 @@ async fn check_concurrent_saves(b: &VpBackend) {
     let (_a, a) = cache_with(&[("db", b"job-a")]);
     let (_b, bdir) = cache_with(&[("db", b"job-b")]);
     let (ra, rb) = tokio::join!(
-        vp_save(b, V, LINUX, &ka, &a, BIG),
-        vp_save(b, V, LINUX, &kb, &bdir, BIG)
+        vp_save(b, V, &LOCAL, LINUX, &ka, &a, BIG),
+        vp_save(b, V, &LOCAL, LINUX, &kb, &bdir, BIG)
     );
     let keys = [saved_key(ra.unwrap()), saved_key(rb.unwrap())];
     assert_ne!(keys[0], keys[1]);
@@ -207,7 +225,7 @@ async fn check_concurrent_saves(b: &VpBackend) {
         }
     }
     let (_ws, dir) = empty_target();
-    match vp_restore(b, V, LINUX, &dir).await.unwrap() {
+    match vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap() {
         RestoreOutcome::Restored { key, .. } => assert!(keys.contains(&key), "{key}"),
         other => panic!("{other:?}"),
     }
@@ -219,18 +237,22 @@ async fn check_concurrent_saves(b: &VpBackend) {
 async fn check_replaced_archive_is_deleted(b: &VpBackend) {
     let (_a, a) = cache_with(&[("db", b"old")]);
     let (_b, bdir) = cache_with(&[("db", b"new")]);
-    let old = saved_key(vp_save(b, V, LINUX, "20-1", &a, BIG).await.unwrap());
+    let old = saved_key(vp_save(b, V, &LOCAL, LINUX, "20-1", &a, BIG).await.unwrap());
     // Saving the same key again keeps it (it is the new archive too).
     assert_eq!(
-        saved_key(vp_save(b, V, LINUX, "20-1", &a, BIG).await.unwrap()),
+        saved_key(vp_save(b, V, &LOCAL, LINUX, "20-1", &a, BIG).await.unwrap()),
         old
     );
     assert!(archive_exists(b, &old).await);
-    let new = saved_key(vp_save(b, V, LINUX, "21-1", &bdir, BIG).await.unwrap());
+    let new = saved_key(
+        vp_save(b, V, &LOCAL, LINUX, "21-1", &bdir, BIG)
+            .await
+            .unwrap(),
+    );
     assert!(archive_exists(b, &new).await);
     assert!(!archive_exists(b, &old).await, "{old} was not deleted");
     let (_ws, dir) = empty_target();
-    match vp_restore(b, V, LINUX, &dir).await.unwrap() {
+    match vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap() {
         RestoreOutcome::Restored { key, .. } => assert_eq!(key, new),
         other => panic!("{other:?}"),
     }
@@ -252,11 +274,15 @@ async fn archive_exists(b: &VpBackend, key: &str) -> bool {
 async fn check_existing_key_is_success(b: &VpBackend) {
     let (_a, a) = cache_with(&[("db", b"first")]);
     let (_b, bdir) = cache_with(&[("db", b"second")]);
-    let k1 = saved_key(vp_save(b, V, LINUX, "12-1", &a, BIG).await.unwrap());
-    let k2 = saved_key(vp_save(b, V, LINUX, "12-1", &bdir, BIG).await.unwrap());
+    let k1 = saved_key(vp_save(b, V, &LOCAL, LINUX, "12-1", &a, BIG).await.unwrap());
+    let k2 = saved_key(
+        vp_save(b, V, &LOCAL, LINUX, "12-1", &bdir, BIG)
+            .await
+            .unwrap(),
+    );
     assert_eq!(k1, k2);
     let (_ws, dir) = empty_target();
-    vp_restore(b, V, LINUX, &dir).await.unwrap();
+    vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap();
     assert_eq!(std::fs::read(dir.join("db")).unwrap(), b"first");
 }
 
@@ -295,11 +321,16 @@ async fn pointer_missing_is_not_found() {
     let root = tempfile::tempdir().unwrap();
     let (b, store) = fs_backend(root.path());
     let (_s, src) = cache_with(&[("db", b"x")]);
-    vp_save(&b, V, LINUX, "1-1", &src, BIG).await.unwrap();
-    store.delete("cache/vp/v1/linux-x64/latest").await.unwrap();
+    vp_save(&b, V, &LOCAL, LINUX, "1-1", &src, BIG)
+        .await
+        .unwrap();
+    store
+        .delete("cache/vp2/v1/local/local/linux-x64/latest")
+        .await
+        .unwrap();
     let (_ws, dir) = empty_target();
     assert_eq!(
-        vp_restore(&b, V, LINUX, &dir).await.unwrap(),
+        vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
 }
@@ -309,11 +340,15 @@ async fn archive_missing_is_not_found() {
     let root = tempfile::tempdir().unwrap();
     let (b, store) = fs_backend(root.path());
     let (_s, src) = cache_with(&[("db", b"x")]);
-    let key = saved_key(vp_save(&b, V, LINUX, "1-1", &src, BIG).await.unwrap());
+    let key = saved_key(
+        vp_save(&b, V, &LOCAL, LINUX, "1-1", &src, BIG)
+            .await
+            .unwrap(),
+    );
     store.delete(&key).await.unwrap(); // e.g. pruned or expired
     let (_ws, dir) = empty_target();
     assert_eq!(
-        vp_restore(&b, V, LINUX, &dir).await.unwrap(),
+        vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
 }
@@ -323,20 +358,20 @@ async fn pointer_outside_the_os_prefix_is_ignored() {
     let root = tempfile::tempdir().unwrap();
     let (b, store) = fs_backend(root.path());
     let (_s, src) = cache_with(&[("db", b"mac")]);
-    let mac = saved_key(vp_save(&b, V, MAC, "1-1", &src, BIG).await.unwrap());
+    let mac = saved_key(vp_save(&b, V, &LOCAL, MAC, "1-1", &src, BIG).await.unwrap());
     for bad in [
         mac.as_str(),
         "cache/turbo/v1/abc",
-        "cache/vp/v1/linux-x64/../x",
+        "cache/vp2/v1/local/local/linux-x64/../x",
     ] {
         store
             .op
-            .write("cache/vp/v1/linux-x64/latest", bad.to_string())
+            .write("cache/vp2/v1/local/local/linux-x64/latest", bad.to_string())
             .await
             .unwrap();
         let (_ws, dir) = empty_target();
         assert_eq!(
-            vp_restore(&b, V, LINUX, &dir).await.unwrap(),
+            vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
             RestoreOutcome::NotFound,
             "{bad}"
         );
@@ -349,13 +384,15 @@ async fn replaced_pointer_outside_the_prefix_is_not_deleted() {
     let root = tempfile::tempdir().unwrap();
     let (b, store) = fs_backend(root.path());
     let (_s, src) = cache_with(&[("db", b"mac")]);
-    let mac = saved_key(vp_save(&b, V, MAC, "1-1", &src, BIG).await.unwrap());
+    let mac = saved_key(vp_save(&b, V, &LOCAL, MAC, "1-1", &src, BIG).await.unwrap());
     store
         .op
-        .write("cache/vp/v1/linux-x64/latest", mac.clone())
+        .write("cache/vp2/v1/local/local/linux-x64/latest", mac.clone())
         .await
         .unwrap();
-    vp_save(&b, V, LINUX, "2-1", &src, BIG).await.unwrap();
+    vp_save(&b, V, &LOCAL, LINUX, "2-1", &src, BIG)
+        .await
+        .unwrap();
     assert!(store.head(&mac).await.unwrap().is_some());
 }
 
@@ -386,7 +423,7 @@ async fn restore_sweeps_stale_debris() {
     let fresh = make(".task-cache.hoard-restore-ffffffffffff", false);
     let other = make(".other.hoard-old-0a1b2c3d4e5f", true);
     assert_eq!(
-        vp_restore(&b, V, LINUX, &dir).await.unwrap(),
+        vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
     assert!(!stale_restore.exists());
@@ -403,7 +440,7 @@ async fn failed_extract_leaves_the_old_directory_intact() {
     let root = tempfile::tempdir().unwrap();
     let (b, store) = fs_backend(root.path());
     // A valid envelope whose body is not a tar.zst.
-    let key = "cache/vp/v1/linux-x64/9-1";
+    let key = "cache/vp2/v1/local/local/linux-x64/9-1";
     let junk = vec![0x5au8; 5000];
     let header = Header {
         v: 1,
@@ -416,18 +453,152 @@ async fn failed_extract_leaves_the_old_directory_intact() {
     store.put(key, &header, body).await.unwrap();
     store
         .op
-        .write("cache/vp/v1/linux-x64/latest", key.to_string())
+        .write("cache/vp2/v1/local/local/linux-x64/latest", key.to_string())
         .await
         .unwrap();
 
     let (_ws, dir) = cache_with(&[("db", b"keep me")]);
-    assert!(vp_restore(&b, V, LINUX, &dir).await.is_err());
+    assert!(vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.is_err());
     assert_eq!(read_tree(&dir), tree(&[("db", b"keep me")]));
     let names: Vec<_> = std::fs::read_dir(dir.parent().unwrap())
         .unwrap()
         .map(|e| e.unwrap().file_name())
         .collect();
     assert_eq!(names, vec!["task-cache"], "no temp dir left behind");
+}
+
+// ---- scoping by repository and ref ----
+
+const MAIN: &str = "refs/heads/main";
+
+fn scope(repo: &str, own: &str, fallbacks: &[&str]) -> Scope {
+    let fallbacks: Vec<String> = fallbacks.iter().map(|f| f.to_string()).collect();
+    Scope::new(Some(repo), Some(own), &fallbacks)
+}
+
+/// A pull request of `o/r` into `release`, whose default branch is `main`.
+fn pr() -> Scope {
+    scope("o/r", "refs/pull/7/merge", &["refs/heads/release", MAIN])
+}
+
+async fn save(b: &VpBackend, s: &Scope, run: &str, db: &[u8]) -> String {
+    let (_ws, dir) = cache_with(&[("db", db)]);
+    saved_key(vp_save(b, V, s, LINUX, run, &dir, BIG).await.unwrap())
+}
+
+/// The restored `db`, or `None` when no cache was found.
+async fn restored(b: &VpBackend, s: &Scope) -> Option<Vec<u8>> {
+    let (_ws, dir) = empty_target();
+    match vp_restore(b, V, s, LINUX, &dir, BIG).await.unwrap() {
+        RestoreOutcome::Restored { .. } => Some(std::fs::read(dir.join("db")).unwrap()),
+        RestoreOutcome::NotFound => None,
+    }
+}
+
+async fn check_pr_save_leaves_main(b: &VpBackend) {
+    let main = scope("o/r", MAIN, &[]);
+    let main_key = save(b, &main, "1-1", b"main").await;
+    save(b, &pr(), "2-1", b"pr").await;
+    save(b, &pr(), "3-1", b"pr again").await;
+    assert!(archive_exists(b, &main_key).await, "main's archive is gone");
+    assert_eq!(restored(b, &main).await.unwrap(), b"main");
+    assert_eq!(restored(b, &pr()).await.unwrap(), b"pr again");
+}
+
+async fn check_pr_restore_falls_back(b: &VpBackend) {
+    assert_eq!(restored(b, &pr()).await, None);
+    // Another pull request's archive is never a fallback.
+    save(b, &scope("o/r", "refs/pull/8/merge", &[]), "1-1", b"other").await;
+    assert_eq!(restored(b, &pr()).await, None);
+    save(b, &scope("o/r", "refs/heads/release", &[]), "2-1", b"base").await;
+    save(b, &scope("o/r", MAIN, &[]), "3-1", b"default").await;
+    // The base ref wins over the default branch, though that one is newer.
+    assert_eq!(restored(b, &pr()).await.unwrap(), b"base");
+    save(b, &pr(), "4-1", b"own").await;
+    save(b, &scope("o/r", MAIN, &[]), "5-1", b"default 2").await;
+    assert_eq!(restored(b, &pr()).await.unwrap(), b"own");
+}
+
+async fn check_repos_stay_apart(b: &VpBackend) {
+    let (one, two) = (scope("o/a-b", MAIN, &[]), scope("o-a/b", MAIN, &[]));
+    save(b, &one, "1-1", b"one").await;
+    assert_eq!(restored(b, &two).await, None);
+    save(b, &two, "1-1", b"two").await;
+    assert_eq!(restored(b, &one).await.unwrap(), b"one");
+    assert_eq!(restored(b, &two).await.unwrap(), b"two");
+}
+
+fs_case!(fs_pr_save_leaves_main, check_pr_save_leaves_main);
+fs_case!(fs_pr_restore_falls_back, check_pr_restore_falls_back);
+fs_case!(fs_repos_stay_apart, check_repos_stay_apart);
+
+/// A pointer that is invalid, names a missing archive, or names a corrupt one is a miss for
+/// that ref only.
+#[tokio::test]
+async fn unusable_pointers_fall_through_to_the_next_ref() {
+    let root = tempfile::tempdir().unwrap();
+    let (b, store) = fs_backend(root.path());
+    let main_key = save(&b, &scope("o/r", MAIN, &[]), "1-1", b"main").await;
+    let own = pr().own_prefix("cache/", V, LINUX);
+    let corrupt = format!("{own}8-1");
+    store.op.write(&corrupt, "not HRD1").await.unwrap();
+    for bad in [
+        format!("{own}9-1"), // dangling
+        corrupt,
+        main_key.clone(), // another ref's archive
+        format!("{own}../x"),
+        String::new(),
+    ] {
+        store
+            .op
+            .write(&format!("{own}latest"), bad.clone())
+            .await
+            .unwrap();
+        assert_eq!(restored(&b, &pr()).await.unwrap(), b"main", "{bad}");
+    }
+    // The base ref (`release`) dangles too: the default branch is still found.
+    let base = scope("o/r", "refs/heads/release", &[]).own_prefix("cache/", V, LINUX);
+    store
+        .op
+        .write(&format!("{base}latest"), format!("{base}9-1"))
+        .await
+        .unwrap();
+    assert_eq!(restored(&b, &pr()).await.unwrap(), b"main");
+
+    // A pointer in the own scope naming main's archive does not get it deleted.
+    store
+        .op
+        .write(&format!("{own}latest"), main_key.clone())
+        .await
+        .unwrap();
+    save(&b, &pr(), "2-1", b"pr").await;
+    assert!(store.head(&main_key).await.unwrap().is_some());
+}
+
+/// Archives of the old layout (`vp/`, no repository or ref) are never read or deleted, and the
+/// size cap still removes them, as it does scoped ones.
+#[tokio::test]
+async fn unscoped_archives_are_ignored_but_pruned() {
+    let root = tempfile::tempdir().unwrap();
+    let (b, store) = fs_backend(root.path());
+    let new = save(&b, &LOCAL, "1-1", b"new").await;
+    let old = "cache/vp/v1/linux-x64/1-1";
+    let bytes = store.op.read(&new).await.unwrap();
+    store.op.write(old, bytes).await.unwrap();
+    store
+        .op
+        .write("cache/vp/v1/linux-x64/latest", old)
+        .await
+        .unwrap();
+    assert_eq!(restored(&b, &scope("o/r", MAIN, &[])).await, None);
+    save(&b, &scope("o/r", MAIN, &[]), "2-1", b"main").await;
+    assert!(store.head(old).await.unwrap().is_some());
+
+    let report = hoard::r2::prune::prune(&store, "cache/", 0, chrono::Utc::now(), true)
+        .await
+        .unwrap();
+    // Three archives and three pointers.
+    assert_eq!((report.listed, report.deleted), (6, 6), "{report:?}");
 }
 
 // ---- MinIO (R2) ----
@@ -468,6 +639,10 @@ s3_case!(
     check_replaced_archive_is_deleted
 );
 
+s3_case!(s3_pr_save_leaves_main, check_pr_save_leaves_main);
+s3_case!(s3_pr_restore_falls_back, check_pr_restore_falls_back);
+s3_case!(s3_repos_stay_apart, check_repos_stay_apart);
+
 // ---- GitHub cache (mock Twirp + blob server) ----
 
 const TOKEN: &str = "runtime-token-secret";
@@ -500,19 +675,40 @@ gha_case!(gha_too_large_skipped, check_too_large_is_skipped);
 gha_case!(gha_concurrent_saves, check_concurrent_saves);
 gha_case!(gha_existing_key_is_success, check_existing_key_is_success);
 
+gha_case!(gha_pr_save_leaves_main, check_pr_save_leaves_main);
+gha_case!(gha_pr_restore_falls_back, check_pr_restore_falls_back);
+gha_case!(gha_repos_stay_apart, check_repos_stay_apart);
+
+/// The restore keys are the refs' prefixes in order; the own prefix is also the key.
+#[tokio::test]
+async fn gha_restore_keys_follow_the_ref_order() {
+    let (b, mock) = gha().await;
+    assert_eq!(restored(&b, &pr()).await, None);
+    let reqs = mock.requests();
+    let get = reqs[0].json.as_ref().unwrap();
+    let prefixes = pr().restore_prefixes("hoard/", V, LINUX);
+    assert_eq!(prefixes.len(), 3);
+    assert_eq!(get["key"], prefixes[0]);
+    assert_eq!(get["restore_keys"], serde_json::json!(prefixes));
+}
+
 #[tokio::test]
 async fn gha_protocol_round_trip() {
     let (b, mock) = gha().await;
     let (_s, src) = cache_with(&[("db", b"tasks")]);
-    let key = saved_key(vp_save(&b, V, LINUX, "42-3", &src, BIG).await.unwrap());
-    assert_eq!(key, "hoard/vp/v1/linux-x64/42-3");
+    let key = saved_key(
+        vp_save(&b, V, &LOCAL, LINUX, "42-3", &src, BIG)
+            .await
+            .unwrap(),
+    );
+    assert_eq!(key, "hoard/vp2/v1/local/local/linux-x64/42-3");
     let entries = mock.entries();
     assert_eq!(entries.len(), 1);
     assert!(entries[0].finalized);
     assert_eq!(entries[0].version, vp_version("v1"));
 
     let (_ws, dir) = empty_target();
-    vp_restore(&b, V, LINUX, &dir).await.unwrap();
+    vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap();
     let reqs = mock.requests();
     let paths: Vec<_> = reqs
         .iter()
@@ -550,10 +746,10 @@ async fn gha_protocol_round_trip() {
         }
     }
     let get = &reqs[4].json.as_ref().unwrap();
-    assert_eq!(get["key"], "hoard/vp/v1/linux-x64/");
+    assert_eq!(get["key"], "hoard/vp2/v1/local/local/linux-x64/");
     assert_eq!(
         get["restore_keys"],
-        serde_json::json!(["hoard/vp/v1/linux-x64/"])
+        serde_json::json!(["hoard/vp2/v1/local/local/linux-x64/"])
     );
     assert_eq!(get["version"], vp_version("v1"));
     let fin = &reqs[3].json.as_ref().unwrap();
@@ -566,7 +762,7 @@ async fn gha_rate_limit_and_errors_are_storage_errors() {
         let (b, mock) = gha().await;
         mock.fail_with(status);
         let (_s, src) = cache_with(&[("db", b"x")]);
-        let err = vp_save(&b, V, LINUX, "1-1", &src, BIG)
+        let err = vp_save(&b, V, &LOCAL, LINUX, "1-1", &src, BIG)
             .await
             .unwrap_err()
             .to_string();
@@ -574,7 +770,9 @@ async fn gha_rate_limit_and_errors_are_storage_errors() {
             assert!(err.contains("rate limit"), "{err}");
         }
         let (_ws, dir) = empty_target();
-        let err = vp_restore(&b, V, LINUX, &dir).await.unwrap_err();
+        let err = vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG)
+            .await
+            .unwrap_err();
         let text = format!("{err:#}");
         assert!(
             !text.contains(gha_mock::MOCK_SIG) && !text.contains(TOKEN),
@@ -589,15 +787,41 @@ async fn gha_rate_limit_and_errors_are_storage_errors() {
 async fn gha_download_error_hides_the_url() {
     let (b, mock) = gha().await;
     let (_s, src) = cache_with(&[("db", b"x")]);
-    vp_save(&b, V, LINUX, "1-1", &src, BIG).await.unwrap();
+    vp_save(&b, V, &LOCAL, LINUX, "1-1", &src, BIG)
+        .await
+        .unwrap();
     mock.state.lock().unwrap().blobs.clear();
     let (_ws, dir) = empty_target();
-    let text = format!("{:#}", vp_restore(&b, V, LINUX, &dir).await.unwrap_err());
+    let text = format!(
+        "{:#}",
+        vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG)
+            .await
+            .unwrap_err()
+    );
     assert!(text.contains("404"), "{text}");
     assert!(
         !text.contains("sig=") && !text.contains("http://"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn oversized_restore_leaves_the_directory_as_it_was() {
+    let root = tempfile::tempdir().unwrap();
+    let (b, _store) = fs_backend(root.path());
+    let (_s, src) = cache_with(&[("zeros", &vec![0u8; 70 << 20])]);
+    vp_save(&b, V, &LOCAL, LINUX, "1-1", &src, BIG)
+        .await
+        .unwrap();
+    let (_ws, dir) = cache_with(&[("db", b"old")]);
+    let err = vp_restore(&b, V, &LOCAL, LINUX, &dir, 0).await.unwrap_err();
+    assert!(
+        format!("{err:#}").contains("unpacks to more than"),
+        "{err:#}"
+    );
+    assert_eq!(read_tree(&dir), tree(&[("db", b"old")]));
+    let left = std::fs::read_dir(dir.parent().unwrap()).unwrap().count();
+    assert_eq!(left, 1, "no half-extracted directory");
 }
 
 // ---- the binary ----
@@ -612,6 +836,10 @@ fn hoard(ws: &Path) -> Command {
         "VITE_CACHE_PATH",
         "GITHUB_RUN_ID",
         "GITHUB_RUN_ATTEMPT",
+        "GITHUB_REPOSITORY",
+        "GITHUB_REF",
+        "GITHUB_BASE_REF",
+        "GITHUB_EVENT_PATH",
         "RUNNER_TEMP", // the fingerprint then lives in <ws>/.hoard
     ] {
         c.env_remove(k);
@@ -643,7 +871,7 @@ fn binary_fs_save_then_restore() {
     assert_eq!(code, 0, "{err}");
     let os = default_os_arch();
     assert!(
-        out.starts_with(&format!("saved cache/vp/v1/{os}/77-1-")),
+        out.starts_with(&format!("saved cache/vp2/v1/local/local/{os}/77-1-")),
         "{out}"
     );
     assert_eq!(out.lines().count(), 1);
@@ -654,7 +882,7 @@ fn binary_fs_save_then_restore() {
     let (code, out, err) = run(c);
     assert_eq!(code, 0, "{err}");
     assert!(
-        out.starts_with(&format!("restored cache/vp/v1/{os}/77-1-")),
+        out.starts_with(&format!("restored cache/vp2/v1/local/local/{os}/77-1-")),
         "{out}"
     );
     assert_eq!(std::fs::read(dst.join("db")).unwrap(), b"tasks");
@@ -673,6 +901,42 @@ fn binary_fs_save_then_restore() {
     ]);
     let (code, out, _) = run(c);
     assert_eq!((code, out.trim()), (0, "no cache found"));
+}
+
+/// The binary takes the scope from the GitHub env: a pull request reads the default branch's
+/// cache and saves next to it.
+#[test]
+fn binary_scopes_by_github_repository_and_ref() {
+    let store = tempfile::tempdir().unwrap();
+    let fs_root = store.path().to_str().unwrap().to_string();
+    let event = store.path().join("event.json");
+    std::fs::write(&event, r#"{"repository":{"default_branch":"main"}}"#).unwrap();
+    let job = |ws: &Path, cmd: &str, repo: &str, r: &str| {
+        let mut c = fs_cmd(ws, cmd, &fs_root);
+        c.env("GITHUB_REPOSITORY", repo)
+            .env("GITHUB_REF", r)
+            .env("GITHUB_EVENT_PATH", &event);
+        let (code, out, err) = run(c);
+        assert_eq!(code, 0, "{err}");
+        out
+    };
+    let (main_ws, _) = cache_with(&[("db", b"main")]);
+    let saved = job(main_ws.path(), "save", "o/r", MAIN);
+    assert!(
+        saved.starts_with("saved cache/vp2/v1/o_r-") && saved.contains("/refs_heads_main-"),
+        "{saved}"
+    );
+    let (ws, dir) = empty_target();
+    let out = job(ws.path(), "restore", "o/other", "refs/pull/7/merge");
+    assert_eq!(out.trim(), "no cache found");
+    let out = job(ws.path(), "restore", "o/r", "refs/pull/7/merge");
+    assert!(out.contains("/refs_heads_main-"), "{out}");
+    std::fs::write(dir.join("db"), b"changed by the PR").unwrap();
+    let out = job(ws.path(), "save", "o/r", "refs/pull/7/merge");
+    assert!(out.contains("/refs_pull_7_merge-"), "{out}");
+    let (ws, dir) = empty_target();
+    job(ws.path(), "restore", "o/r", MAIN);
+    assert_eq!(std::fs::read(dir.join("db")).unwrap(), b"main");
 }
 
 fn fs_cmd(ws: &Path, cmd: &str, fs_root: &str) -> Command {
@@ -709,7 +973,7 @@ fn binary_save_unchanged_since_restore_is_skipped() {
         (0, "skipped: unchanged since restore"),
         "{err}"
     );
-    let pointer = format!("{fs_root}/cache/vp/v1/{os}/latest");
+    let pointer = format!("{fs_root}/cache/vp2/v1/local/local/{os}/latest");
     assert_eq!(std::fs::read_to_string(&pointer).unwrap(), first);
 
     // A task ran and wrote to the cache: saved.
@@ -857,7 +1121,7 @@ async fn binary_github_failure_exits_zero_without_leaking() {
         .await
         .unwrap();
     assert_eq!(code, 0, "{err}");
-    assert!(out.starts_with("saved hoard/vp/v1/"), "{out}");
+    assert!(out.starts_with("saved hoard/vp2/v1/local/local/"), "{out}");
     mock.fail_with(503);
     for cmd in ["save", "restore"] {
         let gh = gh.clone();
@@ -957,7 +1221,9 @@ async fn gha_archive_larger_than_a_block() {
         })
         .collect();
     let (_s, src) = cache_with(&[("big", &data)]);
-    vp_save(&b, V, LINUX, "1-1", &src, BIG).await.unwrap();
+    vp_save(&b, V, &LOCAL, LINUX, "1-1", &src, BIG)
+        .await
+        .unwrap();
     let blocks = mock
         .requests()
         .iter()
@@ -965,6 +1231,6 @@ async fn gha_archive_larger_than_a_block() {
         .count();
     assert_eq!(blocks, 2);
     let (_ws, dir) = empty_target();
-    vp_restore(&b, V, LINUX, &dir).await.unwrap();
+    vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap();
     assert!(std::fs::read(dir.join("big")).unwrap() == data);
 }

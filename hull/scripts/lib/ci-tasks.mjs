@@ -33,7 +33,7 @@ const GITHUB_STEPS = [
       "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1",
       "        with:",
       "          fetch-depth: 0",
-      "          filter: blob:none",
+      "          persist-credentials: false",
     ),
   },
   {
@@ -63,9 +63,9 @@ const GITHUB_STEPS = [
       "      - name: Anything affected?",
       "        id: affected",
       "        env:",
-      "          TURBO_VERSION: 2.11.14",
-      "          # sha256 of the registry tarball linux-64-2.11.14.tgz, computed 2026-12-18",
-      "          TURBO_SHA256: cffbfc4120b71cafdb91641584b79593fff78c664865f60f2dfbb1dde592aff1",
+      "          TURBO_VERSION: 2.11.17",
+      "          # sha256 of the registry tarball linux-64-2.11.17.tgz, computed 2026-12-24",
+      "          TURBO_SHA256: 90bd1ecdd11e9eec6bd38bfe904e63f575d119553de42f3009bdefe6793bbbbd",
       "        run: |",
       "          # A PR is checked out as a merge into the current base branch: diff against its first",
       "          # parent, not the base sha from when the PR was opened (stale: it would count",
@@ -118,7 +118,7 @@ const GITHUB_STEPS = [
     id: "turbo-cache",
     github: yml(
       "      # Turborepo remote cache in the GitHub Actions cache; exports TURBO_API/TURBO_TOKEN/TURBO_TEAM",
-      "      - uses: keelstackhq/hoard@4a6d185fb73af3d973eaa256a88bc0d02c68b63a # v0.6.1",
+      "      - uses: keelstackhq/keelstack/hoard@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4 # v0.30.0",
       `        if: ${notSkipped}`,
     ),
   },
@@ -162,7 +162,7 @@ const GITHUB_STEPS = [
   {
     id: "rust-tools",
     github: yml(
-      "      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3",
+      "      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5",
       `        if: ${ifRust}`,
       "        with:",
       "          tool: cargo-nextest@0.9.154,cargo-deny@0.22.3",
@@ -229,8 +229,8 @@ const offDefault = (...steps) => [
 const hoardStart = [
   "  - hoard:",
   "      step: start",
-  "      version: 0.6.1",
-  "      sha256: c7702f33f1167919634bdffe0d61aa9cc82b66b5c7bcb4f500eb70bec240bf75",
+  "      version: 0.30.0",
+  "      sha256: 37577938a0de28459463301f137cb887466afe98a9c91cfe04df91d987e31742",
 ];
 const rustOnly = '[ "$RUST" = true ] || exit 0';
 const CIRCLECI = {
@@ -266,9 +266,9 @@ const CIRCLECI = {
     "  - run:",
     "      name: Anything affected?",
     "      environment:",
-    "        TURBO_VERSION: 2.11.14",
-    "        # sha256 of the registry tarball linux-64-2.11.14.tgz, computed 2026-12-18",
-    "        TURBO_SHA256: cffbfc4120b71cafdb91641584b79593fff78c664865f60f2dfbb1dde592aff1",
+    "        TURBO_VERSION: 2.11.17",
+    "        # sha256 of the registry tarball linux-64-2.11.17.tgz, computed 2026-12-24",
+    "        TURBO_SHA256: 90bd1ecdd11e9eec6bd38bfe904e63f575d119553de42f3009bdefe6793bbbbd",
     "      command: |",
     '        t="$(mktemp -d)"',
     '        curl -fsSL -o "$t/turbo.tgz" "https://registry.npmjs.org/@turbo/linux-64/-/linux-64-$TURBO_VERSION.tgz"',
@@ -313,7 +313,7 @@ const CIRCLECI = {
   // hoard's Trust rule (docs/circleci.md): the default branch skips the cache restore and builds
   // clean (`restore: false`); PRs restore what main saved (spec §12 item 15).
   "turbo-cache": yml(
-    "  # hoard 0.6.1, verified 2026-11-16; sha256 is the linux-x64 musl archive",
+    "  # hoard 0.30.0, verified 2026-12-24; sha256 is the linux-x64 musl archive",
     ...onDefault(...hoardStart, "      restore: false"),
     ...offDefault(...hoardStart),
   ),
@@ -406,7 +406,7 @@ const CIRCLECI = {
   duration: yml(
     "  - hoard:",
     "      step: stop",
-    "      version: 0.6.1",
+    "      version: 0.30.0",
     "  - run:",
     "      name: Job duration",
     "      when: always",
@@ -565,7 +565,7 @@ export const RUST_CI_PLAN = Object.freeze(
     {
       id: "rust-tools",
       github: yml(
-        "      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3",
+        "      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5",
         `        if: ${NOT_DOCS}`,
         "        with:",
         "          tool: cargo-nextest@${{ steps.pins.outputs.nextest }},cargo-deny@${{ steps.pins.outputs.cargo_deny }}",

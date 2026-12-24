@@ -14,7 +14,7 @@ cargo install keel-berth        # installs the binary `berth`
 # or download berth-<target> from GitHub Releases (SHA256SUMS next to it)
 ```
 
-From source (Rust 1.97, git >= 2.36):
+From source (Rust 1.100, git >= 2.36):
 
 ```bash
 cargo install --path .        # package `keel-berth`, installs the binary `berth`
@@ -31,6 +31,7 @@ berth env [<task>] [--format sh|fish|pwsh|dotenv|json]
 berth doctor [--fix] [--json]
 berth gc [--dry-run] [--delete-branch] [--json]
 berth hook worktree-create|worktree-remove|session-start|statusline   (Claude Code; JSON on stdin)
+berth completions bash|zsh|fish|elvish|powershell   # e.g. eval "$(berth completions bash)"
 ```
 
 Global flags: `-C <dir>`, `--json`, `--no-color`, `-v` (prints each git command and hook command
@@ -44,7 +45,8 @@ refuses (exit 1) a second name that maps onto the same task.
 - `down` (task defaults to the worktree you are in) runs `[teardown]` and removes the worktree
   and its port block. Run from inside the worktree, berth first moves its own cwd to the main
   checkout (your shell must `cd` out). An unknown task is a no-op (exit 0). It refuses a dirty
-  worktree, untracked files included (`--force` overrides). The branch stays unless `--delete-branch` and it is merged
+  worktree, untracked files included, an unfinished rebase, merge or cherry-pick, and a detached
+  HEAD no branch or tag has (`--force` overrides). The branch stays unless `--delete-branch` and it is merged
   into `[worktree].base`.
 - `ls` lists worktrees with state, ahead/behind, dirty and (while something listens) ports.
   `env` prints the environment of a task, or of the worktree you are in: `eval "$(berth env)"`
@@ -53,7 +55,7 @@ refuses (exit 1) a second name that maps onto the same task.
   database tools, the sqlite template, turbo seeding and the hoard server when configured.
   `ls`, `env` and `doctor` take no locks and write nothing. After a crash (`kill -9` mid-`up`),
   `berth up <task>` again, or `berth doctor --fix` for everything: it removes interrupted tasks and
-  stale port blocks.
+  stale port blocks. Both keep a worktree `down` would refuse (exit 1) and say how to go on.
 - `gc` runs `down` for every `ready` task whose worktree is clean and whose branch has commits
   that are all merged into `[worktree].base` (fast-forward, merge, or, with git 2.38+, squash or
   rebase). Fresh, dirty and unmerged tasks are kept. berth never fetches: `git pull` first.
@@ -105,7 +107,7 @@ host = "localhost"          # port = 5432, user = "..." (optional)
 
 [db]                        # compose: one compose project per task
 provider = "compose"
-services = ["db"]           # docker compose up --detach --wait; project = "<repo>-<h>-<task>" by default (<h> = 6 hex chars of the checkout path)
+services = ["db"]           # docker compose up --detach --wait; project = "<repo>-<h>-<task>" by default (<h> = 6 hex chars of the checkout path); your own `project` must contain {task}
 url = "postgres://postgres@localhost:{port.db}/app"   # optional
 ```
 
@@ -155,7 +157,8 @@ The cross-tool exit-code table is org decision
   the task as `drift: interrupted`; run `berth down <task>` and `berth up` again.
 - A task whose owner runs on another host counts as alive: `ls` never clears it. `doctor`
   reports a `creating` entry owned by another host as drift ("cannot verify"). `down` refuses
-  it too; if that `up` is gone, `berth down --force <task>` removes it. A live `up` on this host
+  it too and names the work at risk; if that `up` is gone, `berth down --force <task>` removes it. A
+  `removing` task of another host needs only `berth down <task>`. A live `up` or `down` on this host
   always refuses `down`, even with `--force`.
 - berth never edits tracked files. Its `.git/info/exclude` lines stay after `down`.
 - A corrupt `worktrees.json` or `ports.json` is exit 3 with a one-line fix. berth never rewrites

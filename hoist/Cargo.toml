@@ -2,7 +2,7 @@
 name = "keel-hoist"
 version.workspace = true
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.100"
 description = "Provision and verify a repo's GitHub and Cloudflare setup from what the repo already says"
 license = "MIT"
 repository = "https://github.com/keelstackhq/keelstack"
@@ -20,6 +20,7 @@ path = "src/main.rs"
 [dependencies]
 base64.workspace = true
 clap = { workspace = true, features = ["derive"] }
+clap_complete = { workspace = true }
 crypto_box = { workspace = true, features = ["seal", "salsa20", "getrandom", "std"] }
 jsonc-parser = { workspace = true, features = ["serde"] }
 regex.workspace = true

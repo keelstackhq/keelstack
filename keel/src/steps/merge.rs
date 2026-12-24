@@ -18,7 +18,15 @@ impl Step for Merge {
             Ok(b) => b,
             Err(e) => return Ok(Check::Failed(e)),
         };
-        Ok(match gh::pr_view(cx.runner, &cx.dir, &repo, &branch) {
+        let pr = match gh::pr_lookup(cx.runner, &cx.dir, &repo, &branch) {
+            Ok(p) => p,
+            Err(e) => {
+                return Ok(Check::Failed(format!(
+                    "cannot read the pull request of {branch}: {e}"
+                )));
+            }
+        };
+        Ok(match pr {
             Some(p) if p.state == "MERGED" => Check::Done(format!("PR #{} is merged", p.number)),
             Some(p) if p.state == "OPEN" => Check::Human(HumanStep {
                 id: self.id().into(),
@@ -110,6 +118,12 @@ mod tests {
 
     #[test]
     fn no_pr_is_todo() {
-        assert!(matches!(go(Out::with(1, "", "none")), Check::Todo(_)));
+        assert!(matches!(go(Out::ok("[]")), Check::Todo(_)));
+    }
+
+    #[test]
+    fn a_failed_pr_lookup_is_an_error_not_a_missing_pr() {
+        let c = go(Out::with(1, "", "gh: Bad credentials (HTTP 401)"));
+        assert!(matches!(&c, Check::Failed(m) if m.contains("401")), "{c:?}");
     }
 }

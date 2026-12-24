@@ -44,7 +44,11 @@ async fn serve(config: &Config) -> Result<(), String> {
         .await
         .map_err(|e| format!("cannot bind {}: {e}", config.bind_addr()))?;
     tracing::info!(addr = %config.bind_addr(), "listening");
-    let router = app::router(config.static_dir.as_deref(), config.origin_lock.clone());
+    let router = app::router(
+        config.static_dir.as_deref(),
+        config.origin_lock.clone(),
+        config.request_timeout,
+    );
     axum::serve(listener, router)
         .with_graceful_shutdown(shutdown())
         .await

@@ -1,14 +1,11 @@
-# keelstackhq
+# site
 
-Generated from hull 0.0.0-dev.
+The keelstack landing page and docs (keelstack.dev). One static Astro site in `apps/site`, its
+docs packed by `packages/docspack`; facts are generated from the monorepo (D-024).
 
-## Measure CI time
-
-Budget for job `ci`: 45 s on a typical PR, 15 s docs-only. Measure the last 20 runs:
-
-```bash
-gh run list -w ci.yml -L 20 --json databaseId
-gh run view <id> --json jobs   # completedAt - startedAt of job "ci"
+```sh
+pnpm --dir site install --frozen-lockfile
+pnpm --dir site run ci
 ```
 
-Ignore cancelled and skipped runs. The job summary of each run also shows its duration.
+Rules, CI and deploy: `AGENTS.md`. Notes: `docs/agents/project.md`.

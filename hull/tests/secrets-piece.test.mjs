@@ -32,7 +32,9 @@ test("deploy.yml: push to main + workflow_dispatch, environment prod, hoist step
   assert.match(wf.jobs.deploy.if, /github\.ref == 'refs\/heads\/main'/);
   assert.equal(wf.jobs.deploy.needs, "gate");
   assert.match(JSON.stringify(wf.jobs.gate), /apps\/\*\/wrangler\.jsonc/);
-  const hoist = wf.jobs.deploy.steps.find((s) => /keelstackhq\/hoist\/secrets@/.test(s.uses));
+  const hoist = wf.jobs.deploy.steps.find((s) =>
+    /keelstackhq\/keelstack\/hoist\/secrets@/.test(s.uses),
+  );
   assert.equal(hoist.with.env, "prod");
   assert.equal(hoist.with.keys, "CLOUDFLARE_API_TOKEN,CLOUDFLARE_ACCOUNT_ID");
   assert.equal(hoist.with.run, "pnpm turbo run deploy --filter=./apps/*");

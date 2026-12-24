@@ -41,6 +41,8 @@ pub enum Command {
     Doctor(DoctorArgs),
     /// Handle a Claude Code hook event (JSON on stdin; see docs/integration.md)
     Hook(HookArgs),
+    /// Print the completion script of a shell (needs no repo)
+    Completions(CompletionsArgs),
 }
 
 impl Command {
@@ -53,6 +55,7 @@ impl Command {
             Command::Gc(_) => "gc",
             Command::Doctor(_) => "doctor",
             Command::Hook(_) => "hook",
+            Command::Completions(_) => "completions",
         }
     }
 }
@@ -62,6 +65,11 @@ pub struct DoctorArgs {
     /// Remove interrupted or deleted tasks and stale port blocks, then re-check
     #[arg(long)]
     pub fix: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct CompletionsArgs {
+    pub shell: clap_complete::Shell,
 }
 
 #[derive(Debug, Args)]

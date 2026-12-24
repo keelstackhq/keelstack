@@ -189,7 +189,7 @@ fn db_minimal_tables_per_provider() {
     assert_eq!((pg.pg_host(), pg.pg_port()), ("db.local", 5433));
 
     let compose = db_cfg(
-        "[db]\nprovider = \"compose\"\nservices = [\"db\"]\nproject = \"p\"\ntimeout_secs = 5\n",
+        "[db]\nprovider = \"compose\"\nservices = [\"db\"]\nproject = \"p-{task}\"\ntimeout_secs = 5\n",
     );
     assert_eq!(compose.provider.as_str(), "compose");
     assert_eq!(compose.timeout(), std::time::Duration::from_secs(5));
@@ -358,4 +358,41 @@ fn cache_values_and_errors() {
 fn hook_run_accepts_one_string() {
     let (_d, cfg) = load_toml("[setup]\nrun = \"pnpm install\"\n");
     assert_eq!(cfg.unwrap().setup.run, vec!["pnpm install".to_string()]);
+}
+
+/// Without the task in it every task shares one project, and `down --volumes` wipes them all.
+#[test]
+fn compose_project_must_name_the_task() {
+    for shared in ["app", "{repo}", ""] {
+        let text = err_text(&format!(
+            "[db]\nprovider = \"compose\"\nproject = \"{shared}\"\n"
+        ));
+        assert!(
+            text.contains("[db].project") && text.contains("{task}"),
+            "{shared}: {text}"
+        );
+    }
+    for own in ["app-{task}", "{repo}_{task_snake}"] {
+        db_cfg(&format!(
+            "[db]\nprovider = \"compose\"\nproject = \"{own}\"\n"
+        ));
+    }
+}
+
+#[test]
+fn hook_timeouts_are_bounded() {
+    for section in ["setup", "teardown", "db"] {
+        let more = if section == "db" {
+            "provider = \"compose\"\n"
+        } else {
+            ""
+        };
+        for bad in ["0", "9223372036854775807"] {
+            let text = err_text(&format!("[{section}]\n{more}timeout_secs = {bad}\n"));
+            assert!(
+                text.contains(&format!("[{section}].timeout_secs = {bad}")),
+                "{text}"
+            );
+        }
+    }
 }

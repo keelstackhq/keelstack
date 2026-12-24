@@ -57,6 +57,7 @@ berth env [<task>] [--format sh|fish|pwsh|dotenv|json]   task defaults to the wo
 berth gc [--dry-run] [--delete-branch] [--json]
 berth doctor [--fix] [--json]
 berth hook worktree-create|worktree-remove|session-start|statusline   JSON payload on stdin
+berth completions bash|zsh|fish|elvish|powershell   the completion script; needs no repo, --json only confirms
 ```
 
 Global flags: `-C <dir>`, `--json`, `--no-color`, `-v`. `<task>` is a slug
@@ -176,9 +177,11 @@ timeout_secs = 900              # [teardown] has the same keys; runs before remo
 the wrong provider (`template` sqlite/postgres, `path` sqlite, `name`/`host`/`port`/`user`
 postgres, `services`/`project` compose); sqlite without `template`; sqlite `template`/`path`
 empty, absolute or containing `..`; `env` not `""` or `[A-Z_][A-Z0-9_]*` or reserved; bad characters
-in `host`, `user`, a postgres `template` or `services`; `timeout_secs = 0`; `[env]` setting the
+in `host`, `user`, a postgres `template` or `services`; a `project` without `{task}` or
+`{task_snake}` (`down` removes the project's volumes, so tasks must not share one); `[env]` setting the
 `[db].env` variable (use `[db].url`), `COMPOSE_PROJECT_NAME` with compose (use `[db].project`) or
 `TURBO_API`/`TURBO_TOKEN`/`TURBO_TEAM` with `remote = "hoard"`; unknown `[cache]` keys or values.
+`timeout_secs` of `[setup]`, `[teardown]` and `[db]` must be 1 to 604800 (a week), else exit 3.
 
 No `[copy]` but a `.worktreeinclude` file → its patterns are used (confirm format at plan time).
 `.worktreeinclude` matches that git does not ignore are `skipped` (Claude Code behaviour); `[copy]`
@@ -221,6 +224,10 @@ recorded for postgres only, so `down` works after config edits. Without `[db]` t
 absent (an M1 manifest loads and is written back unchanged); never a URL or password.
 An entry made by `berth hook worktree-create` from a name that is not the task itself also has
 `"hook_name": "feat/x"` (§3); otherwise the field is absent.
+
+`owner` is the berth process that last set `creating` or `removing`. Its optional `started` (Linux:
+boot id and start tick; macOS: `ps lstart`; absent on Windows and in older manifests) is opaque
+text: a live pid with another start time is a reused pid, so that owner counts as dead.
 
 `state`: `creating` → `ready` | `failed`; `removing`. `copied` lists paths only, never contents or
 hashes. `env` holds only berth-derived and `[env]` values (§7), which are non-secret by rule.
@@ -327,7 +334,11 @@ On failure after step 5, berth rolls back (teardown, database drop if this run c
 (postgres: `createdb` succeeded; compose: `up` was attempted; `dropdb --force`, errors only warn),
 worktree remove, branch delete if berth made it and it has no commits, ports freed) and exits 3 with the failed step and the last 20 hook-output
 lines; `--keep-on-failure` keeps it as `failed` (database included, `created` as recorded) for `down`
-later. Steps 6-7 run unlocked.
+later. Untracked files setup left are removed with the worktree, but the task is kept as `failed`, as
+if `--keep-on-failure` was given, when tracked files changed (edits hidden by index flags included,
+§11), when there is a HEAD no ref has or a git operation in progress, or when git cannot check
+that. This is checked before the teardown and again right before the worktree is removed; in the
+second case the database is already dropped, which `down` accepts. Steps 6-7 run unlocked.
 
 Atomic writes: temp file in the same directory, `fsync`, `rename`. Locks: `std::fs::File::lock`
 (advisory; confirm the stable MSRV at plan time), waiting up to 30 s, then exit 3 naming the lock
@@ -335,8 +346,9 @@ holder recorded in the sidecar `<lock>.holder` (`pid=… host=… cmd=…`, writ
 taken, emptied before release; a sidecar because Windows locks are mandatory and a second handle
 cannot read the locked file). Process liveness and hostname are per OS (Windows: `tasklist`,
 `COMPUTERNAME`). A `creating` entry whose owner pid is gone is shown by `ls`
-and `doctor` as `drift: interrupted`. Running `up <task>` again removes it (`down --force`) and creates the
-task anew, once; `doctor --fix` removes it too. Locks need no cleanup: the OS frees a flock when
+and `doctor` as `drift: interrupted`. Running `up <task>` again repairs it (§11 "Repair") and creates the
+task anew, once; `doctor --fix` removes it too. Both refuse (exit 1, nothing changed) when the
+worktree has uncommitted changes: the reason names the path and `berth down --force <task>`. Locks need no cleanup: the OS frees a flock when
 the process dies, and the holder sidecar is overwritten by the next holder.
 
 ## 9. Port allocation
@@ -366,7 +378,8 @@ the process dies, and the holder sidecar is overwritten by the next holder.
 - Candidates come from the main checkout only: `git ls-files --others -z` (ignored and untracked),
   matched against `[copy].include` globs. Directories are not copied; symlinks are refused (a link
   could point anywhere); files over `max_bytes` are refused.
-- Copy byte-for-byte (temp file + rename, mode kept, never via a string); an existing target file
+- Copy byte-for-byte (a new temp file with mode 0600 that is never an existing file or link, then the source's
+  mode, then link into place; never via a string); an existing target file
   is left alone (`skipped`).
 - Output names paths and counts only. Contents and hashes never reach stdout, stderr, `--json`,
   the manifest or logs. A test injects a canary value and asserts it appears nowhere (§13).
@@ -377,7 +390,12 @@ the process dies, and the holder sidecar is overwritten by the next holder.
 
 **down**: repo lock → `state: removing`. Refuse (exit 1, nothing changed) when the worktree has
 staged or unstaged changes, or untracked files git does not ignore, unless `--force`. Copied files
-are gitignored by rule (§8.3), so they never block. Commits are safe because the branch is kept;
+are gitignored by rule (§8.3), so they never block. Commits on a branch are safe because the branch
+is kept. Also refused without `--force`: a rebase, `git am`, merge, cherry-pick, revert or bisect in
+progress, and a HEAD that no branch, tag or other shared ref contains ("keep it with git branch
+<name> <sha>"), even when the worktree directory is gone, since git still records its HEAD. With
+`--force` such a HEAD is named on stderr. A directory whose `.git` is missing is refused: git
+cannot remove it; when git cannot read a `.git` that is there, the refusal shows git's error. All of this is checked again after teardown (exit 3, the entry stays `removing`).
 `--delete-branch` deletes it only if it is merged into `base` (else refused, exit 1). "Merged"
 means the branch is an ancestor of `base`, or, with git >= 2.38, `git merge-tree --write-tree
 <base> <branch>` succeeds and yields base's own tree, i.e. every change of the branch is already
@@ -386,18 +404,32 @@ the object store (harmless; `git gc` prunes them), so the `gc` scan takes no loc
 berth state but is not strictly write-free. berth never fetches: it compares with the local `base`, so
 `git pull` first; with older git only the ancestor test applies. Then
 teardown hook, the database drop (below), `git worktree remove` (`--force` passed through only with berth's `--force`),
-`git worktree prune`, release ports, drop the manifest entry.
-`down` refuses (exit 1) while a live process is still creating the task, and `--delete-branch`
-resolves `[worktree].base` at that moment. An owner on another host cannot be verified and counts
-as live; there the refusal (and `doctor`'s "cannot verify" item) names `berth down --force <task>`,
-and `--force` skips this refusal. A live owner pid on this host refuses even with `--force` (it
-may be a real running `up`). `down` only inspects, runs hooks in and removes a path that
+release ports, drop the manifest entry. berth never runs `git worktree prune`: it would also drop
+other worktrees whose directory is away (an unmounted disk) with their HEADs.
+`down` refuses (exit 1) while a live process is still creating or removing the task, and `--delete-branch`
+resolves `[worktree].base` at that moment. An owner on another host cannot be verified. Its
+`removing` task is taken over by a plain `down`, with every work check. Its `creating` task counts as
+live; there the refusal (and `doctor`'s "cannot verify" item) names `berth down --force <task>` with
+the work that would discard ("at risk: uncommitted changes", "no work at risk"), and `--force` skips this refusal. A live owner pid on this host refuses even with `--force` (it
+may be a real running `up` or `down`). After teardown, `down` takes the repo lock again and goes on
+only if the entry is still `removing` and its own; else it is refused and the worktree stays. `down` only inspects, runs hooks in and removes a path that
 `git worktree list` reports as a linked worktree; any other directory is left in place (item
 `skipped`). A task without an entry just frees any orphaned port block. Lines `up` added to
 `info/exclude` stay. A teardown hook may commit, so `--delete-branch` re-checks the merge state
 right before `git branch -D`; if the branch gained commits it is kept (item `skipped`). If
 `git worktree remove` fails without `--force` (e.g. the hook left untracked files), `down` exits 3
-with a message that says to pass `--force`; the entry stays `removing`.
+with a message that says to pass `--force`; the entry stays `removing`. A worktree locked with `git
+worktree lock` stays, even with `--force`: the message names `git worktree unlock <path>`. The lock
+git itself sets while it adds a worktree (reason `initializing`, left by a kill) is cleared by `--force`.
+Submodule clones live in the worktree's git dir and go with it. So `down` also refuses, before
+teardown, when a submodule (nested ones too) is dirty, has an operation in progress, holds files
+without being initialised, or its clone (checked out or not) has a commit in HEAD, a branch, a tag
+or the stash that the remote may not have. The remote has what a remote-tracking branch or the
+submodule commit recorded in the task's `base` commit contains (nested: recorded in that one). A
+tag counts too, unless it is as `git clone` wrote it (in `packed-refs`) and the reflog of HEAD,
+complete since the clone, never was on one of its commits. The rollback of a failed `up` checks
+the clones for such commits too and keeps the worktree as `failed`. git refuses every worktree with initialised submodules, so
+once they pass, berth gives git `--force` for them.
 The database is dropped from the recorded `db` entry (config edits after `up` change nothing),
 after teardown and before the worktree goes, with the worktree as cwd (the main checkout if it is
 gone): postgres runs `dropdb --if-exists` only when `created` is true (else item `skipped`),
@@ -407,6 +439,17 @@ nothing (the file lives in the worktree). A failed drop exits 3 and keeps the en
 and, if the drop still fails, warns and continues (item `db <name> drift`, "not dropped (ignored
 by --force)").
 
+**Repair** (`up` on an interrupted task, `doctor --fix`) is `down` that ignores a failed teardown
+or database drop, but not work: everything plain `down` refuses for the sake of work is refused
+here too, and git gets `--force` only for checked submodules (above). Under the repo lock it first checks that the entry is still broken; if another berth
+repaired it meanwhile it is refused. It is also refused when the worktree root itself is missing (an
+unmounted disk?) and the task is `ready` or git still lists its worktree; plain `berth down <task>`
+drops it. For this `down` removes the empty root only with the last task in it. Only the user's own `--force` deletes work.
+"Uncommitted" ignores `status.showUntrackedFiles` and `diff.ignoreSubmodules`, includes edits to
+files marked skip-worktree or assume-unchanged (compared with the index by content; a missing one,
+as in a sparse checkout, is no edit), and is checked again after teardown. `ls` shows such a
+worktree as dirty.
+
 **gc** `[--dry-run] [--delete-branch]`: removes finished tasks, each exactly as `berth down <task>`
 (same locks, refusals, teardown and database drop; never `--force`; `--delete-branch` is passed
 through and the branch is merged by definition). The scan takes no lock. A task is removed only
@@ -415,7 +458,8 @@ one commit beyond the recorded `base` (a fresh task is never "merged"), the bran
 the resolved `[worktree].base` (the "merged" rule of `down`, so squash merges count only with git
 >= 2.38; `git pull` first, berth never fetches) and the worktree is clean. Every other entry is
 item `worktree <task> skipped` with `kept: state <s>`, `worktree missing`, `branch missing`, `no
-commits yet`, `not merged into <base>` or `uncommitted changes`. `--dry-run` reports `ok` "would
+commits yet`, `not merged into <base>`, `uncommitted changes`, `<operation> in progress` or `HEAD
+<sha> is on no branch or tag`. `--dry-run` reports `ok` "would
 remove" and changes nothing. No entries: item `gc repo ok` "nothing to collect". The report's
 `worktrees` lists the entries removed (or that would be). Exit 0; 1 if a `down` refused (its
 refusal items are included); 3 if a `down` failed (an `error <task>` item; the other tasks still
@@ -434,9 +478,9 @@ manifest path ignored; worktree root not inside a tracked directory; stale regis
 reserved ports re-probed; `creating` entries with dead owners. Exit 1 on any drift, 3 on errors.
 Lock-free and file-free like `ls`, unless `--fix`: then it first repairs what a crash leaves (a
 `creating` entry with a dead owner, a `removing` entry, a `ready` entry whose directory is gone: each
-`down --force`; stale registry blocks of any repo: removed under the user lock), reports each as a
+repaired as below; stale registry blocks of any repo: removed under the user lock), reports each as a
 `remove` item; a live same-host owner is in progress (`down` records itself as owner of a `removing`
-entry), and an owner on another host is never removed (drift: `berth down --force <task>`), and re-checks; exit 1 only for drift it could not fix. A removal that fails (a locked worktree, say) is that task's `drift` item with git's reason, not an abort: the other repairs still run. Without `--fix` it writes nothing. Manifest, exclude, port and owner checks run only when
+entry), and an owner on another host is never removed (drift: `berth down <task>` for `removing`, `berth down --force <task>` and the work at risk for `creating`), and re-checks; exit 1 only for drift it could not fix. A removal that fails (a locked worktree, say) is that task's `drift` item with git's reason, not an abort: the other repairs still run. Without `--fix` it writes nothing. Manifest, exclude, port and owner checks run only when
 `.agents/worktrees.json` exists. A listening port is drift only when its task is not `ready` or
 its worktree directory is gone.
 With `[db]`: `db tools` is `drift` when `createdb`/`dropdb` (postgres) or `docker` (compose) is
@@ -517,7 +561,7 @@ src/config.rs               berth.toml (deny unknown fields), defaults, .worktre
 src/manifest.rs registry.rs .agents/worktrees.json; per-user ports.json; atomic writes
 src/lock.rs ports.rs        repo/user locks with owner record; slot hash, block search, bind probe
 src/git.rs copy.rs hooks.rs git CLI wrapper; allow-list copy; setup/teardown runner with timeout
-src/env.rs  src/ops/        placeholders and formats; up down ls env doctor
+src/env.rs  src/ops/        placeholders and formats; up down ls env gc doctor hook completions
 tests/                      cli_*.rs, concurrency.rs, secrets.rs, common/mod.rs, snapshots/
 ```
 
@@ -526,7 +570,7 @@ tests/                      cli_*.rs, concurrency.rs, secrets.rs, common/mod.rs,
 All fetching-free; versions are **not** stated here and are pinned exactly in the M1 plan after
 `cargo search`/crates.io checks, dated in `docs/PROGRESS.md`:
 
-- `clap` (derive) — CLI. `serde`, `serde_json` — manifest and `--json`. `toml` — config with
+- `clap` (derive) — CLI. `clap_complete` — `berth completions`. `serde`, `serde_json` — manifest and `--json`. `toml` — config with
   `deny_unknown_fields`. `thiserror` — error enum. `globset` not used: git matches the copy patterns via
   `ls-files --exclude`/`--exclude-from`. `wait-timeout` not used: std `try_wait` loop for hook timeouts.
 - Dev: `tempfile`, `assert_cmd`, `predicates`, `insta` (json, yaml features as needed).

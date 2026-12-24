@@ -6,7 +6,7 @@
 
 use super::GrantArgs;
 use super::check::{item, read_regular};
-use super::sync::{commit_hint, owner_only, replace, report, sync_after_write};
+use super::sync::{commit_hint, owner_only, replace, report, sh, sync_after_write};
 use crate::auth::github_token;
 use crate::error::HoistError;
 use crate::http::{Http, Service};
@@ -90,7 +90,19 @@ pub fn secrets_grant(dir: &Path, a: &GrantArgs, verbose: bool) -> Result<Report,
     let http = Http::new(Service::Github, github_token()?).verbose(verbose);
     let (repo, env) = (a.repo, a.env);
     refuse_free_private(&http, repo, a.allow_unknown_plan)?;
-    let (secret, held) = store_key(&http, repo, env, key.as_ref(), a.replace)?;
+    // `--replace` even on a first grant: after an unclear write the environment may hold a key.
+    let mut rerun = format!(
+        "hoist -C {} secrets grant {repo} --env {env}",
+        sh(&dir.display().to_string())
+    );
+    if let Some(name) = a.name {
+        rerun.push_str(&format!(" --name {name}"));
+    }
+    if a.allow_unknown_plan {
+        rerun.push_str(" --allow-unknown-plan");
+    }
+    rerun.push_str(" --replace");
+    let (secret, held) = store_key(&http, repo, env, key.as_ref(), a.replace, &rerun)?;
     let mut items = vec![secret];
     // Built before the write: the other secrets repos must hear of a replaced key either way.
     let regrant = (a.replace && held).then(|| regrant_step(&name, repo, env, &public));
@@ -131,12 +143,14 @@ pub fn secrets_grant(dir: &Path, a: &GrantArgs, verbose: bool) -> Result<Report,
 /// GitHub for a new key in `repo`'s environment `env` (spec §15.8.2): only its own ref may
 /// deploy there; then the sealed key goes in (over a held one only with `replace`), or, with no
 /// key (`--public`), the environment must already hold one. The item and whether it held one.
+/// After a write that may have landed the error names the new public key and `rerun`.
 pub(super) fn store_key(
     http: &Http,
     repo: &str,
     env: &str,
     key: Option<&agekey::AgeKey>,
     replace: bool,
+    rerun: &str,
 ) -> Result<(Item, bool), HoistError> {
     let usage = |msg: String| Err(HoistError::Usage(format!("secrets: {msg}")));
     let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
@@ -166,7 +180,17 @@ pub(super) fn store_key(
             ));
         }
         (Some(k), held) => {
-            put_env_secret(http, (owner, name), env, "SOPS_AGE_KEY", &k.private)?;
+            put_env_secret(http, (owner, name), env, "SOPS_AGE_KEY", &k.private).map_err(|e| {
+                if !e.may_be_stored() {
+                    return HoistError::from(e);
+                }
+                HoistError::Network(format!(
+                    "{e}. Environment {env} of {repo} may hold the new SOPS_AGE_KEY (public key \
+                     {}) in place of any older one; access.toml is unchanged, so its runs may \
+                     fail to decrypt. Run `{rerun}`: it seals a fresh key and finishes",
+                    k.public
+                ))
+            })?;
             let action = [Action::Create, Action::Update][usize::from(held)];
             let why = "a new age key, sealed";
             item("environment-secret", &target, action, why, repo)

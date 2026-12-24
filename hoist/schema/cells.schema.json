@@ -27,6 +27,7 @@
         "health_contains": { "type": "string", "description": "Body must contain this ({digest}, {cell} replaced); absent: any 2xx." },
         "health_timeout_secs": { "type": "integer", "minimum": 1 },
         "health_interval_secs": { "type": "integer", "minimum": 1 },
+        "command_timeout_secs": { "type": "integer", "minimum": 1, "description": "Deadline of one deploy, rollback or current command; default 900." },
         "fly": {
           "type": "object",
           "additionalProperties": false,

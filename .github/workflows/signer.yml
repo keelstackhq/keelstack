@@ -59,7 +59,7 @@ jobs:
       actions: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A dispatch runs on the default branch: github.sha is its head, never a PR's.
           ref: ${{ github.sha }}
@@ -68,7 +68,7 @@ jobs:
       # commit or the default branch, so the binary comes from reviewed code, never from the PR head.
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.97"
+          toolchain: "1.100"
       # No rust-cache here: this job holds a secret, and a cache another job could write must not
       # reach what it builds or runs.
       # No pinned-release fallback yet: no monorepo release exists, and the old keelstackhq/bosun
@@ -86,7 +86,7 @@ jobs:
         id: app
         # bosun fails closed without the token (nothing posted, `sign` does not run).
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.BOSUN_APP_CLIENT_ID }}
           private-key: ${{ secrets.BOSUN_APP_KEY }}
@@ -113,7 +113,7 @@ jobs:
       issues: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A dispatch runs on the default branch: github.sha is its head, never a PR's.
           ref: ${{ github.sha }}
@@ -122,7 +122,7 @@ jobs:
       # commit or the default branch, so the binary comes from reviewed code, never from the PR head.
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.97"
+          toolchain: "1.100"
       # No rust-cache here: this job holds a secret, and a cache another job could write must not
       # reach what it builds or runs.
       # No pinned-release fallback yet: no monorepo release exists, and the old keelstackhq/bosun
@@ -169,7 +169,7 @@ jobs:
       pull-requests: write
       statuses: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # A dispatch runs on the default branch: github.sha is its head, never a PR's.
           ref: ${{ github.sha }}
@@ -178,7 +178,7 @@ jobs:
       # commit or the default branch, so the binary comes from reviewed code, never from the PR head.
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.97"
+          toolchain: "1.100"
       # No rust-cache here: this job holds a secret, and a cache another job could write must not
       # reach what it builds or runs.
       # No pinned-release fallback yet: no monorepo release exists, and the old keelstackhq/bosun
@@ -196,7 +196,7 @@ jobs:
         id: app
         # A missing or broken key never stops the gate: bosun falls back per [checks] mode.
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.BOSUN_APP_CLIENT_ID }}
           private-key: ${{ secrets.BOSUN_APP_KEY }}

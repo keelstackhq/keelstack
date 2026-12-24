@@ -158,10 +158,55 @@ pub fn sleep_interruptible(d: Duration) {
 /// already buffered, so only a grandchild that keeps the pipes open can make it wait this long.
 pub const PIPE_GRACE: Duration = Duration::from_secs(10);
 
+/// The timeout of a call that sets none, so a hung tool never hangs keel. No [`Runner`] call is
+/// interactive (the PAT prompt and `keel owner` do not go through it).
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
+
+/// The longer default for calls that run the user's own hooks or download packages.
+pub const LONG_TIMEOUT: Duration = Duration::from_secs(3600);
+
+/// `KEEL_TOOL_TIMEOUT_SECS`: a positive number of seconds.
+pub fn parse_timeout_secs(v: Option<&str>) -> Option<u64> {
+    v.and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|n| *n > 0)
+}
+
+/// The timeout of a call that sets none: `env` (`KEEL_TOOL_TIMEOUT_SECS`) when valid, else
+/// [`LONG_TIMEOUT`] for `git push`, `git commit` and `npm install`, else [`DEFAULT_TIMEOUT`].
+fn default_timeout(cmd: &Cmd, env: Option<&str>) -> Duration {
+    if let Some(secs) = parse_timeout_secs(env) {
+        return Duration::from_secs(secs);
+    }
+    let sub = cmd.args.first().map(String::as_str);
+    match (cmd.program.as_str(), sub) {
+        ("git", Some("push" | "commit")) | ("npm", Some("install")) => LONG_TIMEOUT,
+        _ => DEFAULT_TIMEOUT,
+    }
+}
+
+fn effective_timeout(cmd: &Cmd) -> Duration {
+    #[cfg(test)]
+    if cmd.timeout.is_none()
+        && let Some(t) = TEST_DEFAULT_TIMEOUT.get()
+    {
+        return t;
+    }
+    cmd.timeout.unwrap_or_else(|| {
+        let env = std::env::var("KEEL_TOOL_TIMEOUT_SECS").ok();
+        default_timeout(cmd, env.as_deref())
+    })
+}
+
 #[cfg(test)]
 thread_local! {
     /// Tests only: a shorter grace after a normal exit.
     static TEST_GRACE: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: a shorter timeout for calls that set none.
+    static TEST_DEFAULT_TIMEOUT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 /// The one deadline (from now) for reading both pipes once the child is gone.
@@ -299,8 +344,8 @@ impl Runner for SystemRunner {
         if let Some(p) = child_path(cmd) {
             c.env("PATH", p);
         }
-        // Own process group only when a timeout must stop the grandchildren too (flyctl under
-        // fly-setup.sh). Runs without a timeout stay in keel's group, so the child is never a
+        // Own process group only when an explicit timeout must stop the grandchildren too (flyctl
+        // under fly-setup.sh). Runs on the default timeout stay in keel's group, so the child is never a
         // background group (no SIGTTIN on tty reads) and Ctrl-C reaches it directly.
         #[cfg(unix)]
         let grouped = cmd.timeout.is_some();
@@ -361,7 +406,8 @@ impl Runner for SystemRunner {
                 .take()
                 .map(|p| Box::new(p) as Box<dyn Read + Send>),
         );
-        let deadline = cmd.timeout.map(|t| Instant::now() + t);
+        let timeout = effective_timeout(cmd);
+        let deadline = Instant::now() + timeout;
         let mut timed_out = false;
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut forwarded = false;
@@ -390,7 +436,7 @@ impl Runner for SystemRunner {
                 let _ = child.kill();
                 kill_at = None;
             }
-            if deadline.is_some_and(|d| Instant::now() >= d) {
+            if Instant::now() >= deadline {
                 timed_out = true;
                 #[cfg(unix)]
                 signal_child("KILL", child.id(), grouped);
@@ -421,7 +467,7 @@ impl Runner for SystemRunner {
         let (stdout, mut stderr) = (got(out_rx), got(err_rx));
         match status {
             Ok(_) if timed_out => {
-                let secs = cmd.timeout.map_or(0, |t| t.as_secs());
+                let secs = timeout.as_secs();
                 if !stderr.is_empty() && !stderr.ends_with('\n') {
                     stderr.push('\n');
                 }
@@ -703,5 +749,31 @@ mod tests {
         let out = SystemRunner.run(&c);
         assert_eq!(out.code, 4);
         assert_eq!(out.stdout, "hello");
+    }
+
+    #[test]
+    fn slow_user_steps_get_an_hour_and_the_env_overrides_every_default() {
+        let t = |p: &str, a: &[&str], env| default_timeout(&Cmd::new(p, a), env).as_secs();
+        assert_eq!(t("git", &["push", "origin", "x"], None), 3600);
+        assert_eq!(t("git", &["commit", "-m", "x"], None), 3600);
+        assert_eq!(t("npm", &["install", "-g", "x"], None), 3600);
+        assert_eq!(t("git", &["status"], None), 600);
+        assert_eq!(t("npm", &["view", "x"], None), 600);
+        assert_eq!(t("git", &["push"], Some("45")), 45);
+        assert_eq!(t("gh", &["api"], Some("7200")), 7200);
+        for bad in ["", "0", "-3", "soon"] {
+            assert_eq!(t("gh", &["api"], Some(bad)), 600, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_call_without_a_timeout_gets_the_default_one() {
+        TEST_DEFAULT_TIMEOUT.set(Some(Duration::from_secs(1)));
+        let started = Instant::now();
+        let out = SystemRunner.run(&Cmd::new("sleep", &["5"]));
+        TEST_DEFAULT_TIMEOUT.set(None);
+        assert!(started.elapsed() < Duration::from_secs(4), "{out:?}");
+        assert_eq!(out.code, 124, "{out:?}");
+        assert!(out.stderr.contains("timed out after 1 s"), "{}", out.stderr);
     }
 }

@@ -4,37 +4,37 @@ packages:
   - crates/*
 
 catalog:
-  "@astrojs/markdown-satteri": 0.4.3
-  "@astrojs/react": 7.0.1
-  "@cascivo/astro": 1.11.0
-  "@cascivo/react": 1.11.0
-  "@cascivo/themes": 1.0.3
-  "@cloudflare/workers-types": 5.20261014.1
+  "@astrojs/markdown-satteri": 0.5.0
+  "@astrojs/react": 7.1.10
+  "@cascivo/astro": 1.15.1
+  "@cascivo/react": 1.15.1
+  "@cascivo/themes": 1.2.0
+  "@cloudflare/workers-types": 5.20261217.1
   "@preact/preset-vite": 2.10.6
-  "@preact/signals-react": 3.12.0
-  "@fontsource-variable/archivo": 5.3.0
-  "@fontsource/jetbrains-mono": 5.3.0
-  "@sentry/cloudflare": 11.7.0
-  "@storybook/addon-docs": 10.6.2
-  "@storybook/preact-vite": 10.6.2
+  "@preact/signals-react": 3.13.0
+  "@fontsource-variable/archivo": 5.3.1
+  "@fontsource/jetbrains-mono": 5.3.1
+  "@sentry/cloudflare": 11.28.0
+  "@storybook/addon-docs": 10.6.11
+  "@storybook/preact-vite": 10.6.11
   "@testing-library/dom": 10.4.2
   "@testing-library/react": 16.3.3
-  "@types/node": 26.6.5
-  "@types/react": 19.3.0
+  "@types/node": 26.6.12
+  "@types/react": 19.3.4
   "@types/react-dom": 19.3.0
-  "@tauri-apps/api": 2.12.3
-  "@tauri-apps/cli": 2.12.2
-  astro: 7.3.8
+  "@tauri-apps/api": 2.13.0
+  "@tauri-apps/cli": 2.13.1
+  astro: 7.5.2
   docspack: 1.5.0
-  happy-dom: 20.14.6
-  hono: 4.13.13
+  happy-dom: 21.0.4
+  hono: 4.13.27
   preact: 10.29.8
-  react: 19.3.0
-  react-dom: 19.3.0
-  storybook: 10.6.2
-  typescript: 7.0.2
-  vite-plus: 1.1.0
-  wrangler: 4.151.0
+  react: 19.3.1
+  react-dom: 19.3.1
+  storybook: 10.6.11
+  typescript: 7.1.2
+  vite-plus: 1.11.1
+  wrangler: 4.176.0
 
 # picomatch has no patched release (<=4.0.7 is the newest and is affected): ignore only this GHSA,
 # owner-approved 2026-11-18. Remove once a patched picomatch ships.
@@ -43,14 +43,27 @@ auditConfig:
     - GHSA-fc5q-39xc-vjpf
 
 overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@1.1.0
-  # GHSA undici advisories (>=8.0.0 <8.12.2): astro > unifont pulls undici 8.11.2; 8.12.4 is the newest 8.x.
-  undici@8: 8.12.4
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
+  # GHSA domutils <=4.0.2 and css-what <8.1.0 (astro > svgo > css-select 6): css-select 7 takes the
+  # patched majors of both. Drop once svgo depends on css-select 7.
+  svgo>css-select: 7.0.0
+  svgo>css-what: 8.1.0
+  # GHSA semver <7.8.6, undici <7.30.1, ws <8.23.0 (sharp, miniflare). Drop once their parents ask
+  # for patched versions.
+  semver@7: 7.8.6
+  undici@7: 7.30.5
+  ws@8: 8.23.4
+  # Dev-only GHSAs under docspack > @modelcontextprotocol/sdk.
+  "@modelcontextprotocol/sdk@1": 1.32.3
+  "@hono/node-server@2": 2.1.13
+  hono@4: 4.13.27
+  cross-spawn@7: 7.1.2
+  zod@4: 4.6.7
 
 peerDependencyRules:
   allowedVersions:
     storybook>vite-plus: "1"
-    vite: "1"
+    vite: "8"
 
 allowBuilds:
   esbuild: true
@@ -58,26 +71,3 @@ allowBuilds:
   workerd: true
 
 minimumReleaseAge: 4320
-
-# Exact `name@version` entries (pnpm 12 accepts them): a pin younger than 3 days at render time
-# bypasses the gate only for that version, never for a later one. Published 2026-10-12..14; drop
-# each entry once its version is 3 days old (the install passes without it).
-# wrangler 4.151.0 and miniflare
-# (2026-10-14); @cloudflare/workers-types (2026-10-14); @sentry/* 11.7.0 and @sentry/conventions
-# (2026-10-12); storybook, @storybook/* 10.6.2 (2026-10-12) and @storybook/icons 2.2.0 (2026-10-14).
-minimumReleaseAgeExclude:
-  - wrangler@4.151.0
-  - miniflare@5.20261012.0-beta
-  - "@cloudflare/workers-types@5.20261014.1"
-  - "@sentry/cloudflare@11.7.0"
-  - "@sentry/core@11.7.0"
-  - "@sentry/opentelemetry@11.7.0"
-  - "@sentry/server-utils@11.7.0"
-  - "@sentry/conventions@0.27.0"
-  - storybook@10.6.2
-  - "@storybook/addon-docs@10.6.2"
-  - "@storybook/builder-vite@10.6.2"
-  - "@storybook/preact@10.6.2"
-  - "@storybook/preact-vite@10.6.2"
-  - "@storybook/react-dom-shim@10.6.2"
-  - "@storybook/icons@2.2.0"

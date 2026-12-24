@@ -272,6 +272,11 @@ pub fn run_with(
                 "`keel preflight` has its own report: call keel::preflight_gate".into(),
             ));
         }
+        Command::Completions { .. } => {
+            return Err(KeelError::Usage(
+                "`keel completions` only prints a script: call keel::cli::completions".into(),
+            ));
+        }
         Command::Owner(_) => {
             return Err(KeelError::Usage(
                 "`keel owner` runs bosun directly: call keel::run_owner".into(),
@@ -358,9 +363,7 @@ pub fn run_with(
 
 /// `KEEL_TOOL_TIMEOUT_SECS`: a positive number of seconds, else the default (600).
 fn tool_timeout_secs(v: Option<&str>) -> u64 {
-    v.and_then(|v| v.trim().parse::<u64>().ok())
-        .filter(|n| *n > 0)
-        .unwrap_or(ctx::DEFAULT_TOOL_TIMEOUT_SECS)
+    exec::parse_timeout_secs(v).unwrap_or(ctx::DEFAULT_TOOL_TIMEOUT_SECS)
 }
 
 #[cfg(test)]

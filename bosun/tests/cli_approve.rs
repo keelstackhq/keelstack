@@ -901,3 +901,15 @@ fn an_explicit_approve_is_allowed_after_a_dismissal() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(comment_posts(&fake).len(), before + 2, "comment and record");
 }
+
+#[test]
+fn list_reads_each_bases_rules_once() {
+    let fake = board();
+    let (code, v) = approve(&fake, &["--list"]);
+    assert_eq!(code, 0, "{v}");
+    assert_eq!(v["data"]["ready"].as_array().unwrap().len(), 2);
+    let reads = (fake.requests().iter())
+        .filter(|r| r.path.ends_with("/.bosun/risk.toml") && r.query.contains("main"))
+        .count();
+    assert_eq!(reads, 1, "{:?}", fake.requests());
+}

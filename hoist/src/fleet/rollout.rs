@@ -2,17 +2,22 @@
 //! failure. All side effects go through [`Host`], so tests fake subprocesses, HTTP and sleeping.
 
 use super::model::{Cell, CellsFile, DriverKind, subst};
+use std::cmp::Reverse;
 use std::path::Path;
+use std::time::Duration;
 
 pub struct Output {
     pub code: i32,
     pub stdout: String,
     pub stderr: String,
+    /// Set to the deadline when it expired and the command was killed.
+    pub timed_out: Option<Duration>,
 }
 
 /// Subprocesses (argv, never a shell), health GETs and sleeping.
 pub trait Host {
-    fn run(&self, argv: &[String], dir: &Path) -> Result<Output, String>;
+    /// Runs for at most `deadline`; on expiry the command is killed and `timed_out` set.
+    fn run(&self, argv: &[String], dir: &Path, deadline: Duration) -> Result<Output, String>;
     /// Status and body of a GET; the error is a short description.
     fn get(&self, url: &str) -> Result<(u16, String), String>;
     fn sleep(&self, secs: u64);
@@ -121,17 +126,37 @@ fn current_argv(opts: &Opts, cell: &Cell) -> Option<Vec<String>> {
     }
 }
 
-/// The image the newest `fly releases --json` entry runs.
-fn parse_fly_release(stdout: &str) -> Result<String, String> {
-    let v: serde_json::Value = serde_json::from_str(stdout)
-        .map_err(|_| "`fly releases --json` did not print JSON".to_string())?;
-    let first = v.as_array().and_then(|a| a.first()).unwrap_or(&v);
-    ["ImageRef", "image_ref", "imageRef"]
-        .iter()
-        .find_map(|k| first.get(k).and_then(|x| x.as_str()))
-        .filter(|s| !s.is_empty())
-        .map(String::from)
-        .ok_or_else(|| "no ImageRef in the newest release".to_string())
+/// The image of the newest successful release in `fly releases --json` (flyctl's `Version`,
+/// `Status`, `ImageRef`; a finished deploy is `complete`, others `running`, `failed` or
+/// `interrupted`). `Ok(None)` for an empty list: a first deploy has nothing to roll back to.
+fn parse_fly_release(stdout: &str) -> Result<Option<String>, String> {
+    let list: Vec<serde_json::Value> = serde_json::from_str(stdout)
+        .map_err(|_| "`fly releases --json` did not print a JSON list".to_string())?;
+    if list.is_empty() {
+        return Ok(None);
+    }
+    fn field<'a>(r: &'a serde_json::Value, keys: &[&str]) -> Option<&'a serde_json::Value> {
+        keys.iter().find_map(|k| r.get(k))
+    }
+    let image = |r| {
+        field(r, &["ImageRef", "image_ref", "imageRef"])
+            .and_then(|x| x.as_str())
+            .filter(|s| !s.is_empty())
+    };
+    list.iter()
+        .filter(|r| {
+            field(r, &["Status", "status"])
+                .and_then(|x| x.as_str())
+                .is_some_and(|s| {
+                    s.eq_ignore_ascii_case("complete") || s.eq_ignore_ascii_case("succeeded")
+                })
+        })
+        .filter(|r| image(r).is_some())
+        // Highest version first whatever the list order; without versions, the first listed.
+        .min_by_key(|r| Reverse(field(r, &["Version", "version"]).and_then(|x| x.as_u64())))
+        .and_then(image)
+        .map(|s| Some(s.to_string()))
+        .ok_or_else(|| "no successful release with an image to roll back to".to_string())
 }
 
 /// The previous image of a cell: `Ok(None)` when the driver has no way to ask.
@@ -139,17 +164,9 @@ fn current_image(host: &dyn Host, opts: &Opts, cell: &Cell) -> Result<Option<Str
     let Some(argv) = current_argv(opts, cell) else {
         return Ok(None);
     };
-    let out = run_logged(host, &argv, opts.dir, false)?;
+    let out = run_logged(host, cell, &argv, opts.dir, false)?;
     match cell.driver {
-        DriverKind::Fly => {
-            // An empty list is a first deploy: there is nothing to roll back to.
-            if serde_json::from_str::<serde_json::Value>(&out.stdout)
-                .is_ok_and(|v| v.as_array().is_some_and(Vec::is_empty))
-            {
-                return Ok(None);
-            }
-            parse_fly_release(&out.stdout).map(Some)
-        }
+        DriverKind::Fly => parse_fly_release(&out.stdout),
         DriverKind::Command => out
             .stdout
             .lines()
@@ -161,10 +178,22 @@ fn current_image(host: &dyn Host, opts: &Opts, cell: &Cell) -> Result<Option<Str
 }
 
 /// Run; a non-zero exit is an error. Output of deploys goes to stderr (stdout is the report).
-fn run_logged(host: &dyn Host, argv: &[String], dir: &Path, show: bool) -> Result<Output, String> {
-    let out = host.run(argv, dir)?;
+fn run_logged(
+    host: &dyn Host,
+    cell: &Cell,
+    argv: &[String],
+    dir: &Path,
+    show: bool,
+) -> Result<Output, String> {
+    let out = host.run(argv, dir, cell.command_deadline())?;
     if show {
         eprint!("{}{}", out.stdout, out.stderr);
+    }
+    if let Some(deadline) = out.timed_out {
+        return Err(format!(
+            "`{}` exceeded the deadline of {deadline:?} (command_timeout_secs) and was killed",
+            argv[0]
+        ));
     }
     if out.code != 0 {
         return Err(format!("`{}` exited {}", argv[0], out.code));
@@ -205,7 +234,7 @@ fn roll_back(host: &dyn Host, opts: &Opts, cell: &Cell, previous: Option<&str>) 
         return "not possible: no previous release (first deploy)".into();
     }
     let argv = rollback_argv(opts, cell, previous);
-    if let Err(e) = run_logged(host, &argv, opts.dir, true) {
+    if let Err(e) = run_logged(host, cell, &argv, opts.dir, true) {
         return format!("rollback failed: {e}");
     }
     let to = previous.map_or("the previous release".to_string(), |p| p.to_string());
@@ -248,7 +277,7 @@ pub fn rollout(file: &CellsFile, host: &dyn Host, opts: &Opts) -> Vec<CellResult
                 continue;
             }
         };
-        let deployed = run_logged(host, &deploy_argv(file, opts, cell), opts.dir, true)
+        let deployed = run_logged(host, cell, &deploy_argv(file, opts, cell), opts.dir, true)
             .map_err(|e| format!("deploy failed: {e}"))
             .and_then(|_| {
                 gate(host, cell, opts.digest, true).map_err(|e| format!("health gate: {e}"))
@@ -343,16 +372,22 @@ current = ["cur", "{cell}"]
         /// Health bodies by URL (default `ok`).
         bodies: HashMap<&'static str, String>,
         slept: RefCell<u64>,
+        deadlines: RefCell<Vec<Duration>>,
+        /// What `fly releases` prints (default: one complete release, `old`).
+        releases: Option<&'static str>,
     }
 
     impl Host for Fake {
-        fn run(&self, argv: &[String], _: &Path) -> Result<Output, String> {
+        fn run(&self, argv: &[String], _: &Path, t: Duration) -> Result<Output, String> {
+            self.deadlines.borrow_mut().push(t);
             let line = argv.join(" ");
             self.log.borrow_mut().push(line.clone());
             let (code, stdout) = if argv[1] == "releases" {
                 (
                     0,
-                    r#"[{"ImageRef":"registry.example/app@sha256:old"}]"#.to_string(),
+                    self.releases
+                        .unwrap_or(r#"[{"Version":1,"Status":"complete","ImageRef":"registry.example/app@sha256:old"}]"#)
+                        .to_string(),
                 )
             } else if argv[0] == "cur" {
                 (0, format!("registry.example/app@old-{}\n", argv[1]))
@@ -365,6 +400,7 @@ current = ["cur", "{cell}"]
                 code,
                 stdout,
                 stderr: String::new(),
+                timed_out: None,
             })
         }
         fn get(&self, url: &str) -> Result<(u16, String), String> {
@@ -524,15 +560,16 @@ current = ["cur", "{cell}"]
         // A `fly releases` answer without an image.
         struct NoImage(Fake);
         impl Host for NoImage {
-            fn run(&self, a: &[String], d: &Path) -> Result<Output, String> {
+            fn run(&self, a: &[String], d: &Path, t: Duration) -> Result<Output, String> {
                 if a[1] == "releases" {
                     return Ok(Output {
                         code: 0,
                         stdout: "[{}]".into(),
                         stderr: String::new(),
+                        timed_out: None,
                     });
                 }
-                self.0.run(a, d)
+                self.0.run(a, d, t)
             }
             fn get(&self, u: &str) -> Result<(u16, String), String> {
                 self.0.get(u)
@@ -563,23 +600,25 @@ current = ["cur", "{cell}"]
     fn empty_release_list_deploys_and_reports_no_rollback() {
         struct First(Fake);
         impl Host for First {
-            fn run(&self, a: &[String], d: &Path) -> Result<Output, String> {
+            fn run(&self, a: &[String], d: &Path, t: Duration) -> Result<Output, String> {
                 if a[1] == "releases" {
                     return Ok(Output {
                         code: 0,
                         stdout: "[]".into(),
                         stderr: String::new(),
+                        timed_out: None,
                     });
                 }
                 if a[1] == "deploy" {
-                    self.0.run(a, d)?;
+                    self.0.run(a, d, t)?;
                     return Ok(Output {
                         code: 1,
                         stdout: String::new(),
                         stderr: String::new(),
+                        timed_out: None,
                     });
                 }
-                self.0.run(a, d)
+                self.0.run(a, d, t)
             }
             fn get(&self, u: &str) -> Result<(u16, String), String> {
                 self.0.get(u)
@@ -604,6 +643,133 @@ current = ["cur", "{cell}"]
         assert!(
             matches!(&r[0].state, State::Failed { reason, rollback } if reason.contains("deploy failed") && rollback.contains("not possible"))
         );
+    }
+
+    fn releases(json: &'static str) -> Fake {
+        Fake {
+            releases: Some(json),
+            sick: vec!["http://h/stage"],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn rollback_image_is_the_newest_successful_release() {
+        // Newest (v4) failed, v3 is still running; listed out of order on purpose.
+        let f = releases(
+            r#"[{"Version":2,"Status":"complete","ImageRef":"reg/app:v2"},
+                {"Version":4,"Status":"failed","ImageRef":"reg/app:v4"},
+                {"Version":5,"Status":"running","ImageRef":"reg/app:v5"},
+                {"Version":3,"Status":"complete","ImageRef":"reg/app:v3"}]"#,
+        );
+        go(&f, false);
+        let d = deploys(&f);
+        assert!(d[1].contains("--image reg/app:v3 "), "{d:?}");
+    }
+
+    #[test]
+    fn no_successful_release_deploys_nothing() {
+        let f = releases(
+            r#"[{"Version":2,"Status":"failed","ImageRef":"reg/app:v2"},
+                {"Version":1,"Status":"interrupted","ImageRef":"reg/app:v1"}]"#,
+        );
+        let r = go(&f, false);
+        assert!(
+            matches!(&r[0].state, State::Failed { reason, .. }
+                if reason.contains("nothing deployed") && reason.contains("successful release")),
+            "{r:?}"
+        );
+        assert!(deploys(&f).is_empty());
+    }
+
+    #[test]
+    fn every_command_gets_the_cells_deadline() {
+        let f = Fake {
+            bad_deploy: Some("a"),
+            ..Default::default()
+        };
+        let toml = r#"
+version = 1
+[[cell]]
+name = "a"
+wave = "trial"
+driver = "command"
+health_url = "http://h/a"
+command_timeout_secs = 42
+[cell.command]
+deploy = ["dep", "{cell}"]
+rollback = ["rb", "{cell}"]
+current = ["cur", "{cell}"]
+"#;
+        let file = CellsFile::parse(toml, "cells.toml").unwrap();
+        let opts = Opts {
+            digest: D,
+            rollback_wave: false,
+            dir: Path::new("."),
+            fly: "fly",
+        };
+        rollout(&file, &f, &opts);
+        assert_eq!(*f.deadlines.borrow(), [Duration::from_secs(42); 3]);
+    }
+
+    #[test]
+    fn command_timeout_defaults_to_15_minutes_and_rejects_0() {
+        let file = CellsFile::parse(CELLS, "cells.toml").unwrap();
+        assert_eq!(file.cells[0].command_deadline(), Duration::from_secs(900));
+        let zero = CELLS.replacen(
+            "wave = \"trial\"",
+            "wave = \"trial\"\ncommand_timeout_secs = 0",
+            1,
+        );
+        let e = CellsFile::parse(&zero, "cells.toml").unwrap_err();
+        assert!(format!("{e:?}").contains("command_timeout_secs"), "{e:?}");
+    }
+
+    /// The real host, with a sub-second deadline instead of the cell's.
+    #[cfg(unix)]
+    struct Quick(crate::fleet::run::SystemHost);
+    #[cfg(unix)]
+    impl Host for Quick {
+        fn run(&self, a: &[String], d: &Path, _: Duration) -> Result<Output, String> {
+            self.0.run(a, d, Duration::from_millis(200))
+        }
+        fn get(&self, _: &str) -> Result<(u16, String), String> {
+            Ok((200, "ok".into()))
+        }
+        fn sleep(&self, _: u64) {}
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_hung_deploy_hits_the_deadline_and_is_rolled_back() {
+        let toml = r#"
+version = 1
+[[cell]]
+name = "a"
+wave = "trial"
+driver = "command"
+health_url = "http://h/a"
+[cell.command]
+deploy = ["sh", "-c", "sleep 5 & wait"]
+rollback = ["true"]
+"#;
+        let file = CellsFile::parse(toml, "cells.toml").unwrap();
+        let opts = Opts {
+            digest: D,
+            rollback_wave: false,
+            dir: Path::new("."),
+            fly: "fly",
+        };
+        let started = std::time::Instant::now();
+        let r = rollout(&file, &Quick(crate::fleet::run::SystemHost), &opts);
+        assert!(started.elapsed() < Duration::from_secs(4));
+        match &r[0].state {
+            State::Failed { reason, rollback } => {
+                assert!(reason.contains("deadline of 200ms"), "{reason}");
+                assert!(rollback.starts_with("rolled back"), "{rollback}");
+            }
+            s => panic!("{s:?}"),
+        }
     }
 
     #[test]

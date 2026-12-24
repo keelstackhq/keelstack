@@ -18,9 +18,9 @@ checks decide whether GitHub may merge. This page was last checked line by line 
 | `review-verdict` | `bosun verdict post`, or the `verdict` workflow (a commit status) | the verdict requests changes, has confidence below 0.85, or escalates                      |
 | `main-open`      | the `main-open` workflow                                          | main is red and the pull request is not a mainfix                                          |
 
-`bosun pr --auto-merge` turns on auto-merge only when all of them are green. It reads the list
-from `BOSUN_REQUIRED_CHECKS` (comma-separated, replaces all), else the four defaults plus any extra
-entries in `hoist.toml` `[github] required_checks` on the default branch. `hoist apply` makes the
+`bosun pr --auto-merge` turns on auto-merge only when all of them are green. The list
+is the four defaults plus any extra entries in `hoist.toml` `[github] required_checks` on the
+default branch and in `BOSUN_REQUIRED_CHECKS` (comma-separated); neither can drop a default. `hoist apply` makes the
 same list required on the default branch.
 
 By default `risk-check`, `review-verdict` and `main-open` are commit statuses, which any workflow
