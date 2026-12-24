@@ -326,11 +326,11 @@ impl Drift {
     fn choices(&self) -> String {
         match (&self.channel, self.path.contains('#')) {
             (Some(c), true) => format!(
-                "revert your edit between the splice markers of {h} (`git diff <base> -- {h}` shows it); `splice update --channel {c} --force` rewrites a block only when the channel has a newer version; to keep different text, change the channel's source",
+                "revert your edit between the splice markers of {h} (`git diff <base> -- {h}` shows it); when the channel has a newer version, `splice update --channel {c} --force` takes its text: then commit {h} and `.splice/channels/{c}.toml` (on a current channel `--force` rewrites no block); to keep different text, change the channel's source",
                 h = self.path.split('#').next().unwrap_or("")
             ),
             (Some(c), false) => format!(
-                "keep local: `splice update --channel {c} --exclude {p}` (replaces that channel's stored filters; keep the ones in .splice/channels/{c}.toml); take template: `splice update --channel {c} --force`",
+                "keep local: `splice update --channel {c} --exclude {p}` (replaces that channel's stored filters; keep the ones in .splice/channels/{c}.toml); take template: `splice update --channel {c} --force`, then commit {p} and `.splice/channels/{c}.toml`",
                 p = self.path
             ),
             (None, _) => "keep local: move the local notes into the seed file the template provides (e.g. `<target>/CLAUDE.md`), then `splice update --force`; take template: `splice update --force`".into(),
@@ -1463,6 +1463,21 @@ impl Mig<'_> {
         o.stdout.trim().parse().unwrap_or(0)
     }
 
+    /// The PR base: the migration base when it is a branch of `origin`; a tag or a sha (`--base`)
+    /// is not one, so the default branch.
+    fn pr_base(&self) -> Result<String, String> {
+        let name = ["refs/remotes/origin/", "refs/heads/", "origin/"]
+            .iter()
+            .find_map(|p| self.base.strip_prefix(p))
+            .unwrap_or(&self.base);
+        let o = self.git(&["ls-remote", "origin", &format!("refs/heads/{name}")]);
+        if o.code == 0 && !o.stdout.trim().is_empty() {
+            return Ok(name.to_string());
+        }
+        origin_default(&|a| self.git(a))
+            .ok_or_else(|| "cannot find the default branch of `origin` for the PR".to_string())
+    }
+
     fn s_pr(&mut self) -> Res {
         if !self.args.pr {
             if self.args.branch.is_some() {
@@ -1473,11 +1488,7 @@ impl Mig<'_> {
         }
         let title = format!("chore: migrate to keelstack v{}", self.target);
         let body = self.pr_body();
-        let base = self
-            .base
-            .strip_prefix("origin/")
-            .unwrap_or(&self.base)
-            .to_string();
+        let base = self.pr_base()?;
         let pr = ensure_pr(
             self.r,
             &self.dir,

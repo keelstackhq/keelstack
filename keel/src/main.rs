@@ -3,6 +3,7 @@
 use clap::Parser;
 use clap::error::ErrorKind;
 use keel::{Cli, render_json, render_json_error, render_json_info, render_text};
+use std::io::Write;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -44,6 +45,16 @@ fn main() -> ExitCode {
     };
     let json = cli.json;
     let command = cli.command.name();
+    if let keel::Command::Completions { shell } = cli.command {
+        let script = keel::cli::completions(shell);
+        if json {
+            println!("{}", render_json_info(command, "text", &script));
+        } else {
+            // A closed pipe (`| head`) is not an error.
+            let _ = std::io::stdout().write_all(script.as_bytes());
+        }
+        return ExitCode::from(0);
+    }
     if matches!(cli.command, keel::Command::Owner(_)) {
         return match keel::run_owner(&cli) {
             Ok(code) => ExitCode::from(code.clamp(0, 255) as u8),
@@ -172,8 +183,16 @@ fn command_name(args: &[String]) -> String {
         } else if a == "--" {
             break;
         } else if !a.starts_with('-') {
-            return if ["up", "plan", "doctor", "migrate", "preflight", "owner"]
-                .contains(&a.as_str())
+            return if [
+                "up",
+                "plan",
+                "doctor",
+                "migrate",
+                "preflight",
+                "owner",
+                "completions",
+            ]
+            .contains(&a.as_str())
             {
                 a.clone()
             } else {

@@ -2006,6 +2006,7 @@ dependencies = [
  "assert_cmd",
  "base64",
  "clap",
+ "clap_complete",
  "predicates",
  "rpassword",
  "serde",

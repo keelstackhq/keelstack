@@ -1,4 +1,4 @@
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use std::path::PathBuf;
 
 #[derive(Debug, Parser)]
@@ -38,6 +38,11 @@ pub enum Command {
     Preflight,
     /// The owner's one command: runs `bosun owner setup` (gate App, signer, PR A approval).
     Owner(OwnerArgs),
+    /// Print the shell completion script to stdout.
+    Completions {
+        /// The shell to complete for.
+        shell: clap_complete::Shell,
+    },
 }
 
 #[derive(Debug, Clone, Default, Args)]
@@ -146,6 +151,14 @@ impl Command {
             Command::Migrate(_) => "migrate",
             Command::Preflight => "preflight",
             Command::Owner(_) => "owner",
+            Command::Completions { .. } => "completions",
         }
     }
+}
+
+/// The completion script of `shell`.
+pub fn completions(shell: clap_complete::Shell) -> String {
+    let mut out = Vec::new();
+    clap_complete::generate(shell, &mut Cli::command(), "keel", &mut out);
+    String::from_utf8_lossy(&out).into_owned()
 }

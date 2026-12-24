@@ -27,10 +27,10 @@ case "$name $*" in
     echo '{"id":1,"app_slug":"claude","repository_selection":"all"}'
     [ "$KEEL_SCENARIO" = fresh ] || echo '{"id":2,"app_slug":"renovate","repository_selection":"all"}';;
   "gh api repos/owner/name/environments/production/secrets/"*)
-    [ "$KEEL_SCENARIO" = done ] || [ -f "$KEEL_LOG/fly_setup" ] || exit 1;;
+    [ "$KEEL_SCENARIO" = done ] || [ -f "$KEEL_LOG/fly_setup" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; };;
   "gh api repos/owner/name/environments/"*)
     [ "$KEEL_SCENARIO" = deploy ] && exit 0;
-    [ "$KEEL_SCENARIO" = done ] || [ -f "$KEEL_LOG/secret_set" ] || exit 1;;
+    [ "$KEEL_SCENARIO" = done ] || [ -f "$KEEL_LOG/secret_set" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; };;
   "gh api repos/owner/name")
     if [ "$KEEL_SCENARIO" = freeprivate ]; then
       echo '{"default_branch":"main","full_name":"owner/name","private":true,"owner":{"login":"owner","type":"Organization"},"permissions":{"admin":true}}'
@@ -59,7 +59,7 @@ case "$name $*" in
     env '{"items":[],"missing":0}';;
   "fly auth whoami"*) echo '{"email":"a@b.c"}';;
   "fly status"*|"fly certs show"*)
-    [ "$KEEL_SCENARIO" = done ] || [ -f "$KEEL_LOG/fly_setup" ] || exit 1
+    [ "$KEEL_SCENARIO" = done ] || [ -f "$KEEL_LOG/fly_setup" ] || { echo "Error: app not found" >&2; exit 1; }
     echo '{}';;
   "fly ips list"*) echo '[{"Address":"1.2.3.4","Type":"v4"},{"Address":"2a09::1","Type":"v6"}]';;
   "gh run list"*) echo '[{"status":"completed","conclusion":"success","url":"https://github.com/owner/name/actions/runs/1","headSha":"c0ffee1"}]';;
@@ -627,9 +627,10 @@ fn signal_during_token_read(sig: &str, want: i32) {
         .stdout(Stdio::null())
         .stderr(Stdio::null());
     let mut keel = c.spawn().unwrap();
-    // The token step's check calls the secrets API; the stdin read follows at once.
+    // `--token-stdin` stores without a lookup first: wait for the step before (settings), then the
+    // stdin read follows at once.
     let t = std::time::Instant::now();
-    while !env.read("calls.log").contains("/secrets/") {
+    while !env.read("calls.log").contains("hoist --json check") {
         assert!(
             t.elapsed() < std::time::Duration::from_secs(10),
             "token step never reached"

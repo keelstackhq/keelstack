@@ -34,7 +34,11 @@ impl TmpDir {
             std::process::id(),
             N.fetch_add(1, Ordering::Relaxed)
         ));
-        std::fs::create_dir_all(&p)?;
+        // Private and non-recursive: an existing path (someone else's) is an error.
+        let mut b = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        std::os::unix::fs::DirBuilderExt::mode(&mut b, 0o700);
+        b.create(&p)?;
         Ok(TmpDir(p))
     }
 }
@@ -315,5 +319,14 @@ mod tests {
         assert_eq!(npm_platform("linux_x64"), "linux-x64");
         assert_eq!(npm_platform("darwin_arm64"), "darwin-arm64");
         assert_eq!(npm_platform("win32_x64"), "win32-x64");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_temp_dir_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let t = TmpDir::new("mode").unwrap();
+        let mode = std::fs::metadata(t.path()).unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o700);
     }
 }

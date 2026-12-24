@@ -68,3 +68,33 @@ fn plain_help_is_text() {
         .code(0)
         .stdout(predicates::str::starts_with("Bootstrap"));
 }
+
+#[test]
+fn completions_print_a_script_for_each_shell() {
+    for (shell, marker) in [
+        ("bash", "complete -F"),
+        ("zsh", "#compdef keel"),
+        ("fish", "complete -c keel"),
+    ] {
+        keel()
+            .args(["completions", shell])
+            .assert()
+            .code(0)
+            .stdout(predicates::str::contains(marker))
+            .stdout(predicates::str::contains("migrate"));
+    }
+    keel().args(["completions", "nosh"]).assert().code(2);
+}
+
+#[test]
+fn completions_with_json_is_one_object() {
+    let out = keel()
+        .args(["--json", "completions", "bash"])
+        .assert()
+        .code(0);
+    let stdout = String::from_utf8(out.get_output().stdout.clone()).unwrap();
+    let v: serde_json::Value = serde_json::from_str(stdout.trim()).unwrap();
+    assert_eq!(v["command"], "completions");
+    assert_eq!(v["ok"], true);
+    assert!(v["text"].as_str().unwrap().contains("complete -F"));
+}
