@@ -83,8 +83,9 @@ fn sh_command() -> Result<Command, SpliceError> {
 }
 
 /// Whether an environment variable looks like a credential. The name is ASCII-uppercased and
-/// split on `_` (empty segments ignored). It matches when the last segment is `TOKEN`, `PAT`,
-/// `SECRET`, `PASSWORD`, `PASSWD`, `KEY`, `APIKEY` or `CREDENTIALS` (`GH_TOKEN`, `MY_PAT`, `DB_PASSWORD`, `SOPS_AGE_KEY`), when an
+/// split on `_` (empty segments ignored). It matches when the last segment is `TOKEN`, `PAT`, `SECRET`, `PASSWORD`, `PASSWD`, `PASSPHRASE`, `KEY`, `APIKEY`, `CREDENTIALS` or `DSN`
+/// (`GH_TOKEN`, `MY_PAT`, `DB_PASSWORD`, `SOPS_AGE_KEY`), when it ends in `_TOKENS`, `KEY_B64`
+/// or `DATABASE_URL`, when an
 /// earlier segment is `TOKEN` or `SECRET` (`ACTIONS_ID_TOKEN_REQUEST_URL`), or when it starts
 /// with `NPM_CONFIG_` and contains `_AUTH` (`npm_config_//registry.npmjs.org/:_authToken`).
 /// `AWS_ACCESS_KEY_ID` (last segment `ID`) and `SSH_AUTH_SOCK` are kept. Non-UTF-8 names are
@@ -97,8 +98,20 @@ fn is_secret_var(name: &OsStr) -> bool {
     };
     matches!(
         *last,
-        "TOKEN" | "PAT" | "SECRET" | "PASSWORD" | "PASSWD" | "KEY" | "APIKEY" | "CREDENTIALS"
-    ) || rest.iter().any(|s| matches!(*s, "TOKEN" | "SECRET"))
+        "TOKEN"
+            | "PAT"
+            | "SECRET"
+            | "PASSWORD"
+            | "PASSWD"
+            | "PASSPHRASE"
+            | "KEY"
+            | "APIKEY"
+            | "CREDENTIALS"
+            | "DSN"
+    ) || (*last == "TOKENS" && !rest.is_empty())
+        || segs.ends_with(&["KEY", "B64"])
+        || segs.ends_with(&["DATABASE", "URL"])
+        || rest.iter().any(|s| matches!(*s, "TOKEN" | "SECRET"))
         || (n.starts_with("NPM_CONFIG_") && n.contains("_AUTH"))
 }
 
@@ -382,10 +395,15 @@ mod token_tests {
             "NPM_CONFIG__AUTHTOKEN",
             "npm_config_//registry.npmjs.org/:_authToken",
             "NPM_CONFIG_//REGISTRY.NPMJS.ORG/:_AUTH",
+            "MY_TOKENS",
+            "GPG_PASSPHRASE",
+            "SIGNING_KEY_B64",
+            "DATABASE_URL",
+            "PROD_DATABASE_URL",
+            "SENTRY_DSN",
         ];
         let no = [
             "TOKENIZER_PATH",
-            "MY_TOKENS",
             "TOKENS",
             "PATH",
             "HOME",
@@ -401,6 +419,8 @@ mod token_tests {
             "SSH_AUTH_SOCK",
             "CREDENTIAL_HELPER_PATH",
             "KEY_ID",
+            "REDIS_URL",
+            "DSN_HOST",
             "",
         ];
         for n in yes {

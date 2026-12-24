@@ -46,7 +46,7 @@ inputs:
     required: false
     default: "7"
   max-size:
-    description: "Size cap for the R2 prefix, e.g. 5GB; the oldest objects are pruned above it (r2)."
+    description: "Size cap for the R2 prefix or the fs storage directory, e.g. 5GB; the oldest objects are pruned above it (r2 and fs)."
     required: false
     default: 5GB
   refresh-on-hit:

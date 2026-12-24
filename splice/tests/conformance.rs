@@ -3,6 +3,7 @@
 
 use std::path::Path;
 
+use minijinja::value::Serde;
 use minijinja::{Value, context};
 use splice::render::Renderer;
 
@@ -55,7 +56,7 @@ fn corpus_renders_exactly() {
             |ext: &str| std::fs::read_to_string(corpus().join(format!("{case}.{ext}"))).unwrap();
         let ctx: serde_json::Value = serde_json::from_str(&read("ctx.json")).unwrap();
         let got = r
-            .render_str(&read("jinja"), &Value::from_serialize(&ctx), case)
+            .render_str(&read("jinja"), &Value::from(Serde(&ctx)), case)
             .unwrap_or_else(|e| panic!("{case}: {e}"));
         assert_eq!(got, read("out"), "case {case}");
     }

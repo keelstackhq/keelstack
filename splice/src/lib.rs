@@ -35,6 +35,7 @@ pub fn run(cli: Cli) -> Result<Report, SpliceError> {
         Command::New(args) => ops::new::run(&cli.global, args),
         Command::Adopt(args) => ops::adopt::run(&cli.global, args),
         Command::Add(args) => ops::add::run(&cli.global, args),
+        Command::Completions(args) => Ok(ops::completions::run(&cli.global, args)),
         Command::Explain(args) => ops::explain::run(&cli.global, args),
         Command::Pieces(args) => ops::pieces::run(&cli.global, args),
         Command::Update(args) => ops::update::run(&cli.global, args),

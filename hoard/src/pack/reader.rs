@@ -14,6 +14,7 @@ use super::backend::PackBackend;
 use super::index::{Entry, MAX_DECODED, PackIndex};
 use super::names::PackNames;
 use crate::envelope::{EnvelopeError, Header, MAX_HEADER_LEN, PREFIX_LEN, decode_header};
+use crate::gha_twirp::{ATTEMPTS, backoff};
 use crate::redact::redacted;
 use crate::server::body::ExactLength;
 use crate::store::BodyStream;
@@ -35,6 +36,9 @@ impl std::fmt::Debug for PackGet {
         }
     }
 }
+
+/// The storage could not be read (not a miss); already logged.
+pub struct ReadFailed;
 
 #[derive(Default)]
 struct State {
@@ -159,46 +163,66 @@ impl PackReader {
     /// must match the request and the index entry, else it is corrupt. A pack reported not
     /// found is remembered as missing; any other error is a plain miss (warning).
     pub async fn get(&self, hash: &str) -> PackGet {
+        self.try_get(hash).await.unwrap_or(PackGet::Miss)
+    }
+
+    /// [`Self::get`], telling a failed storage read apart from a miss (for the read breaker).
+    pub async fn try_get(&self, hash: &str) -> Result<PackGet, ReadFailed> {
         let Some(entry) = self.lookup(hash).await else {
-            return PackGet::Miss;
+            return Ok(PackGet::Miss);
         };
         let loc = &entry.loc;
-        let stream = match self
-            .backend
-            .read_range(&entry.pack, loc.offset, loc.len)
-            .await
-        {
-            Ok(Some(s)) => s,
-            Ok(None) => {
-                warn!(
-                    "pack {} was not found; its artifacts are misses",
-                    entry.pack
-                );
-                lock(&self.missing).insert(entry.pack.to_string());
-                return PackGet::Miss;
-            }
-            Err(e) => {
-                warn!("cannot read pack {}: {}", entry.pack, redacted(&e));
-                return PackGet::Miss;
-            }
-        };
-        let (header, header_len, rest) = match read_header(stream).await {
-            Ok(Some(x)) => x,
-            Ok(None) => return self.mark_corrupt(hash),
-            Err(e) => {
-                warn!("cannot read pack {}: {}", entry.pack, redacted(&e));
-                return PackGet::Miss;
+        let mut attempt = 0;
+        // Nothing has gone to the client before the header is read, so a body that breaks
+        // off until then is requested again (failed requests are retried by the client).
+        let (header, header_len, rest) = loop {
+            let stream = match self
+                .backend
+                .read_range(&entry.pack, loc.offset, loc.len)
+                .await
+            {
+                Ok(Some(s)) => s,
+                Ok(None) => {
+                    warn!(
+                        "pack {} was not found; its artifacts are misses",
+                        entry.pack
+                    );
+                    lock(&self.missing).insert(entry.pack.to_string());
+                    return Ok(PackGet::Miss);
+                }
+                Err(e) => {
+                    warn!("cannot read pack {}: {}", entry.pack, redacted(&e));
+                    return Err(ReadFailed);
+                }
+            };
+            match read_header(stream).await {
+                Ok(Some(x)) => break x,
+                Ok(None) => return Ok(self.mark_corrupt(hash)),
+                // A truncated pack: it would end the same way again, and one bad pack must
+                // not open the breaker for the healthy ones.
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    warn!("pack {} is truncated: {}", entry.pack, redacted(&e));
+                    return Ok(PackGet::Miss);
+                }
+                Err(_) if attempt + 1 < ATTEMPTS => {
+                    backoff(attempt).await;
+                    attempt += 1;
+                }
+                Err(e) => {
+                    warn!("cannot read pack {}: {}", entry.pack, redacted(&e));
+                    return Err(ReadFailed);
+                }
             }
         };
         if header.hash.as_deref() != Some(hash)
             || header.size != loc.size
             || (header_len as u64).checked_add(header.size) != Some(loc.len)
         {
-            return self.mark_corrupt(hash);
+            return Ok(self.mark_corrupt(hash));
         }
         lock(&self.touched).insert(entry.pack.to_string(), now_ms());
         let body = ExactLength::new(rest, header.size);
-        PackGet::Hit(header, Box::pin(body))
+        Ok(PackGet::Hit(header, Box::pin(body)))
     }
 
     fn mark_corrupt(&self, hash: &str) -> PackGet {

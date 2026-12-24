@@ -53,6 +53,8 @@ pub struct MockState {
     pub fail_twirp_next: Option<(u16, usize)>,
     /// The next `n` blob GETs answer with `status`, then GETs succeed again.
     pub fail_blob_get_next: Option<(u16, usize)>,
+    /// The next `n` blob PUTs answer with `status`, then PUTs succeed again.
+    pub fail_blob_put_next: Option<(u16, usize)>,
     /// Blob GETs answer 200 with the whole blob even when `Range` is sent.
     pub ignore_range: bool,
     /// Every Twirp call waits this long before it is handled.
@@ -97,6 +99,10 @@ impl GhaMock {
     /// Fails only the next `n` blob GETs with `status`.
     pub fn fail_next_blob_get(&self, status: u16, n: usize) {
         self.state.lock().unwrap().fail_blob_get_next = Some((status, n));
+    }
+    /// Fails only the next `n` blob PUTs with `status`.
+    pub fn fail_next_blob_put(&self, status: u16, n: usize) {
+        self.state.lock().unwrap().fail_blob_put_next = Some((status, n));
     }
     /// Delays every Twirp call by `d`.
     pub fn delay_twirp(&self, d: std::time::Duration) {
@@ -248,6 +254,9 @@ async fn blob_put(
     record_blob(&mut st, "PUT", &id, &q, &headers);
     if query_param(&q, "sig").as_deref() != Some(MOCK_SIG) {
         return StatusCode::FORBIDDEN.into_response();
+    }
+    if let Some(code) = take_failure(&mut st.fail_blob_put_next) {
+        return StatusCode::from_u16(code).unwrap().into_response();
     }
     match query_param(&q, "comp").as_deref() {
         Some("block") => {

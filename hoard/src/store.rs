@@ -195,6 +195,33 @@ pub fn build_operator(cfg: &Config) -> anyhow::Result<Operator> {
     }
 }
 
+/// A tmp file not written to for this long is left over from a killed process. Age is the
+/// only owner check: the files are OpenDAL's, and several processes (or machines) may share
+/// one fs storage.
+const STALE_TMP_AGE: Duration = Duration::from_secs(24 * 3600);
+
+/// Removes stale in-flight files of the fs store under `fs_root`. Errors only cost disk
+/// space: they are warnings.
+pub fn sweep_fs_tmp(fs_root: &std::path::Path) {
+    let tmp = fs_root.join(FS_TMP_DIR);
+    if !std::fs::symlink_metadata(&tmp).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&tmp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_file())
+            && crate::writebehind::older_than(&path, STALE_TMP_AGE)
+            && let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(path = %path.display(), error = %e, "cannot remove a stale tmp file");
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Store {
     pub op: Operator,
@@ -202,8 +229,7 @@ pub struct Store {
     is_fs: bool,
     /// Writer chunk size (S3 and GitHub cache).
     chunk: Option<usize>,
-    /// Abort a failed write. Not on the GitHub cache: its abort is a no-op that first creates
-    /// the cache entry if the failed write had not, one more request against the rate limit.
+    /// Abort a failed write. Not on the GitHub cache: it has no upload to discard.
     abort_failed: bool,
 }
 
@@ -351,7 +377,7 @@ impl Store {
         header: &Header,
         body: impl Stream<Item = Result<Bytes, std::io::Error>> + Send,
     ) -> Result<PutOutcome, StoreError> {
-        let conditional = self.op.info().capability().write_with_if_not_exists;
+        let conditional = self.op.info().capability().write_with_if_not_exists();
         if !conditional {
             match self.op.stat(key).await {
                 Ok(_) => return Ok(PutOutcome::AlreadyExists),
@@ -450,6 +476,25 @@ mod tests {
         }
     }
 
+    /// Another process on the same storage may be writing: only old tmp files go.
+    #[test]
+    fn sweep_fs_tmp_removes_only_old_files() {
+        let root = tempfile::tempdir().unwrap();
+        let tmp = root.path().join(FS_TMP_DIR);
+        std::fs::create_dir(&tmp).unwrap();
+        std::fs::write(tmp.join("young"), b"x").unwrap();
+        std::fs::write(tmp.join("old"), b"x").unwrap();
+        std::fs::write(root.path().join("outside"), b"x").unwrap();
+        let then = std::time::SystemTime::now() - Duration::from_secs(25 * 3600);
+        for p in [tmp.join("old"), root.path().join("outside")] {
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(then).unwrap();
+        }
+        sweep_fs_tmp(root.path());
+        assert!(tmp.join("young").exists() && root.path().join("outside").exists());
+        assert!(!tmp.join("old").exists());
+    }
+
     #[test]
     fn fs_root_that_cannot_be_created_says_how_to_fix() {
         use clap::Parser;
@@ -524,7 +569,7 @@ mod tests {
         assert!(name == "hoard-v7" || name == hashed, "{name}");
         assert!(!format!("{op:?}").contains("secret-runtime-token"));
         // Keys are immutable on GitHub: no conditional writes, so `put` stats first.
-        assert!(!op.info().capability().write_with_if_not_exists);
+        assert!(!op.info().capability().write_with_if_not_exists());
     }
 
     #[test]
