@@ -471,7 +471,13 @@ fn an_unreadable_git_file_shows_the_error_of_git() {
     let v = json(&out);
     assert_eq!(out.status.code(), Some(1), "{v}");
     let reason = item(&v, "a").1;
-    assert!(reason.contains("/nowhere/at/all"), "{reason}");
+    // git's own words: older versions name the target, newer ones (2.56) the `.git` file.
+    let file = dir.join(".git").display().to_string();
+    assert!(reason.contains("fatal: "), "{reason}");
+    assert!(
+        reason.contains("/nowhere/at/all") || reason.contains(&file),
+        "{reason}"
+    );
     assert!(!reason.contains("delete the directory"), "{reason}");
     fs::write(dir.join(".git"), old).unwrap();
     let out = berth(&fx, &["down", "a"]);
