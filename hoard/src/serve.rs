@@ -578,7 +578,7 @@ struct ShutdownCache<'a> {
     packs: Option<&'a Packs>,
 }
 
-/// Shutdown hook for `storage=r2`, `mode=read-write` (spec §7.2): enforce `max-size`, bounded
+/// Shutdown hook for `storage=r2` or `fs`, `mode=read-write` (spec §7.2): enforce `max-size`, bounded
 /// by `bound` (at most [`PRUNE_TIMEOUT`], less when the shutdown budget is nearly spent).
 /// Returns the summary lines: `Pruned: ...` when something was deleted,
 /// `Prune: failed (...)` on an error or timeout (also logged), nothing otherwise.
@@ -588,7 +588,7 @@ async fn prune_on_shutdown_within(
     bound: Duration,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    if cfg.storage != Storage::R2 || cfg.mode != Mode::ReadWrite {
+    if cfg.storage == Storage::Github || cfg.mode != Mode::ReadWrite {
         return lines;
     }
     let run = prune(
@@ -609,7 +609,7 @@ async fn prune_on_shutdown_within(
         Ok(Err(e)) => {
             warn!(
                 error = %redacted(&e),
-                "prune failed; the lifecycle rule still bounds the bucket"
+                "prune failed; it runs again on the next shutdown"
             );
             lines.push(format!("Prune: failed ({})", short_reason(&e)));
         }
@@ -1266,7 +1266,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shutdown_prune_skipped_for_fs_and_read_mode() {
+    async fn shutdown_prune_skipped_for_github_and_read_mode() {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg =
             Config::try_from(ServeArgs::parse_from(["serve", "--storage", "fs"])).unwrap();
@@ -1280,19 +1280,40 @@ mod tests {
             write_behind: None,
             packs: None,
         };
-        assert!(
-            prune_on_shutdown_within(&cfg, cache, PRUNE_TIMEOUT)
-                .await
-                .is_empty()
-        );
-        cfg.storage = Storage::R2;
-        cfg.mode = Mode::Read;
-        assert!(
-            prune_on_shutdown_within(&cfg, cache, PRUNE_TIMEOUT)
-                .await
-                .is_empty()
-        );
+        for (storage, mode) in [
+            (Storage::Github, Mode::ReadWrite),
+            (Storage::R2, Mode::Read),
+            (Storage::Fs, Mode::Read),
+        ] {
+            cfg.storage = storage;
+            cfg.mode = mode;
+            let lines = prune_on_shutdown_within(&cfg, cache, PRUNE_TIMEOUT).await;
+            assert!(lines.is_empty(), "{lines:?}");
+        }
         assert!(store.op.exists("cache/aa").await.unwrap());
+    }
+
+    /// The size cap holds on fs too, and only inside hoard's prefix.
+    #[tokio::test]
+    async fn shutdown_prunes_fs_storage_to_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg =
+            Config::try_from(ServeArgs::parse_from(["serve", "--storage", "fs"])).unwrap();
+        cfg.fs_root = dir.path().to_path_buf();
+        cfg.max_size = 0;
+        let store = Store::new(build_operator(&cfg).unwrap());
+        store.op.write("cache/aa", vec![0u8; 10]).await.unwrap();
+        std::fs::write(dir.path().join("mine"), b"x").unwrap();
+        let cache = ShutdownCache {
+            store: &store,
+            prefix: "cache/",
+            write_behind: None,
+            packs: None,
+        };
+        let lines = prune_on_shutdown_within(&cfg, cache, PRUNE_TIMEOUT).await;
+        assert_eq!(lines, vec!["Pruned: 1 objects, 10 B"]);
+        assert!(!store.op.exists("cache/aa").await.unwrap());
+        assert!(dir.path().join("mine").exists());
     }
 
     /// A client that stops mid-request cannot hold the server open, and the queued upload of

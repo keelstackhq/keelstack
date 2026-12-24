@@ -65,7 +65,7 @@ GitHub job ─┬─ action main (node24, ~100 KB)  ── downloads + verifies 
             │                                   ├─ Turborepo API (/v8/artifacts…)
             │                                   ├─ Store (OpenDAL operator: ghac | s3→R2 | fs)
             │                                   └─ stats
-            └─ action post  ── POST /_hoard/shutdown → drain, prune (R2), write summary, final stats, exit
+            └─ action post  ── POST /_hoard/shutdown → drain, prune (R2, fs), write summary, final stats, exit
 ```
 
 One Rust crate (`hoard`, lib + bin) and one small TypeScript action in `action/`.
@@ -110,8 +110,8 @@ secrets as `""`).
 | `r2-prefix` | `cache/` | One or more segments of `[A-Za-z0-9._-]` (not `.` or `..`), each followed by `/`, e.g. `cache/` or `team/turbo/`. No leading `/`, `//`, whitespace or control characters: the S3 layer would normalise them and reach keys outside the prefix (`/` = the whole bucket). |
 | `r2-lifecycle` | `auto` | `auto` \| `verify` \| `manual`; see §7.1 |
 | `max-age-days` | `7` | R2 lifecycle expiry; 1–36500 |
-| `max-size` | `5GB` | R2 size cap; accepts `KB`, `MB`, `GB`, `TB` (powers of 1000) |
-| `vp-max-size` | `2GB` | `vp save` only: when the regular files of the task-cache directory add up to more, the save is skipped with a hint to run `vp cache clean` (hoard never edits Vite+'s SQLite cache). Same units as `max-size`. `vp restore` fails (one warning line, exit 0, the directory stays as it was) when the archive unpacks, tar headers included, to more than twice this plus 64 MiB |
+| `max-size` | `5GB` | R2 and fs size cap; accepts `KB`, `MB`, `GB`, `TB` (powers of 1000) |
+| `vp-max-size` | `2GB` | For `vp save`: when the regular files of the task-cache directory add up to more, the save is skipped with a hint to run `vp cache clean` (hoard never edits Vite+'s SQLite cache). Same units as `max-size`. `vp restore` fails (one warning line, exit 0, the directory stays as it was) when the archive unpacks, tar headers included, to more than twice this plus 64 MiB |
 | `workspace`, `os-arch`, `run-key` | `.`, this machine, run id | `vp restore` / `vp save` only (§4.1) |
 | `refresh-on-hit` | on (r2) | Boolean (`--refresh-on-hit[=true\|false]`, `HOARD_REFRESH_ON_HIT=true\|false`, also `yes`/`no`, `1`/`0`; action input of the same name, default `true`): acts only with `storage=r2` and `mode=read-write`, where it is on unless set to `false`. Elsewhere it does nothing: silently when not set, with one info log when set to `true` (§7.3) |
 | `pack` | `auto` | `auto` \| `on` \| `off`; `auto` = on for `storage=github`, off for `fs`; ignored for `r2`. Turborepo artifacts are packed into a few large entries plus an index instead of one entry each (§6.5). When on, `write-behind` is not used for Turborepo artifacts |
@@ -138,7 +138,7 @@ Bound to `127.0.0.1` only. Every route except `/_hoard/health` requires
 | `POST /v8/artifacts` | Body `{"hashes":[…]}` → `200` JSON object mapping each found hash to `{"size":<u64>,"taskDurationMs":<u64\|null>}`; missing hashes are left out (`{}` with `mode=off` or `no-reads`) |
 | `GET /_hoard/health` | `200 ok` (no auth) |
 | `GET /_hoard/stats` | `200` JSON `Stats` (§9) |
-| `POST /_hoard/shutdown` | Drain the write-behind queue, run prune (R2), write summary, respond `200` with the final `Stats` JSON (§9; after the drain, so it includes background uploads), exit 0. All of this is bounded by one 270 s shutdown budget (the action waits 300 s): the drain gets at most 120 s, the prune at most 5 minutes but never more than what is left of the budget. A shutdown request while shutdown is already under way answers `200` with the current stats. After the reply, open connections get 10 s to finish; then they are dropped. |
+| `POST /_hoard/shutdown` | Drain the write-behind queue, run prune (R2 and fs), write summary, respond `200` with the final `Stats` JSON (§9; after the drain, so it includes background uploads), exit 0. All of this is bounded by one 270 s shutdown budget (the action waits 300 s): the drain gets at most 120 s, the prune at most 5 minutes but never more than what is left of the budget. A shutdown request while shutdown is already under way answers `200` with the current stats. After the reply, open connections get 10 s to finish; then they are dropped. |
 
 **Leftovers.** A server holds an OS file lock on `.<spool dir name>.lock` next to its spool dir while it runs. At startup `serve` removes, in the background, `hoard-spool-<16 hex>` dirs next to its own whose lock is free; dirs without a lock file (older versions) and orphaned lock files only when older than 7 days. With `storage=fs` it also removes files in `<fs-root>/.hoard-tmp` not modified for 24 h. Failures are warnings.
 
@@ -471,7 +471,7 @@ Implemented with `aws-sdk-s3` (rustls) against the R2 endpoint; OpenDAL has no l
 
 ### 7.2 Layer 2 — size cap
 
-On shutdown (`storage=r2`, `mode=read-write` only) and `hoard prune`: if the marker
+On shutdown (`storage=r2` or `fs`, `mode=read-write` only) and `hoard prune`: if the marker
 `{prefix}_hoard/last-prune` is younger than 24 h (and not `--force`), skip; a missing,
 unparseable or future marker does not throttle. Otherwise list `{prefix}`, sum sizes, delete
 objects in ascending `last_modified` order (ties by key) until total ≤ `max-size`, then
