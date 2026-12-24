@@ -302,12 +302,41 @@ test("no claim on a shared branch, no paths from a subfolder", () => {
   assert.equal(run(join(a, "docs"), "check", "--paths", "coordination").status, 2);
 });
 
+/** A row of the pulls API; `from` is the repo of its branch, null when that was deleted. */
+const openPr = (ref, body, from = "o/r") => ({
+  number: 3,
+  head: { ref, repo: from && { full_name: from } },
+  base: { repo: { full_name: "o/r" } },
+  created_at: "2026-01-01T00:00:00Z",
+  body,
+});
+
+test("a PR from a fork claims nothing and keeps no claim of a same-named branch alive", () => {
+  const { a, b, gh, run } = clones();
+  const rows = [openPr("x", "Closes #5", "evil/r"), openPr("wp/a", "", "evil/r")];
+  gh(`echo '${JSON.stringify([...rows, openPr("y", "Closes #6", null)])}'`);
+  const early = { GIT_COMMITTER_DATE: new Date(Date.now() - 2 * TTL_MS).toISOString() };
+  assert.equal(run(a, ...take("codex"), early).status, 0);
+  const r = run(b, "check", "--issues", "5,6,7");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});
+
+test("issues are never called free while open PRs cannot be read", () => {
+  const { b, gh, run } = clones();
+  gh("exit 1");
+  const r = run(b, "check", "--issues", "5");
+  assert.equal(r.status, 2);
+  assert.doesNotMatch(r.stdout, /free/);
+  assert.match(r.stderr, /cannot tell whether #5/);
+  assert.equal(run(b, "check", "--paths", "docs").status, 0, "PRs hold no paths");
+  const taken = run(b, ...take("codex"));
+  assert.equal(taken.status, 0, "an agent without gh can still claim");
+  assert.match(taken.stderr, /cannot tell whether #7/);
+});
+
 test("open PRs are read through gh; without them an old claim still counts", () => {
   const { a, b, gh, run } = clones();
-  const rows = [
-    { number: 3, head: { ref: "wp/z" }, created_at: "2026-01-01T00:00:00Z", body: "Closes #5" },
-  ];
-  gh(`echo '${JSON.stringify(rows)}'`);
+  gh(`echo '${JSON.stringify([openPr("wp/z", "Closes #5")])}'`);
   const taken = run(b, "check", "--issues", "5");
   assert.equal(taken.status, 1, taken.stderr);
   assert.match(taken.stdout, /PR #3/);
@@ -355,6 +384,38 @@ test("a late push does not bring back a claim that somebody took over", () => {
   assert.equal(run(a, ...take("codex")).status, 1, "the old holder is told");
   assert.equal(run(b, "release").status, 0);
   assert.equal(run(a, ...take("codex")).status, 0, "a new claim of the old holder counts");
+});
+
+test("a takeover still counts after its branch was merged and deleted", () => {
+  for (const [target, squash] of [
+    ["integration", false],
+    ["main", false],
+    ["main", true],
+  ]) {
+    const { a, b, git, run } = clones();
+    const ago = (minutes) => ({
+      GIT_COMMITTER_DATE: new Date(Date.now() - minutes * 60_000).toISOString(),
+    });
+    assert.equal(run(a, ...take("codex"), ago(240)).status, 0);
+    assert.equal(
+      run(b, "take", "--agent", "ext", "--issues", "1", "--paths", "x", ago(40)).status,
+      0,
+    );
+    assert.equal(run(b, ...take("ext"), ago(30)).status, 0);
+    if (squash) {
+      const all = git(b, "log", "--reverse", "--format=* %B", "origin/main..");
+      git(b, "reset", "-q", "--hard", "origin/main");
+      git(b, "commit", "-q", "--allow-empty", "-m", `squashed (#3)\n\n${all}`);
+    }
+    git(b, "push", "-q", "origin", `HEAD:${target}`, ":wp/b");
+    for (const minutes of [180, 120, 60, 5])
+      execFileSync("git", ["commit", "-q", "--allow-empty", "-m", "work"], {
+        cwd: a,
+        env: { ...process.env, ...IDENTITY, ...ago(minutes) },
+      });
+    git(a, "push", "-q", "origin", "wp/a");
+    assert.deepEqual(JSON.parse(run(b, "list", "--json").stdout).claims, [], `${target} ${squash}`);
+  }
 });
 
 /** Puts areas.json on a branch of origin, from a clone that goes back to its own branch. */
@@ -419,6 +480,35 @@ test("the default branch is found by any name, also without origin/HEAD", () => 
   git(join(a, "../o.git"), "symbolic-ref", "HEAD", "refs/heads/develop");
   git(b, "remote", "set-head", "origin", "-d");
   assert.equal(run(b, "check", "--agent", "ext", "--paths", "ops").status, 1);
+});
+
+test("a claim merged into the default branch is over, whatever that branch is called", () => {
+  const { a, b, git, run } = clones();
+  git(a, "push", "-q", "origin", "main:develop");
+  git(join(a, "../o.git"), "symbolic-ref", "HEAD", "refs/heads/develop");
+  assert.equal(run(a, ...take("codex")).status, 0);
+  assert.equal(run(b, "check", "--issues", "7").status, 1);
+  git(a, "push", "-q", "origin", "wp/a:develop");
+  const r = run(b, "check", "--issues", "7");
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+});
+
+test("a default branch that changed on origin is noticed, although origin/HEAD is old", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "develop", { integration: [], areas: ops("codex") });
+  git(b, "remote", "set-head", "origin", "main");
+  git(join(a, "../o.git"), "symbolic-ref", "HEAD", "refs/heads/develop");
+  assert.equal(run(b, "check", "--agent", "ext", "--paths", "ops").status, 1);
+});
+
+test("a default branch that lists itself does not add its old areas to the integration branch", () => {
+  const { a, b, git, run } = clones();
+  publishAreas(a, git, "main", { integration: ["main", "dev"], areas: ops("codex") });
+  publishAreas(a, git, "dev", { integration: ["main", "dev"], areas: ops("ext") });
+  assert.equal(run(b, "check", "--agent", "ext", "--paths", "ops").status, 0);
+  publishAreas(a, git, "main", { integration: ["main"], areas: ops("codex") });
+  git(a, "push", "-q", "origin", ":dev");
+  assert.equal(run(b, "check", "--agent", "ext", "--paths", "ops").status, 1, "alone it decides");
 });
 
 test("a broken areas.json is named with its branch", () => {

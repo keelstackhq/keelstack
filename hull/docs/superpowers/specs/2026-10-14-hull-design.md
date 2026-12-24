@@ -793,7 +793,7 @@ upstream.
      because a `.jinja` workflow cannot hold `${{` — §4.3 item 8): `.github/scripts/rust-affected.mjs` [owned] reads
      `turbo query affected --packages` JSON and sets `rust=true` when an affected package has a
      `Cargo.toml`; then a `rustup toolchain install` step (installs the channel and components pinned in `rust-toolchain.toml`; `dtolnay/rust-toolchain@stable` would download a second toolchain once stable moves past the pin),
-     `Swatinem/rust-cache` (extra `key` = `hashFiles('rust-toolchain.toml')`), `taiki-e/install-action` (`tool: cargo-nextest@0.9.148,cargo-deny@0.20.2`, both tracked by Renovate regex managers; cargo-deny is installed for every Rust repo, a small cost), all `if: rust == 'true'`.
+     `Swatinem/rust-cache` (extra `key` = `hashFiles('rust-toolchain.toml')`), `taiki-e/install-action` (`tool: cargo-nextest@0.9.148,cargo-deny@0.22.3`, both tracked by Renovate regex managers; cargo-deny is installed for every Rust repo, a small cost), all `if: rust == 'true'`.
   8. `pnpm turbo run lint format:check typecheck test build --affected --output-logs=errors-only`.
   9. `Job duration` (`if: always()`, `continue-on-error`): writes the job time and the budget to the
      step summary, timed from a first `Start timer` step.
@@ -879,14 +879,15 @@ comment (`tests/action-pins.test.mjs`); `docs/actions.md` (`pnpm docs:actions`) 
 
 Plain owned file in every repo. A human pushes `<instance>-v<semver>`; trigger
 `on.push.tags: ["*-v[0-9]*"]`, top-level `permissions: contents: read`, `concurrency:
-release-${{ github.ref }}` without cancel, every checkout `fetch-depth: 0`. No npm token exists
+release-${{ github.ref }}` without cancel, every checkout `fetch-depth: 0` and `persist-credentials: false`. No npm token exists
 anywhere (no `NPM_TOKEN`, `NODE_AUTH_TOKEN` or npm secret); `id-token: write` only on the two
-publishing jobs.
+publishing jobs, and the npm one runs no repo or dependency code.
 
-- `plan`: `.github/scripts/release-plan.mjs` (Node built-ins only; `plan(tag, fs)` exported for
+- `plan`: first refuses a tag whose commit is not on the default branch
+  (`git merge-base --is-ancestor`); then `.github/scripts/release-plan.mjs` (Node built-ins only; `plan(tag, fs)` exported for
   hull's tests) reads `GITHUB_REF_NAME` and writes `kind`, `dir`, `package`, `bin`, `version`, `npm_dirs` to
   `$GITHUB_OUTPUT`, or exits 1 with the reason (pairing rule and errors: new spec §4.4). For
-  rust-cli it installs the pinned toolchain and `cargo-deny@0.20.2` and runs
+  rust-cli it installs the pinned toolchain and `cargo-deny@0.22.3` and runs
   `cargo deny --manifest-path <dir>/Cargo.toml --config <dir>/deny.toml check advisories` (global
   options before the subcommand; advisories run only here, never on PRs).
 - `binaries` (rust-cli): matrix over npm-cli's `TARGETS` (`linux-x64`/`linux-arm64` musl on
@@ -898,18 +899,21 @@ publishing jobs.
   `SHA256SUMS`, `actions/attest-build-provenance` on the archives, `gh release create <tag>
   --verify-tag` (`--prerelease` when the version has a `-` suffix; `gh release upload --clobber`
   when the release exists, so a re-run is safe).
-- `npm` (rust-cli with npm-cli companions, or ts-lib; `environment: release`, `contents: read`,
-  `id-token: write`): `setup-node` with `node-version: 24` and `registry-url` (the placeholder
-  token it exports is not a secret; npm exchanges the OIDC token). npm-cli: `stage.mjs` per
-  companion (it writes `repository` from `GITHUB_REPOSITORY`), platform packages first, launcher
-  last. ts-lib: `pnpm install --frozen-lockfile`, `pnpm turbo run build test --filter <name>`,
+- `pack` (rust-cli with npm-cli companions, or ts-lib; no `id-token`, no environment,
+  `contents: read`): npm-cli: `stage.mjs` per companion (it writes `repository` from
+  `GITHUB_REPOSITORY`), then `npm pack --ignore-scripts`, platform packages first, launcher last.
+  ts-lib: `pnpm install --frozen-lockfile`, `pnpm turbo run build test --filter <name>`,
   `npm pkg set repository.type=git repository.url=git+https://github.com/$GITHUB_REPOSITORY.git`,
-  `pnpm pack` (rewrites `catalog:`/`workspace:`). Every publish is
-  `npm publish <dir|tgz> --access public --tag <dist-tag>` (`next` for a version with a
-  `-` prerelease suffix, else `latest`; npm refuses or would mark a prerelease `latest` otherwise),
-  skipped when `npm view <name>@<version>` already answers.
+  `pnpm pack` (rewrites `catalog:`/`workspace:`). Uploads the tarballs in numbered directories.
+- `npm` (`environment: release`, `id-token: write` only; no checkout): `setup-node` with
+  `node-version: 24` and `registry-url` (the placeholder token it exports is not a secret; npm
+  exchanges the OIDC token), downloads the tarballs and runs
+  `npm publish <tgz> --access public --tag <dist-tag> --ignore-scripts` in order (`next` for a
+  version with a `-` prerelease suffix, else `latest`; npm refuses or would mark a prerelease
+  `latest` otherwise), skipped when `npm view <name>@<version>` already answers.
 
-`github-release` and `npm` both need only `plan` and `binaries`, so they run in parallel: npm can
+`github-release` needs `plan` and `binaries`; `npm` needs `pack`, which needs them too, so the two
+run in parallel: npm can
 publish while the GitHub release fails (and the reverse). A re-run of the failed job is safe
 (`gh release upload --clobber`, the `npm view` skip); required
 reviewers on the `release` environment (a human step, hull PROGRESS Blocked) gate both.
@@ -997,7 +1001,7 @@ One job + `ci-ok`, same triggers/concurrency/checkout rules as §8.1:
    `@keelstackhq/splice@0.2.0` (`SPLICE_VERSION` in `scripts/lib/splice.mjs`) and sets `SPLICE_BIN`
    before Test. Rust toolchain set up only when a
    selected combo contains rust-tool or rust-cli; that step also adds `Swatinem/rust-cache@v2` (workspace `combos/cli -> target`)
-   and installs `cargo-nextest@0.9.148` and `cargo-deny@0.20.2`, which the cli combo's generated `ci` task list uses.
+   and installs `cargo-nextest@0.9.148` and `cargo-deny@0.22.3`, which the cli combo's generated `ci` task list uses.
 4. The turbo cache is `keelstackhq/hoard@v0` (remote cache, before dogfood); dogfood passes
    `--cache-dir` only when `TURBO_API` is unset (local runs). The pnpm store cache is keyed
    on hull's lockfile while combos install with `--no-frozen-lockfile`, so a stale store only costs
@@ -1268,7 +1272,7 @@ sha256-pinned downloads (a checksum belongs to one version); a hull test keeps t
    An unknown base or a git error runs everything. All later steps check `skip`.
 3. `rustup toolchain install` (reads `rust-toolchain.toml`), `Swatinem/rust-cache@v2` (key
    `hashFiles('rust-toolchain.toml')`), `taiki-e/install-action`
-   (`cargo-nextest@0.9.148,cargo-deny@0.20.2`).
+   (`cargo-nextest@0.9.148,cargo-deny@0.22.3`).
 4. The Rust CI steps, in order. `RUST_CI_STEPS` in `scripts/lib/ci-tasks.mjs` keeps the workflow,
    `AGENTS.md` and dogfood in sync:
    `cargo fmt --all --check`; `cargo clippy --workspace --all-targets --locked -- -D warnings`;
@@ -1548,15 +1552,17 @@ Claude) working one repo with GitHub issues as the board. Var `owner` (default `
   in the seed files the project edits freely.
 - `scripts/coordination.mjs` (dependency-free): `labels [--dry-run] [--offline] [--repo o/n]` creates
   and patches labels through `gh api` (never deletes; repo from `git remote get-url origin`);
-  `check` validates the marker and the 8 sections, the 8 project headings and `labels.json`
+  `check` validates the marker and the 9 sections, the 8 project headings, `areas.json` and `labels.json`
   (valid, unique, 6-hex colors, required `type`, `status`, `verdict`, `agent:orchestrator`, a
   `needs:*` label and a `review:X` per `agent:X`).
 - `scripts/claims.mjs` (dependency-free, 2026-12-23): `list [--json]`, `check`, `take`, `release`. A claim is an empty
   commit with `Claim-Agent`, `Claim-Branch`, `Claim-Issues`, `Claim-Paths` (or `Claim-Release: all|last|#n`) lines,
   pushed on the agent's own branch; it counts on that branch only. An open PR (read through `gh api`) counts for the
-  issues its body closes. The earlier claim wins; `take` looks again after its push and gives a lost claim back. A claim
+  issues its body closes; a PR from a fork counts for nothing. When PRs cannot be read, `check` on issues exits 2
+  instead of "free" and `take` warns. The earlier claim wins; `take` looks again after its push and gives a lost claim back. A claim
   ends for good when its branch pauses longer than 3 hours without an open PR; a `take` that finds such a claim in its
-  way names its commit in `Claim-Ends: <sha>`, so commits pushed late cannot revive it. Exit 0 free or done, 1 taken, 2 usage or
+  way names its commit in `Claim-Ends: <sha>`, so commits pushed late cannot revive it, also after the branch of
+  that takeover was merged and deleted. Exit 0 free or done, 1 taken, 2 usage or
   git error; input it cannot compare is an error, never "free". `areas.json`: `areas` (`agent`, `paths`) and
   `integration` (branches nobody claims on); read from the integration branches on origin that the
   default branch names, else from the default branch; branches only the working tree names add areas. The working tree's

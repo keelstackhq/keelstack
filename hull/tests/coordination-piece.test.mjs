@@ -58,6 +58,17 @@ test("check: missing marker, section, heading, label, bad color, duplicate fail"
   const cases = [
     ["COORDINATION.md", (t) => t.replace("coordination: 1", "x"), /coordination: 1/],
     ["COORDINATION.md", (t) => t.replace(/^## 3\..*$/m, "## three"), /section ## 3\./],
+    ["COORDINATION.md", (t) => t.replace(/^## 9\..*$/m, "## nine"), /section ## 9\./],
+    ["docs/coordination/areas.json", () => "{", /areas\.json: not valid JSON/],
+    ["docs/coordination/areas.json", () => "null", /areas\.json: must be an object/],
+    ["docs/coordination/areas.json", () => '{"integration":"dev"}', /`integration` must be/],
+    ["docs/coordination/areas.json", () => '{"areas":[{"paths":["a"]}]}', /needs an agent/],
+    ["docs/coordination/areas.json", () => '{"areas":[{"agent":"x"}]}', /'x' needs paths/],
+    [
+      "docs/coordination/areas.json",
+      () => '{"areas":[{"agent":"x","paths":["ops/*.sh"]}]}',
+      /'x': .*ops\/\*\.sh/,
+    ],
     ["docs/coordination/project.md", (t) => t.replace("## Gates", "## Other"), /heading.*Gates/],
     [
       ".github/labels.json",

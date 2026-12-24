@@ -119,7 +119,8 @@ node scripts/claims.mjs release --agent <you> --issues 34                     # 
    claim is gone for good: `take` again before you go on, somebody else may have the issue by now. A takeover ends
    the old claim (`Claim-Ends` in the new claim commit), so a late push does not bring it back (a rebase would: do not rebase
    pushed work).
-5. **An open PR counts as a claim** on every issue it closes, also when its author never claimed.
+5. **An open PR counts as a claim** on every issue it closes, also when its author never claimed. A PR from a fork
+   does not. When the script cannot read the PRs, `check` on issues exits 2 instead of "free": look at the PRs yourself.
 6. **More files needed** than you claimed: `take` again with the new paths. Work without an issue: `--paths` alone.
 7. **Standing areas** in `docs/coordination/areas.json` belong to one agent until the file changes (a PR to the
    integration branch). Its new issues are that agent's. Found one? Open the issue and leave it. The script reads the
