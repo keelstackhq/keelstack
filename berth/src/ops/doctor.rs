@@ -25,7 +25,7 @@ const EXCLUDED: [&str; 2] = [".agents/worktrees.json", ".berth/x"];
 fn in_progress(e: &crate::manifest::Entry) -> bool {
     matches!(e.state, State::Creating | State::Removing)
         && e.owner.host == sys::hostname()
-        && sys::pid_alive(e.owner.pid, &e.owner.host)
+        && e.owner.alive()
 }
 
 fn canon(path: &Path) -> PathBuf {
@@ -373,7 +373,7 @@ fn owner_items(manifest: &Manifest) -> Vec<Item> {
                         e.owner.host
                     ),
                 ))
-            } else if !sys::pid_alive(e.owner.pid, &e.owner.host) {
+            } else if !e.owner.alive() {
                 Some(Item::new(
                     "owner",
                     task,

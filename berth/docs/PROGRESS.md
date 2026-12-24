@@ -64,6 +64,7 @@ whole-branch review fixes done; PR #3.
 - 2026-11-18 · CI minutes fixes · `ci` fails a draft PR in its first step (no job-level `if`, `ci-ok` unchanged), `pull_request` types add `ready_for_review`; `release.yml` concurrency carries bosun's documented exemption; spec §16; matrix job keeps every PR (no paths filter, which would change what `ci-ok` requires) with a `# ci-minutes: allow paths` exemption, owner choice
 - 2026-12-24 · Stack S4 T1 · `up` and `doctor --fix` repair without `--force` (`Mode::Repair`): uncommitted work refuses, rechecked under the lock and after teardown; `dirty` ignores config that hides files; spec §8, §11 · `tests/keep_work.rs`
 - 2026-12-24 · Stack S4 T2 · `down`, `gc`, repair and the `up` rollback keep a HEAD no ref has and a git operation in progress, also for a lost directory; no more `git worktree prune` (it dropped other worktrees); spec §8, §11 · `tests/keep_work.rs` 15/15
+- 2026-12-24 · Stack S4 T3 · owner records its process start time (`Owner::alive`, old manifests load); `down` refuses a live `removing` owner and re-checks ownership after teardown; spec §6, §11 · `tests/owner.rs` 4/4
 
 ## Blocked
 

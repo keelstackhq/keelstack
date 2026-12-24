@@ -222,6 +222,10 @@ absent (an M1 manifest loads and is written back unchanged); never a URL or pass
 An entry made by `berth hook worktree-create` from a name that is not the task itself also has
 `"hook_name": "feat/x"` (§3); otherwise the field is absent.
 
+`owner` is the berth process that last set `creating` or `removing`. Its optional `started` (Linux:
+boot id and start tick; macOS: `ps lstart`; absent on Windows and in older manifests) is opaque
+text: a live pid with another start time is a reused pid, so that owner counts as dead.
+
 `state`: `creating` → `ready` | `failed`; `removing`. `copied` lists paths only, never contents or
 hashes. `env` holds only berth-derived and `[env]` values (§7), which are non-secret by rule.
 
@@ -396,11 +400,12 @@ berth state but is not strictly write-free. berth never fetches: it compares wit
 teardown hook, the database drop (below), `git worktree remove` (`--force` passed through only with berth's `--force`),
 release ports, drop the manifest entry. berth never runs `git worktree prune`: it would also drop
 other worktrees whose directory is away (an unmounted disk) with their HEADs.
-`down` refuses (exit 1) while a live process is still creating the task, and `--delete-branch`
+`down` refuses (exit 1) while a live process is still creating or removing the task, and `--delete-branch`
 resolves `[worktree].base` at that moment. An owner on another host cannot be verified and counts
 as live; there the refusal (and `doctor`'s "cannot verify" item) names `berth down --force <task>`,
 and `--force` skips this refusal. A live owner pid on this host refuses even with `--force` (it
-may be a real running `up`). `down` only inspects, runs hooks in and removes a path that
+may be a real running `up` or `down`). After teardown, `down` takes the repo lock again and goes on
+only if the entry is still `removing` and its own; else it is refused and the worktree stays. `down` only inspects, runs hooks in and removes a path that
 `git worktree list` reports as a linked worktree; any other directory is left in place (item
 `skipped`). A task without an entry just frees any orphaned port block. Lines `up` added to
 `info/exclude` stay. A teardown hook may commit, so `--delete-branch` re-checks the merge state

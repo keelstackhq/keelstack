@@ -10,7 +10,7 @@ use crate::config;
 use crate::db;
 use crate::git::{self, WorktreeInfo};
 use crate::hooks::run_hooks;
-use crate::manifest::{Entry, Manifest, State};
+use crate::manifest::{Entry, Manifest, Owner, State};
 use crate::ops::up::{ports_item, repo_lock, unreserve};
 use crate::registry;
 use crate::report::{Action, Item, Report};
@@ -46,7 +46,7 @@ pub(crate) enum Mode {
 /// Whether `entry` is what `Mode::Repair` may remove: a dead `up` or `down`, or a lost directory.
 fn broken(entry: &Entry) -> bool {
     match entry.state {
-        State::Creating | State::Removing => !sys::pid_alive(entry.owner.pid, &entry.owner.host),
+        State::Creating | State::Removing => !entry.owner.alive(),
         State::Ready => !entry.path.exists(),
         State::Failed => false,
     }
@@ -154,19 +154,27 @@ pub(crate) fn down_task(
     let cfg = config::load(main)?;
     let path = entry.path.clone();
 
-    // 2. Someone is still creating it. An owner on another host cannot be verified, so
-    // `--force` may override it; a live pid on this host may be a real `up` and always refuses.
-    if entry.state == State::Creating && sys::pid_alive(entry.owner.pid, &entry.owner.host) {
+    // 2. Someone is still creating or removing it. An owner on another host cannot be verified,
+    // so `--force` may override it; a live one on this host is a real `up` or `down` and always
+    // refuses.
+    let busy = match entry.state {
+        State::Creating => Some(("created", "up")),
+        State::Removing => Some(("removed", "down")),
+        State::Ready | State::Failed => None,
+    };
+    if let Some((doing, command)) = busy
+        && entry.owner.alive()
+    {
         let foreign = entry.owner.host != sys::hostname();
         if !(foreign && force) {
             let reason = if foreign {
                 format!(
-                    "task is being created by pid {} on another host ({}); cannot verify; \
-                     if that up is gone, run berth down --force {task}",
+                    "task is being {doing} by pid {} on another host ({}); cannot verify; \
+                     if that {command} is gone, run berth down --force {task}",
                     entry.owner.pid, entry.owner.host
                 )
             } else {
-                format!("task is being created by pid {}", entry.owner.pid)
+                format!("task is being {doing} by pid {}", entry.owner.pid)
             };
             return Ok(refused(
                 vec![Item::new("worktree", task, Action::Refused, reason)],
@@ -224,10 +232,8 @@ pub(crate) fn down_task(
     let mut removing = entry.clone();
     removing.state = State::Removing;
     // Owner = this down, so `doctor --fix` can tell it from one that died.
-    removing.owner = crate::manifest::Owner {
-        pid: std::process::id(),
-        host: sys::hostname(),
-    };
+    let me = Owner::me();
+    removing.owner = me.clone();
     manifest.upsert(removing);
     manifest.save(main)?;
     drop(guard);
@@ -293,6 +299,21 @@ pub(crate) fn down_task(
 
     // 7. Remove the worktree, free the ports, drop the entry, then the branch.
     let _guard = repo_lock(repo)?;
+    let mut manifest = Manifest::load(main)?;
+    // `berth down --force` on another host may have taken the entry while no lock was held; the
+    // worktree at this path can be a new one by now.
+    if !manifest
+        .find(task)
+        .is_some_and(|e| e.state == State::Removing && e.owner == me)
+    {
+        items.push(Item::new(
+            "worktree",
+            task,
+            Action::Refused,
+            "another berth took over this task during teardown; worktree and ports left to it",
+        ));
+        return Ok(refused(items, &entry));
+    }
     if !registered && path.exists() {
         items.push(Item::new(
             "worktree",
@@ -356,7 +377,6 @@ pub(crate) fn down_task(
     }
     unreserve(&state, main, task)?;
     items.push(ports_item(&entry.ports, Action::Remove));
-    let mut manifest = Manifest::load(main)?;
     manifest.remove(task);
     manifest.save(main)?;
     if delete_branch && branch_present {

@@ -135,10 +135,7 @@ fn up_once(ctx: &Ctx, args: &UpArgs, heal: bool) -> Result<Report, BerthError> {
     // 3. An existing entry is confirmed or reported; otherwise check before creating anything.
     let mut manifest = Manifest::load(main)?;
     if let Some(entry) = manifest.find(task) {
-        if heal
-            && entry.state == State::Creating
-            && !sys::pid_alive(entry.owner.pid, &entry.owner.host)
-        {
+        if heal && entry.state == State::Creating && !entry.owner.alive() {
             drop(repo_guard);
             let mut down = super::down::down_task(ctx, task, Mode::Repair, false)?;
             if down.exit_code != 0 {
@@ -407,7 +404,7 @@ fn existing(
         report.exit_code = 1;
         return Ok(report);
     }
-    let owner_alive = sys::pid_alive(entry.owner.pid, &entry.owner.host);
+    let owner_alive = entry.owner.alive();
     if entry.state == State::Creating && owner_alive {
         report.items.push(Item::new(
             "worktree",
@@ -672,10 +669,7 @@ fn create_worktree(
             secs: 0.0,
         },
         created_at: sys::now_rfc3339(),
-        owner: Owner {
-            pid: std::process::id(),
-            host: sys::hostname(),
-        },
+        owner: Owner::me(),
         db: cfg
             .db
             .as_ref()

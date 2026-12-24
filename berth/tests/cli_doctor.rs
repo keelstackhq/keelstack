@@ -180,6 +180,10 @@ fn dead_creating_owner_is_drift() {
     let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     m["worktrees"][0]["state"] = "creating".into();
     m["worktrees"][0]["owner"]["pid"] = pid.into();
+    m["worktrees"][0]["owner"]
+        .as_object_mut()
+        .unwrap()
+        .remove("started");
     fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
     let (code, v) = doctor(&fx);
     assert_eq!(code, 1, "{v}");
@@ -256,6 +260,10 @@ fn mark_creating_live(fx: &Fixture) {
     let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     m["worktrees"][0]["state"] = "creating".into();
     m["worktrees"][0]["owner"]["pid"] = std::process::id().into();
+    m["worktrees"][0]["owner"]
+        .as_object_mut()
+        .unwrap()
+        .remove("started");
     fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
 }
 
@@ -558,6 +566,10 @@ fn kill_owner(fx: &Fixture) {
     let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     m["worktrees"][0]["state"] = "creating".into();
     m["worktrees"][0]["owner"]["pid"] = pid.into();
+    m["worktrees"][0]["owner"]
+        .as_object_mut()
+        .unwrap()
+        .remove("started");
     fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
 }
 
@@ -626,6 +638,10 @@ fn set_entry(fx: &Fixture, state: &str, pid: u32, host: &str) {
     let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     m["worktrees"][0]["state"] = state.into();
     m["worktrees"][0]["owner"]["pid"] = pid.into();
+    m["worktrees"][0]["owner"]
+        .as_object_mut()
+        .unwrap()
+        .remove("started");
     m["worktrees"][0]["owner"]["host"] = host.into();
     fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
 }
