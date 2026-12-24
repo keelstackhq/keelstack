@@ -21,7 +21,10 @@ use opendal::ErrorKind;
 use tracing::warn;
 
 pub use crate::gha_twirp::{GhaTwirp, vp_version};
-pub use archive::{Archived, archive_dir, dir_size, extract_archive, extract_stream};
+pub use archive::{
+    Archived, archive_dir, dir_size, extract_archive, extract_stream, extract_stream_within,
+    restore_limit,
+};
 pub use scope::Scope;
 
 use crate::envelope::Header;
@@ -202,10 +205,12 @@ fn random_suffix() -> String {
 }
 
 /// Extracts `body` into a new directory next to `dir`, then swaps it in place of `dir`. A
-/// failed extraction removes the new directory and leaves `dir` as it was.
+/// failed extraction (one unpacking to more than `limit` bytes too) removes the new directory
+/// and leaves `dir` as it was.
 async fn restore_into(
     dir: &Path,
     body: impl Stream<Item = std::io::Result<Bytes>> + Send,
+    limit: u64,
 ) -> anyhow::Result<()> {
     let name = dir
         .file_name()
@@ -225,7 +230,7 @@ async fn restore_into(
         .with_context(|| format!("cannot create {}", fresh.display()))?;
     // Removed on every early return and when the command is interrupted (the future dropped).
     let mut guard = FreshDir(Some(fresh.clone()));
-    extract_stream(body, &fresh)
+    extract_stream_within(body, &fresh, limit)
         .await
         .context("cannot extract the Vite+ cache archive")?;
     let old = parent.join(format!(".{name}.hoard-old-{}", random_suffix()));
@@ -310,14 +315,17 @@ fn pointed_key(pfx: &str, raw: &[u8]) -> Option<String> {
 /// Restores the newest archive for `os_arch` into `dir`, replacing what is there: the one of
 /// `scope`'s own ref, else of the first fallback ref that has a usable one. A ref without a
 /// pointer, or whose pointer is invalid or names a deleted or corrupt archive, has none; when
-/// no ref has one the outcome is `NotFound`.
+/// no ref has one the outcome is `NotFound`. An archive unpacking to more than
+/// [`restore_limit`] of `max_size` (`vp-max-size`) is an error.
 pub async fn vp_restore(
     backend: &VpBackend,
     cache_version: &str,
     scope: &Scope,
     os_arch: &str,
     dir: &Path,
+    max_size: u64,
 ) -> anyhow::Result<RestoreOutcome> {
+    let limit = restore_limit(max_size);
     let owned = dir.to_path_buf();
     tokio::task::spawn_blocking(move || sweep_debris(&owned)).await?;
     match backend {
@@ -333,7 +341,7 @@ pub async fn vp_restore(
                 };
                 match store.get(&key).await? {
                     GetOutcome::Hit(h, body) => {
-                        restore_into(dir, exact_len(body, h.size)).await?;
+                        restore_into(dir, exact_len(body, h.size), limit).await?;
                         return Ok(RestoreOutcome::Restored { key, bytes: h.size });
                     }
                     GetOutcome::Miss | GetOutcome::Corrupt => {}
@@ -361,8 +369,8 @@ pub async fn vp_restore(
                 }
             });
             match len {
-                Some(n) => restore_into(dir, exact_len(body, n)).await?,
-                None => restore_into(dir, body).await?,
+                Some(n) => restore_into(dir, exact_len(body, n), limit).await?,
+                None => restore_into(dir, body, limit).await?,
             }
             Ok(RestoreOutcome::Restored {
                 key,

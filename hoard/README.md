@@ -209,7 +209,8 @@ Details:
   cache.
 - Nothing is uploaded when the cache did not change since the restore. On r2 and fs, the archive
   it replaces on the same ref is deleted.
-- A cache larger than `vp-max-size` (default 2 GB) is not saved; run `vp cache clean`.
+- A cache larger than `vp-max-size` (default 2 GB) is not saved; run `vp cache clean`. A restore that would
+  unpack to more than twice that (plus 64 MiB) fails with a warning and leaves the directory as is.
 - Only tasks run through `vp run` use the task cache. When packages call `vp build`, `vp test` or
   `vp lint` directly (for example under turbo, which then caches them through hoard), the
   directory stays empty: restore prints `no cache found` and save prints `skipped: cache

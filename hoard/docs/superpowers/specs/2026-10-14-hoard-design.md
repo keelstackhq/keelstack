@@ -111,7 +111,7 @@ secrets as `""`).
 | `r2-lifecycle` | `auto` | `auto` \| `verify` \| `manual`; see §7.1 |
 | `max-age-days` | `7` | R2 lifecycle expiry; 1–36500 |
 | `max-size` | `5GB` | R2 size cap; accepts `KB`, `MB`, `GB`, `TB` (powers of 1000) |
-| `vp-max-size` | `2GB` | `vp save` only: when the regular files of the task-cache directory add up to more, the save is skipped with a hint to run `vp cache clean` (hoard never edits Vite+'s SQLite cache). Same units as `max-size` |
+| `vp-max-size` | `2GB` | `vp save` only: when the regular files of the task-cache directory add up to more, the save is skipped with a hint to run `vp cache clean` (hoard never edits Vite+'s SQLite cache). Same units as `max-size`. `vp restore` fails (one warning line, exit 0, the directory stays as it was) when the archive unpacks, tar headers included, to more than twice this plus 64 MiB |
 | `workspace`, `os-arch`, `run-key` | `.`, this machine, run id | `vp restore` / `vp save` only (§4.1) |
 | `refresh-on-hit` | on (r2) | Boolean (`--refresh-on-hit[=true\|false]`, `HOARD_REFRESH_ON_HIT=true\|false`, also `yes`/`no`, `1`/`0`; action input of the same name, default `true`): acts only with `storage=r2` and `mode=read-write`, where it is on unless set to `false`. Elsewhere it does nothing: silently when not set, with one info log when set to `true` (§7.3) |
 | `pack` | `auto` | `auto` \| `on` \| `off`; `auto` = on for `storage=github`, off for `fs`; ignored for `r2`. Turborepo artifacts are packed into a few large entries plus an index instead of one entry each (§6.5). When on, `write-behind` is not used for Turborepo artifacts |
