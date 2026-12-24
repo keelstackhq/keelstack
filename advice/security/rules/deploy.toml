@@ -1,0 +1,69 @@
+[[rule]]
+id = "SEC-DPL-001"
+level = "must"
+applies = ["deploy"]
+rule = "Expose only the public service port. Databases and admin ports stay on the private network."
+why = "Open admin ports are found by scanners in hours."
+sources = ["fly-security", "owasp-top10-2025#A02"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DPL-002"
+level = "must"
+applies = ["deploy"]
+rule = "Containers run as a non-root user. No secret in image layers or build args."
+why = "Image layers are readable by anyone with the image."
+sources = ["owasp-cheatsheets#Docker_Security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DPL-003"
+level = "must"
+applies = ["deploy"]
+rule = "A deploy token is scoped to one app and stored as a CI secret in a protected environment."
+why = "An org-wide token turns one leak into all apps."
+sources = ["fly-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DPL-004"
+level = "must"
+applies = ["deploy"]
+rule = "Force HTTPS. Debug endpoints, verbose errors and public source maps are off in production."
+why = "Production must not explain itself to attackers."
+sources = ["owasp-top10-2025#A02"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DPL-005"
+level = "should"
+applies = ["deploy"]
+rule = "Workers: secrets through `wrangler secret` or Secrets Store, never `vars`. Bindings only for what the Worker uses."
+why = "`vars` are plain text in config."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DPL-006"
+level = "should"
+applies = ["deploy"]
+rule = "Preview deployments never use production data or production secrets."
+why = "Previews run unreviewed code."
+sources = ["owasp-cicd"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DPL-007"
+level = "should"
+applies = ["deploy"]
+rule = "Pin base images by digest."
+why = "Tags move."
+sources = ["owasp-cheatsheets#Docker_Security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

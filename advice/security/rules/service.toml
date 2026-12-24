@@ -1,0 +1,29 @@
+[[rule]]
+id = "SEC-SVC-001"
+level = "must"
+applies = ["rust-service"]
+rule = "The router has tower layers for body limit, timeout and concurrency limit."
+why = "Without them one client can exhaust the service."
+sources = ["owasp-api-2023#API4"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-SVC-002"
+level = "must"
+applies = ["rust-service"]
+rule = "Admin, metrics and debug endpoints bind to a private interface or need auth."
+why = "They expose internals and control."
+sources = ["owasp-top10-2025#A02"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-SVC-003"
+level = "should"
+applies = ["rust-service"]
+rule = "Map errors to generic responses. Never format an error with `{:?}` into a response body."
+why = "Debug output leaks internals."
+sources = ["owasp-top10-2025#A10"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

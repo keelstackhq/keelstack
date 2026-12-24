@@ -1,0 +1,59 @@
+[[rule]]
+id = "SEC-DSK-001"
+level = "must"
+applies = ["desktop-app"]
+rule = "Tauri capabilities grant each window only the commands and scopes it needs. No wildcard fs, shell or http scope."
+why = "The webview is the attack surface; scopes limit it."
+sources = ["tauri-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DSK-002"
+level = "must"
+applies = ["desktop-app"]
+rule = "The webview loads bundled content only, with a CSP set in `tauri.conf.json`. No remote page gets IPC access."
+why = "A remote page with IPC is remote code execution."
+sources = ["tauri-security"]
+reviewed = "2026-12-24"
+check = { kind = "config", file = "**/tauri.conf.json", key = "app.security.csp", exists = true }
+
+[[rule]]
+id = "SEC-DSK-003"
+level = "must"
+applies = ["desktop-app"]
+rule = "Every IPC command validates its arguments in Rust as hostile input. Paths pass a scope check."
+why = "The frontend can be made to send anything."
+sources = ["tauri-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DSK-004"
+level = "must"
+applies = ["desktop-app"]
+rule = "Updates are signed and verified, and fetched over https."
+why = "The updater is a code execution channel."
+sources = ["tauri-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DSK-005"
+level = "must"
+applies = ["desktop-app"]
+rule = "Secrets go to the OS keychain, not to plain files or webview storage."
+why = "Local files are read by any process of the user."
+sources = ["tauri-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-DSK-006"
+level = "should"
+applies = ["desktop-app"]
+rule = "Open external URLs only after checking the scheme is https."
+why = "`file:` and custom schemes start other programs."
+sources = ["tauri-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

@@ -1,0 +1,59 @@
+[[rule]]
+id = "SEC-RS-001"
+level = "must"
+applies = ["rust"]
+rule = "No `unsafe` unless a recorded decision allows it (`unsafe_code = \"forbid\"`). Each allowed block has a `// SAFETY:` comment."
+why = "Unsafe code removes the guarantees you chose Rust for."
+sources = ["anssi-rust", "clippy-lints#undocumented_unsafe_blocks"]
+reviewed = "2026-12-24"
+check = { kind = "lint", tool = "rustc", name = "unsafe_code" }
+
+[[rule]]
+id = "SEC-RS-002"
+level = "must"
+applies = ["rust"]
+rule = "No panic on outside input: no `unwrap`, `expect`, direct indexing or `as` cast on data from outside. Return an error."
+why = "A panic is a denial of service."
+sources = ["anssi-rust", "clippy-lints#unwrap_used"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-RS-003"
+level = "must"
+applies = ["rust"]
+rule = "Math on sizes and lengths from input uses checked or saturating operations. Cap any allocation sized by input."
+why = "Overflow and huge allocations crash or corrupt."
+sources = ["anssi-rust", "clippy-lints#arithmetic_side_effects"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-RS-004"
+level = "must"
+applies = ["rust"]
+rule = "TLS uses rustls with verification on. Never `danger_accept_invalid_certs`."
+why = "Disabled verification is no TLS."
+sources = ["owasp-top10-2025#A04"]
+reviewed = "2026-12-24"
+check = { kind = "config", file = "**/*.rs", absent = "danger_accept_invalid_certs\\(\\s*true" }
+
+[[rule]]
+id = "SEC-RS-005"
+level = "should"
+applies = ["rust"]
+rule = "Hold secrets in `secrecy` or `zeroize` types. No `Debug` or `Display` that prints them."
+why = "Derived `Debug` puts secrets in logs."
+sources = ["anssi-rust"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-RS-006"
+level = "should"
+applies = ["rust"]
+rule = "`deny.toml` denies unknown registries, unknown git sources and yanked crates."
+why = "Keeps the dependency graph on vetted ground."
+sources = ["cargo-deny"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

@@ -1,0 +1,99 @@
+[[rule]]
+id = "SEC-ANY-001"
+level = "must"
+applies = ["any"]
+rule = "Treat every input from outside the process as hostile. Validate type, length, range and format at the boundary. Reject what is not allowed."
+why = "Injection and bad input handling stay in the top web risks."
+sources = ["owasp-top10-2025#A05", "owasp-asvs-5#V2"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-ANY-002"
+level = "must"
+applies = ["any"]
+rule = "Fail closed. On an error or an unknown state, deny access and stop. Never continue with partial state."
+why = "Mishandled error paths open access."
+sources = ["owasp-top10-2025#A10"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-ANY-003"
+level = "must"
+applies = ["any"]
+rule = "Never write a secret, token, password or personal data to logs, error messages, URLs or commits."
+why = "Logs and URLs are copied, cached and leaked."
+sources = ["owasp-top10-2025#A09", "owasp-cheatsheets#Logging"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-ANY-004"
+level = "must"
+applies = ["any"]
+rule = "Do not invent crypto, hashing, token or session schemes. Use the platform API or a maintained library."
+why = "Home-made schemes fail in ways tests do not show."
+sources = ["owasp-top10-2025#A04", "owasp-asvs-5#V11"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-ANY-005"
+level = "must"
+applies = ["any"]
+rule = "Security values (tokens, ids, nonces, keys) come from a CSPRNG: `getrandom`, `crypto.getRandomValues`. Never `Math.random` or a seeded generator."
+why = "Guessable values break every scheme built on them."
+sources = ["owasp-asvs-5#V11"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-ANY-006"
+level = "must"
+applies = ["any"]
+rule = "Never weaken or delete a security check, test, lint or CI gate to get green. Fix the cause or record a waiver."
+why = "A removed check hides the next real finding."
+sources = ["owasp-ai-coding"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-ANY-007"
+level = "must"
+applies = ["any"]
+rule = "Return generic errors to callers. Keep stack traces, SQL, paths and versions in server logs only."
+why = "Error detail maps the system for an attacker."
+sources = ["owasp-top10-2025#A02", "owasp-top10-2025#A10"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-ANY-008"
+level = "should"
+applies = ["any"]
+rule = "Give every token, role, binding and permission the smallest scope that works."
+why = "A stolen credential can do only what it was allowed to do."
+sources = ["owasp-top10-2025#A01"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-ANY-009"
+level = "should"
+applies = ["any"]
+rule = "Compare secrets, tokens and signatures in constant time (`subtle`, `crypto.timingSafeEqual`)."
+why = "Timing differences leak the value."
+sources = ["owasp-asvs-5#V11"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-ANY-010"
+level = "should"
+applies = ["any"]
+rule = "Log security events (login, denied access, admin change) with who, what and when, and without secrets."
+why = "Without the event nobody can detect or investigate an attack."
+sources = ["owasp-top10-2025#A09"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

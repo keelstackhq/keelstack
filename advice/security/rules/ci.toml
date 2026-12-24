@@ -1,0 +1,99 @@
+[[rule]]
+id = "SEC-CI-001"
+level = "must"
+applies = ["ci"]
+rule = "Pin every third-party action to a full commit SHA."
+why = "Tags move; a moved tag runs attacker code with your secrets."
+sources = ["zizmor#unpinned-uses", "gh-wellarch-actions"]
+reviewed = "2026-12-24"
+check = { kind = "lint", tool = "zizmor", name = "unpinned-uses" }
+
+[[rule]]
+id = "SEC-CI-002"
+level = "must"
+applies = ["ci"]
+rule = "Set `permissions: {}` or read-only at workflow level. Grant more per job, only what the job needs."
+why = "The default token can write to the repo."
+sources = ["zizmor#excessive-permissions", "gh-wellarch-actions"]
+reviewed = "2026-12-24"
+check = { kind = "lint", tool = "zizmor", name = "excessive-permissions" }
+
+[[rule]]
+id = "SEC-CI-003"
+level = "must"
+applies = ["ci"]
+rule = "Never put `${{ }}` of untrusted context (PR title, branch name, issue or comment body) in `run:`. Pass it through `env:` and quote it."
+why = "Template injection runs attacker text as shell."
+sources = ["zizmor#template-injection", "owasp-gha"]
+reviewed = "2026-12-24"
+check = { kind = "lint", tool = "zizmor", name = "template-injection" }
+
+[[rule]]
+id = "SEC-CI-004"
+level = "must"
+applies = ["ci"]
+rule = "No `pull_request_target` or `workflow_run` job checks out, builds or runs PR code. Never set `allow-unsafe-pr-checkout`."
+why = "PR code would run with base-repo secrets."
+sources = ["gh-checkout-v7", "zizmor#dangerous-triggers"]
+reviewed = "2026-12-24"
+check = { kind = "config", file = ".github/workflows/*.yml", absent = "allow-unsafe-pr-checkout" }
+
+[[rule]]
+id = "SEC-CI-005"
+level = "must"
+applies = ["ci"]
+rule = "A job that holds secrets or `id-token: write` installs no third-party code and restores no cache. Build in another job and pass the artifact."
+why = "An install hook in the publish job stole OIDC tokens in 2026."
+sources = ["chaindrop-2026", "owasp-cicd"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-CI-006"
+level = "must"
+applies = ["ci"]
+rule = "Never let a release or deploy job read a cache that an untrusted branch can write. Key caches by ref and purpose."
+why = "Cache poisoning crosses the branch boundary."
+sources = ["zizmor#cache-poisoning"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-CI-007"
+level = "must"
+applies = ["ci"]
+rule = "`actions/checkout` uses `persist-credentials: false` unless the job pushes."
+why = "The token stays on disk for every later step."
+sources = ["zizmor#artipacked"]
+reviewed = "2026-12-24"
+check = { kind = "lint", tool = "zizmor", name = "artipacked" }
+
+[[rule]]
+id = "SEC-CI-008"
+level = "must"
+applies = ["ci"]
+rule = "Secrets reach a step through `env:` from a protected environment. Never echo them, never put them in arguments, never expose them to fork PRs."
+why = "Arguments and logs are visible."
+sources = ["owasp-gha", "owasp-cicd"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-CI-009"
+level = "should"
+applies = ["ci"]
+rule = "Run zizmor on all workflows in CI."
+why = "It finds the workflow bugs reviewers miss."
+sources = ["zizmor"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-CI-010"
+level = "should"
+applies = ["ci"]
+rule = "Take a new action version only after it is 7 days old."
+why = "Compromised action releases are found within days."
+sources = ["gh-wellarch-actions"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

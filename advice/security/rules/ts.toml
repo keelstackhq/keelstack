@@ -1,0 +1,69 @@
+[[rule]]
+id = "SEC-TS-001"
+level = "must"
+applies = ["ts"]
+rule = "No `eval`, `new Function`, string timers, or `import()` and `require` of a value from input."
+why = "These turn data into code."
+sources = ["owasp-top10-2025#A05"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-TS-002"
+level = "must"
+applies = ["ts"]
+rule = "Never merge or assign untrusted keys into an object (`__proto__`, `constructor`). Parse into a schema, or use `Map` or `Object.create(null)`."
+why = "Prototype pollution changes every object."
+sources = ["owasp-cheatsheets#Prototype_Pollution_Prevention"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-TS-003"
+level = "must"
+applies = ["ts"]
+rule = "Validate external data at runtime with a schema. A type assertion (`as`) is not validation."
+why = "Types vanish at runtime."
+sources = ["owasp-asvs-5#V2"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-TS-004"
+level = "must"
+applies = ["ts"]
+rule = "`child_process`: `execFile` or `spawn` with an argument array. Never `exec` with input, never `shell: true`."
+why = "Shell strings turn input into commands."
+sources = ["owasp-cheatsheets#OS_Command_Injection_Defense"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-TS-005"
+level = "should"
+applies = ["ts"]
+rule = "Regex on untrusted input: no nested quantifiers, and cap the input length."
+why = "ReDoS blocks the event loop."
+sources = ["owasp-cheatsheets#Denial_of_Service"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-TS-006"
+level = "should"
+applies = ["ts"]
+rule = "Use `crypto.subtle` or `node:crypto` for primitives, not an npm package."
+why = "Fewer dependencies in the most sensitive code."
+sources = ["owasp-top10-2025#A04"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-TS-007"
+level = "should"
+applies = ["ts"]
+rule = "Check hosts with the `URL` parser. Never match URLs by substring or prefix."
+why = "`https://good.example.evil.net` passes a prefix check."
+sources = ["owasp-cheatsheets#SSRF"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

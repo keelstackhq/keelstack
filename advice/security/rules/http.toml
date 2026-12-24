@@ -1,0 +1,119 @@
+[[rule]]
+id = "SEC-HTTP-001"
+level = "must"
+applies = ["public-http"]
+rule = "Check authorization on the server for every route and every object id. Deny by default."
+why = "Broken access control is the top web risk."
+sources = ["owasp-top10-2025#A01", "owasp-api-2023#API1"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-002"
+level = "must"
+applies = ["public-http"]
+rule = "Validate body, query, params and headers with a schema. On writes reject unknown fields, so a client cannot set fields it must not."
+why = "Mass assignment and injection start with unchecked input."
+sources = ["owasp-api-2023#API3", "owasp-asvs-5#V2"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-003"
+level = "must"
+applies = ["public-http"]
+rule = "Every route has a body size limit, a time limit and a page size limit."
+why = "Unbounded requests take the service down."
+sources = ["owasp-api-2023#API4"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-004"
+level = "must"
+applies = ["public-http"]
+rule = "Rate limit login, write and costly routes per client."
+why = "Stops brute force and abuse."
+sources = ["owasp-api-2023#API4", "owasp-api-2023#API6"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-005"
+level = "must"
+applies = ["public-http"]
+rule = "When the server fetches a URL from input: allow listed hosts only, https only, block private, link-local and metadata addresses after DNS resolution, follow no redirects."
+why = "SSRF reaches internal services and cloud credentials."
+sources = ["owasp-api-2023#API7", "owasp-cheatsheets#SSRF"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-006"
+level = "must"
+applies = ["public-http"]
+rule = "CORS uses an explicit origin list. Never `*` with credentials. Never reflect the `Origin` header."
+why = "A loose CORS policy lets any site act as the user."
+sources = ["mdn-security", "owasp-top10-2025#A02"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-007"
+level = "must"
+applies = ["public-http"]
+rule = "Send security headers: HSTS, `X-Content-Type-Options: nosniff`, `frame-ancestors`, `Referrer-Policy`, and a CSP on HTML."
+why = "Browser defenses are off until you turn them on."
+sources = ["mdn-security", "owasp-top10-2025#A02"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-008"
+level = "must"
+applies = ["public-http"]
+rule = "Routes that change state with cookie auth need CSRF defense: `SameSite` plus an Origin check or a token. A GET never changes state."
+why = "Another site can send the user's cookies."
+sources = ["owasp-cheatsheets#CSRF"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-009"
+level = "must"
+applies = ["public-http"]
+rule = "Verify a webhook signature over the raw body, in constant time, with a timestamp window, before you parse the body."
+why = "An unsigned webhook is a public write API."
+sources = ["owasp-api-2023#API10"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-010"
+level = "must"
+applies = ["public-http"]
+rule = "File upload: limit size, check type by content, store under a generated name outside the web root. Never use the client file name as a path."
+why = "Uploads lead to code execution and path traversal."
+sources = ["owasp-cheatsheets#File_Upload"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-011"
+level = "should"
+applies = ["public-http"]
+rule = "Build each response from named fields. Never serialize a database row or internal object as is."
+why = "Extra fields leak data."
+sources = ["owasp-api-2023#API3"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-HTTP-012"
+level = "should"
+applies = ["public-http"]
+rule = "Redirect targets come from an allowlist, never from raw input."
+why = "Open redirects carry phishing and token theft."
+sources = ["owasp-cheatsheets#Unvalidated_Redirects"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

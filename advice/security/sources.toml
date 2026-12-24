@@ -1,0 +1,271 @@
+# Security sources. `hash` is set by `bosun advice sources check --update`.
+
+[[source]]
+id = "owasp-top10-2025"
+title = "OWASP Top 10:2025"
+url = "https://top10.owasp.org/2025/0x00_2025-Introduction/"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "owasp-asvs-5"
+title = "OWASP Application Security Verification Standard 5.0"
+url = "https://github.com/OWASP/ASVS"
+feed = "https://github.com/OWASP/ASVS/releases.atom"
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "owasp-api-2023"
+title = "OWASP API Security Top 10 2023"
+url = "https://owasp.org/API-Security/editions/2023/en/0x11-t10/"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "owasp-cheatsheets"
+title = "OWASP Cheat Sheet Series"
+url = "https://cheatsheetseries.owasp.org/"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "owasp-ai-coding"
+title = "OWASP Secure Coding with AI cheat sheet"
+url = "https://cheatsheetseries.owasp.org/cheatsheets/Secure_Coding_with_AI_Cheat_Sheet.html"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "owasp-gha"
+title = "OWASP GitHub Actions Security cheat sheet"
+url = "https://cheatsheetseries.owasp.org/cheatsheets/GitHub_Actions_Security_Cheat_Sheet.html"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "owasp-cicd"
+title = "OWASP Top 10 CI/CD Security Risks"
+url = "https://owasp.org/www-project-top-10-ci-cd-security-risks/"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "owasp-llm"
+title = "OWASP Top 10 for LLM Applications 2026"
+url = "https://genai.owasp.org/resource/owasp-genai-llm-top-10-2026/"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "owasp-agentic"
+title = "OWASP Top 10 for Agentic Applications 2026"
+url = "https://genai.owasp.org/resource/owasp-top-10-for-agentic-application"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "owasp-masvs"
+title = "OWASP Mobile Application Security Verification Standard"
+url = "https://mas.owasp.org/MASVS/"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "slsa"
+title = "SLSA v1.0"
+url = "https://slsa.dev/spec/v1.0/"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "pnpm-supply"
+title = "pnpm: mitigating supply chain attacks"
+url = "https://pnpm.io/supply-chain-security"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "npm-trusted"
+title = "npm trusted publishers"
+url = "https://docs.npmjs.com/trusted-publishers"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "crates-trusted"
+title = "crates.io trusted publishing"
+url = "https://crates.io/docs/trusted-publishing"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "gh-checkout-v7"
+title = "GitHub: safer pull_request_target defaults for checkout"
+url = "https://github.blog/changelog/2026-06-18-safer-pull_request_target-defaults-for-github-actions-checkout"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "gh-wellarch-actions"
+title = "GitHub Well-Architected: securing Actions workflows"
+url = "https://wellarchitected.github.com/library/application-security/recommendations/actions-security/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "zizmor"
+title = "zizmor audits"
+url = "https://docs.zizmor.sh/audits/"
+feed = ""
+kind = "tool"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "cargo-deny"
+title = "cargo-deny checks"
+url = "https://embarkstudios.github.io/cargo-deny/"
+feed = ""
+kind = "tool"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "rustsec"
+title = "RustSec advisory database"
+url = "https://rustsec.org/"
+feed = ""
+kind = "tool"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "anssi-rust"
+title = "ANSSI secure Rust guidelines"
+url = "https://anssi-fr.github.io/rust-guide/"
+feed = ""
+kind = "standard"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "clippy-lints"
+title = "Clippy lints"
+url = "https://rust-lang.github.io/rust-clippy/master/"
+feed = ""
+kind = "tool"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "cf-workers"
+title = "Cloudflare Workers best practices"
+url = "https://developers.cloudflare.com/workers/best-practices/workers-best-practices/index.md"
+feed = "https://developers.cloudflare.com/workers/best-practices/workers-best-practices/index.md"
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "hono-middleware"
+title = "Hono built-in middleware (secure headers, CSRF, CORS, body limit)"
+url = "https://hono.dev/docs/middleware/builtin/secure-headers"
+feed = "https://hono.dev/llms.txt"
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "mdn-security"
+title = "MDN Web security"
+url = "https://developer.mozilla.org/en-US/docs/Web/Security"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "pg-docs"
+title = "PostgreSQL manual: row security, roles, SSL"
+url = "https://www.postgresql.org/docs/current/ddl-rowsecurity.html"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "sqlite-security"
+title = "SQLite: defense against the dark arts"
+url = "https://www.sqlite.org/security.html"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "tauri-security"
+title = "Tauri 2 security"
+url = "https://v2.tauri.app/security/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "rn-security"
+title = "React Native security"
+url = "https://reactnative.dev/docs/security"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "fly-security"
+title = "Fly.io security"
+url = "https://fly.io/docs/security/"
+feed = ""
+kind = "vendor"
+checked = "2026-12-24"
+hash = ""
+
+[[source]]
+id = "chaindrop-2026"
+title = "Microsoft: ChainDrop npm worm (2026-08)"
+url = "https://www.microsoft.com/en-us/security/blog/2026/08/04/chaindrop-supply-chain-compromise-anatomy-self-propagating-worm/"
+feed = ""
+kind = "incident"
+checked = "2026-12-24"
+hash = ""

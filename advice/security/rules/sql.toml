@@ -1,0 +1,79 @@
+[[rule]]
+id = "SEC-SQL-001"
+level = "must"
+applies = ["sql"]
+rule = "Use parameterized queries only. Never build SQL with string concat or format. Identifiers that vary come from an allowlist."
+why = "SQL injection is still found in generated code."
+sources = ["owasp-top10-2025#A05", "owasp-cheatsheets#SQL_Injection_Prevention"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-SQL-002"
+level = "must"
+applies = ["sql"]
+rule = "The app connects with a role that has only the rights it needs. Not the owner, not a superuser. Migrations use their own role."
+why = "Limits what one injection can do."
+sources = ["pg-docs", "owasp-top10-2025#A01"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-SQL-003"
+level = "must"
+applies = ["sql"]
+rule = "Remote database connections use TLS with certificate verification (`sslmode=verify-full`)."
+why = "Without verification anyone on the path can read and change data."
+sources = ["pg-docs", "owasp-top10-2025#A04"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-SQL-004"
+level = "must"
+applies = ["sql"]
+rule = "A destructive migration (drop, truncate, rewrite) is named in the PR with its backup or rollback."
+why = "Data loss cannot be reviewed away afterwards."
+sources = ["owasp-top10-2025#A08"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-SQL-005"
+level = "should"
+applies = ["sql"]
+rule = "Postgres with tenants: enable row level security and `FORCE ROW LEVEL SECURITY` on tenant tables."
+why = "The database enforces what the app might forget."
+sources = ["pg-docs"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-SQL-006"
+level = "should"
+applies = ["sql"]
+rule = "A `SECURITY DEFINER` function sets `search_path` itself."
+why = "Otherwise a caller can swap the objects it uses."
+sources = ["pg-docs"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-SQL-007"
+level = "should"
+applies = ["sql"]
+rule = "SQLite: for a database file you did not create, set `PRAGMA trusted_schema=OFF` and size limits before reading."
+why = "A crafted file can run SQL through views and triggers."
+sources = ["sqlite-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-SQL-008"
+level = "should"
+applies = ["sql"]
+rule = "Escape `%` and `_` in `LIKE` patterns from input."
+why = "Wildcards from input cause slow scans and data probing."
+sources = ["owasp-cheatsheets#SQL_Injection_Prevention"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

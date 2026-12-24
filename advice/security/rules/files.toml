@@ -1,0 +1,89 @@
+[[rule]]
+id = "SEC-FS-001"
+level = "must"
+applies = ["files-proc"]
+rule = "Run a subprocess with an argument array, never a shell string with input: `Command::new(..).args(..)`, `execFile`, `spawn` without `shell: true`."
+why = "Shell strings turn input into commands."
+sources = ["owasp-top10-2025#A05", "owasp-cheatsheets#OS_Command_Injection_Defense"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-FS-002"
+level = "must"
+applies = ["files-proc"]
+rule = "A path from input is resolved and checked to stay under the allowed root. Reject `..`, absolute paths and symlinks that leave the root."
+why = "Path traversal reads and overwrites any file."
+sources = ["owasp-top10-2025#A01", "anssi-rust"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-FS-003"
+level = "must"
+applies = ["files-proc"]
+rule = "Archive extraction checks every entry path, caps total size and entry count, and follows no links."
+why = "Zip slip and zip bombs."
+sources = ["owasp-cheatsheets#File_Upload"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-FS-004"
+level = "must"
+applies = ["files-proc"]
+rule = "A file with secrets is created with mode 0600 and written atomically (new file, then rename). Temp files come from a tempfile API."
+why = "Races and wide modes leak secrets to other users."
+sources = ["anssi-rust"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-FS-005"
+level = "must"
+applies = ["files-proc"]
+rule = "Parsers of untrusted data have size and depth limits. Never load data into something that runs code: no `eval`, no unsafe YAML load."
+why = "Deserialization and parser bombs."
+sources = ["owasp-top10-2025#A08"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-FS-006"
+level = "must"
+applies = ["files-proc"]
+rule = "Put `--` before untrusted positional arguments of a subprocess."
+why = "Input that starts with `-` becomes an option."
+sources = ["owasp-cheatsheets#OS_Command_Injection_Defense"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-FS-007"
+level = "must"
+applies = ["files-proc"]
+rule = "A download is fetched over https and verified by checksum or signature before use."
+why = "A swapped file runs as you."
+sources = ["slsa"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-FS-008"
+level = "should"
+applies = ["files-proc"]
+rule = "Give a subprocess an explicit environment. Do not pass on secrets it does not need."
+why = "Child processes leak what they inherit."
+sources = ["owasp-cicd"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-FS-009"
+level = "should"
+applies = ["files-proc"]
+rule = "Strip control and escape sequences from untrusted text before printing it to a terminal."
+why = "Escape sequences can rewrite what the user sees."
+sources = ["anssi-rust"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

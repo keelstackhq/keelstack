@@ -1,0 +1,79 @@
+[[rule]]
+id = "SEC-WEB-001"
+level = "must"
+applies = ["web-ui"]
+rule = "Never put untrusted data into `dangerouslySetInnerHTML`, `innerHTML`, `set:html` or `document.write`. If HTML is required, sanitize it with DOMPurify."
+why = "XSS runs attacker script as the user."
+sources = ["owasp-cheatsheets#Cross_Site_Scripting_Prevention", "owasp-top10-2025#A05"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WEB-002"
+level = "must"
+applies = ["web-ui"]
+rule = "A URL from data used in `href` or `src` is checked against allowed schemes (`https:`, `mailto:`). Block `javascript:`."
+why = "A link can carry script."
+sources = ["owasp-cheatsheets#Cross_Site_Scripting_Prevention"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WEB-003"
+level = "must"
+applies = ["web-ui"]
+rule = "CSP for scripts uses nonces or hashes. No `unsafe-inline`, no `unsafe-eval`."
+why = "CSP is the second line when escaping fails."
+sources = ["mdn-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WEB-004"
+level = "must"
+applies = ["web-ui"]
+rule = "A third-party script is self-hosted or loaded with SRI and a pinned version. Justify each one in the PR."
+why = "A compromised CDN script owns the page."
+sources = ["mdn-security", "owasp-top10-2025#A08"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WEB-005"
+level = "must"
+applies = ["web-ui"]
+rule = "No secret and no access decision in client code. The server enforces."
+why = "Anything in the browser can be read and changed."
+sources = ["owasp-top10-2025#A06"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WEB-006"
+level = "must"
+applies = ["web-ui"]
+rule = "`postMessage`: check `event.origin` against an allowlist on receive. Send with an explicit target origin."
+why = "Any window can post to yours."
+sources = ["mdn-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WEB-007"
+level = "should"
+applies = ["web-ui"]
+rule = "Do not keep tokens or personal data in `localStorage` or `sessionStorage`."
+why = "Script-readable storage falls to one XSS."
+sources = ["owasp-cheatsheets#HTML5_Security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-WEB-008"
+level = "should"
+applies = ["web-ui"]
+rule = "Turn on Trusted Types where the browser supports it."
+why = "Blocks DOM XSS sinks by default."
+sources = ["mdn-security"]
+reviewed = "2026-12-24"
+check = { kind = "review" }

@@ -1,0 +1,49 @@
+[[rule]]
+id = "SEC-REL-001"
+level = "must"
+applies = ["release"]
+rule = "Publish with trusted publishing (OIDC) on npm and crates.io. Keep no long-lived publish token in secrets."
+why = "A stored publish token is the worm's way to spread."
+sources = ["npm-trusted", "crates-trusted"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-REL-002"
+level = "must"
+applies = ["release"]
+rule = "Publish only from a protected environment on a protected tag or branch, in a job that only downloads the built artifact."
+why = "Limits who and what can reach the publish right."
+sources = ["slsa", "owasp-cicd"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-REL-003"
+level = "must"
+applies = ["release"]
+rule = "Tags and released artifacts are immutable. Never move a tag or replace a published file."
+why = "Users and pins trust what the tag meant yesterday."
+sources = ["gh-wellarch-actions"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-REL-004"
+level = "should"
+applies = ["release"]
+rule = "Attach provenance and checksums: `npm publish --provenance`, artifact attestations, a `SHA256SUMS` file."
+why = "Lets users verify where a build came from."
+sources = ["slsa", "npm-trusted"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
+
+[[rule]]
+id = "SEC-REL-005"
+level = "should"
+applies = ["release"]
+rule = "An install script for users verifies the checksum of what it downloaded before it runs it."
+why = "A swapped binary is caught before execution."
+sources = ["slsa"]
+reviewed = "2026-12-24"
+check = { kind = "review" }
