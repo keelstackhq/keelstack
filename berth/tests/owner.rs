@@ -107,3 +107,67 @@ fn down_stops_when_it_lost_the_entry() {
     assert!(wt(&fx, "a").join("work.txt").exists());
     assert_eq!(manifest(&fx)["worktrees"][0]["owner"]["pid"], 1);
 }
+
+/// Hand the only entry to a process of another host.
+fn abroad(fx: &Fixture, state: &str) {
+    own(fx, state, None);
+    let mut m = manifest(fx);
+    m["worktrees"][0]["owner"]["host"] = "elsewhere.invalid".into();
+    let path = fx.repo.join(".agents/worktrees.json");
+    fs::write(path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
+}
+
+/// A `down` that died on another host: plain `down` finishes it, after its own work checks.
+#[test]
+fn down_takes_over_a_removing_task_of_another_host() {
+    let fx = world("");
+    abroad(&fx, "removing");
+    write(&wt(&fx, "a"), "work.txt", "unsaved");
+    let out = berth(&fx, &["down", "a", "--json"]);
+    assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+    let v = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(v.contains("uncommitted changes"), "{v}");
+    assert!(wt(&fx, "a").join("work.txt").exists());
+    fs::remove_file(wt(&fx, "a").join("work.txt")).unwrap();
+    let out = berth(&fx, &["down", "a"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(!wt(&fx, "a").exists());
+}
+
+/// `--force` skips the work check, so whoever names it says what it would discard.
+#[test]
+fn advice_to_force_a_task_of_another_host_names_the_work() {
+    let fx = world("");
+    abroad(&fx, "creating");
+    for (work, want) in [(false, "no work at risk"), (true, "uncommitted changes")] {
+        if work {
+            write(&wt(&fx, "a"), "work.txt", "unsaved");
+        }
+        for args in [
+            &["down", "a", "--json"][..],
+            &["doctor", "--json"],
+            &["doctor", "--fix", "--json"],
+        ] {
+            let out = berth(&fx, args);
+            let v: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let advice: Vec<&str> = v["items"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|i| i["reason"].as_str())
+                .filter(|r| r.contains("--force"))
+                .collect();
+            assert!(!advice.is_empty(), "{args:?}: {v}");
+            assert!(advice.iter().all(|r| r.contains(want)), "{args:?}: {v}");
+        }
+    }
+    // A dead `down` needs no --force at all.
+    abroad(&fx, "removing");
+    let out = berth(&fx, &["doctor", "--fix", "--json"]);
+    let v = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(
+        v.contains("cannot verify") && v.contains("run berth down a"),
+        "{v}"
+    );
+    assert!(!v.contains("--force"), "{v}");
+}

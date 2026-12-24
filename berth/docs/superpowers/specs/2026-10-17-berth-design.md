@@ -405,9 +405,10 @@ teardown hook, the database drop (below), `git worktree remove` (`--force` passe
 release ports, drop the manifest entry. berth never runs `git worktree prune`: it would also drop
 other worktrees whose directory is away (an unmounted disk) with their HEADs.
 `down` refuses (exit 1) while a live process is still creating or removing the task, and `--delete-branch`
-resolves `[worktree].base` at that moment. An owner on another host cannot be verified and counts
-as live; there the refusal (and `doctor`'s "cannot verify" item) names `berth down --force <task>`,
-and `--force` skips this refusal. A live owner pid on this host refuses even with `--force` (it
+resolves `[worktree].base` at that moment. An owner on another host cannot be verified. Its
+`removing` task is taken over by a plain `down`, with every work check. Its `creating` task counts as
+live; there the refusal (and `doctor`'s "cannot verify" item) names `berth down --force <task>` with
+the work that would discard ("at risk: uncommitted changes", "no work at risk"), and `--force` skips this refusal. A live owner pid on this host refuses even with `--force` (it
 may be a real running `up` or `down`). After teardown, `down` takes the repo lock again and goes on
 only if the entry is still `removing` and its own; else it is refused and the worktree stays. `down` only inspects, runs hooks in and removes a path that
 `git worktree list` reports as a linked worktree; any other directory is left in place (item
@@ -462,7 +463,7 @@ Lock-free and file-free like `ls`, unless `--fix`: then it first repairs what a 
 `creating` entry with a dead owner, a `removing` entry, a `ready` entry whose directory is gone: each
 repaired as below; stale registry blocks of any repo: removed under the user lock), reports each as a
 `remove` item; a live same-host owner is in progress (`down` records itself as owner of a `removing`
-entry), and an owner on another host is never removed (drift: `berth down --force <task>`), and re-checks; exit 1 only for drift it could not fix. A removal that fails (a locked worktree, say) is that task's `drift` item with git's reason, not an abort: the other repairs still run. Without `--fix` it writes nothing. Manifest, exclude, port and owner checks run only when
+entry), and an owner on another host is never removed (drift: `berth down <task>` for `removing`, `berth down --force <task>` and the work at risk for `creating`), and re-checks; exit 1 only for drift it could not fix. A removal that fails (a locked worktree, say) is that task's `drift` item with git's reason, not an abort: the other repairs still run. Without `--fix` it writes nothing. Manifest, exclude, port and owner checks run only when
 `.agents/worktrees.json` exists. A listening port is drift only when its task is not `ready` or
 its worktree directory is gone.
 With `[db]`: `db tools` is `drift` when `createdb`/`dropdb` (postgres) or `docker` (compose) is

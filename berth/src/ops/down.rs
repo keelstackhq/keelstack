@@ -107,6 +107,21 @@ pub(crate) fn work_at_risk(main: &Path, wt: &WorktreeInfo) -> Result<Option<Risk
     lost_head(main, wt)
 }
 
+/// `berth down --force <task>` with what it would discard: `--force` skips the work check.
+pub(crate) fn force_advice(main: &Path, entry: &Entry) -> String {
+    let risk = match find_worktree(main, &entry.path) {
+        Ok(Some(wt)) => work_at_risk(main, &wt),
+        Ok(None) => Ok(None),
+        Err(err) => Err(err),
+    };
+    let found = match risk {
+        Ok(None) => "no work at risk".to_string(),
+        Ok(Some(risk)) => format!("at risk: {}", risk.what),
+        Err(err) => format!("could not check it for work: {}", err.reason()),
+    };
+    format!("berth down --force {} ({found})", entry.task)
+}
+
 /// The HEAD of `wt` when no branch, tag or other shared ref contains it.
 pub(crate) fn lost_head(main: &Path, wt: &WorktreeInfo) -> Result<Option<Risk>, BerthError> {
     // All zeros: a branch without commits.
@@ -154,24 +169,27 @@ pub(crate) fn down_task(
     let cfg = config::load(main)?;
     let path = entry.path.clone();
 
-    // 2. Someone is still creating or removing it. An owner on another host cannot be verified,
-    // so `--force` may override it; a live one on this host is a real `up` or `down` and always
-    // refuses.
+    // 2. Someone is still creating or removing it. A live owner on this host is a real `up` or
+    // `down` and always refuses. One on another host cannot be verified: a `removing` task is
+    // taken over (the checks below still apply, and the other `down` stops at step 7 once it
+    // lost the entry), a `creating` one only with `--force`.
     let busy = match entry.state {
-        State::Creating => Some(("created", "up")),
-        State::Removing => Some(("removed", "down")),
+        State::Creating => Some("created"),
+        State::Removing => Some("removed"),
         State::Ready | State::Failed => None,
     };
-    if let Some((doing, command)) = busy
+    if let Some(doing) = busy
         && entry.owner.alive()
     {
         let foreign = entry.owner.host != sys::hostname();
-        if !(foreign && force) {
+        if !(foreign && (force || entry.state == State::Removing)) {
             let reason = if foreign {
                 format!(
                     "task is being {doing} by pid {} on another host ({}); cannot verify; \
-                     if that {command} is gone, run berth down --force {task}",
-                    entry.owner.pid, entry.owner.host
+                     if that up is gone, run {}",
+                    entry.owner.pid,
+                    entry.owner.host,
+                    force_advice(main, &entry)
                 )
             } else {
                 format!("task is being {doing} by pid {}", entry.owner.pid)

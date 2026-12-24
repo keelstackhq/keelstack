@@ -10,7 +10,7 @@ use crate::config::{Config, Provider, Remote, Seed};
 use crate::copy::plan_copy;
 use crate::db;
 use crate::manifest::{Manifest, State, manifest_path};
-use crate::ops::down::Mode;
+use crate::ops::down::{Mode, force_advice};
 use crate::ops::up::worktree_path;
 use crate::ports::{BindProber, Prober};
 use crate::registry::{self, Registry};
@@ -105,7 +105,7 @@ pub fn doctor(ctx: &Ctx, fix: bool) -> Result<Report, BerthError> {
         items.extend(manifest_items(&manifest, main, &root)?);
         items.extend(exclude_items(main)?);
         items.extend(port_items(&manifest));
-        items.extend(owner_items(&manifest));
+        items.extend(owner_items(main, &manifest));
         items.extend(db_entry_items(&manifest));
         report.worktrees = manifest.worktrees;
     }
@@ -129,12 +129,17 @@ fn repair(ctx: &Ctx) -> Result<Vec<Item>, BerthError> {
             match e.state {
                 // Another host's owner cannot be checked: never remove, tell the user how.
                 State::Creating | State::Removing if e.owner.host != here => {
+                    let advice = if e.state == State::Creating {
+                        force_advice(main, e)
+                    } else {
+                        format!("berth down {task}")
+                    };
                     out.push(Item::new(
                         "worktree",
                         task,
                         Action::Drift,
                         format!(
-                            "owner on another host ({}); cannot verify; run berth down --force {task} if it is gone",
+                            "owner on another host ({}); cannot verify; if it is gone, run {advice}",
                             e.owner.host
                         ),
                     ));
@@ -354,7 +359,7 @@ fn port_items(manifest: &Manifest) -> Vec<Item> {
         .collect()
 }
 
-fn owner_items(manifest: &Manifest) -> Vec<Item> {
+fn owner_items(main: &Path, manifest: &Manifest) -> Vec<Item> {
     let here = sys::hostname();
     let bad: Vec<Item> = manifest
         .worktrees
@@ -369,8 +374,9 @@ fn owner_items(manifest: &Manifest) -> Vec<Item> {
                     Action::Drift,
                     format!(
                         "owner on another host ({}); cannot verify; run berth down {task} there, \
-                         or berth down --force {task} if that up is gone",
-                        e.owner.host
+                         or if that up is gone {}",
+                        e.owner.host,
+                        force_advice(main, e)
                     ),
                 ))
             } else if !e.owner.alive() {

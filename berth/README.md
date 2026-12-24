@@ -157,7 +157,8 @@ The cross-tool exit-code table is org decision
   the task as `drift: interrupted`; run `berth down <task>` and `berth up` again.
 - A task whose owner runs on another host counts as alive: `ls` never clears it. `doctor`
   reports a `creating` entry owned by another host as drift ("cannot verify"). `down` refuses
-  it too; if that `up` is gone, `berth down --force <task>` removes it. A live `up` or `down` on this host
+  it too and names the work at risk; if that `up` is gone, `berth down --force <task>` removes it. A
+  `removing` task of another host needs only `berth down <task>`. A live `up` or `down` on this host
   always refuses `down`, even with `--force`.
 - berth never edits tracked files. Its `.git/info/exclude` lines stay after `down`.
 - A corrupt `worktrees.json` or `ports.json` is exit 3 with a one-line fix. berth never rewrites
