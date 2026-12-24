@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-24.4b8d3d29",
+  "version": "2026-12-24.c47f562f",
   "topics": [
     "security",
     "performance"
@@ -629,6 +629,276 @@
       "checked": "2026-12-24",
       "hash": "",
       "topic": "security"
+    },
+    {
+      "id": "webdev-cwv",
+      "title": "web.dev Core Web Vitals + top-cwv",
+      "url": "https://web.dev/articles/top-cwv",
+      "feed": "https://web.dev/articles/llms.txt",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "webdev-budgets",
+      "title": "web.dev performance budgets",
+      "url": "https://web.dev/articles/incorporate-performance-budgets-into-your-build-tools",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "mdn-perf",
+      "title": "MDN Web Performance (+ HTTP caching)",
+      "url": "https://developer.mozilla.org/en-US/docs/Web/Performance",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "almanac",
+      "title": "HTTP Archive Web Almanac, Performance chapter",
+      "url": "https://almanac.httparchive.org/en/2025/performance",
+      "feed": "",
+      "kind": "standard",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "rfc9111",
+      "title": "HTTP Caching (RFC 9111)",
+      "url": "https://www.rfc-editor.org/rfc/rfc9111",
+      "feed": "",
+      "kind": "standard",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "react-docs",
+      "title": "react.dev (React Compiler, memo, transitions)",
+      "url": "https://react.dev/learn/react-compiler",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "preact-docs",
+      "title": "Preact docs (signals, compat differences)",
+      "url": "https://preactjs.com/guide/v10/signals/",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "astro-docs",
+      "title": "Astro docs (islands, images, prefetch)",
+      "url": "https://docs.astro.build/en/concepts/islands/",
+      "feed": "https://docs.astro.build/llms.txt",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "cf-workers",
+      "title": "Cloudflare Workers best practices (updated 2026-11-18)",
+      "url": "https://developers.cloudflare.com/workers/best-practices/workers-best-practices/index.md",
+      "feed": "https://developers.cloudflare.com/changelog/",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "cf-do",
+      "title": "Rules of Durable Objects",
+      "url": "https://developers.cloudflare.com/durable-objects/best-practices/rules-of-durable-objects/index.md",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "cf-d1",
+      "title": "D1 best practices (indexes, batch, read replication)",
+      "url": "https://developers.cloudflare.com/d1/best-practices/",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "cf-limits",
+      "title": "Workers platform limits (CPU, memory, subrequests)",
+      "url": "https://developers.cloudflare.com/workers/platform/limits/",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "hono-docs",
+      "title": "Hono docs (routers, presets, streaming)",
+      "url": "https://hono.dev/docs/concepts/routers",
+      "feed": "https://hono.dev/llms.txt",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "rust-perf-book",
+      "title": "The Rust Performance Book",
+      "url": "https://nnethercote.github.io/perf-book/",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "cargo-profiles",
+      "title": "Cargo book: profiles",
+      "url": "https://doc.rust-lang.org/cargo/reference/profiles.html",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "tokio-docs",
+      "title": "Tokio docs (blocking, spawn_blocking, bounded channels)",
+      "url": "https://tokio.rs/tokio/topics/bridging",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "rust-async-book",
+      "title": "Async Book (I/O, pitfalls)",
+      "url": "https://rust-lang.github.io/async-book/",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "min-sized-rust",
+      "title": "min-sized-rust",
+      "url": "https://github.com/johnthagen/min-sized-rust",
+      "feed": "",
+      "kind": "tool",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "pg-docs",
+      "title": "PostgreSQL manual: Performance Tips, Using EXPLAIN, Indexes",
+      "url": "https://www.postgresql.org/docs/current/performance-tips.html",
+      "feed": "",
+      "kind": "standard",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "index-luke",
+      "title": "Use The Index, Luke",
+      "url": "https://use-the-index-luke.com/",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "sqlite-docs",
+      "title": "SQLite: query planner, WAL, pragmas",
+      "url": "https://www.sqlite.org/queryplanner.html",
+      "feed": "",
+      "kind": "standard",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "rn-perf",
+      "title": "React Native performance + optimizing JS loading",
+      "url": "https://reactnative.dev/docs/performance",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "expo-perf",
+      "title": "Expo: startup metrics, reducing lag",
+      "url": "https://expo.dev/guides/react-native-startup-metrics-explained",
+      "feed": "https://docs.expo.dev/llms.txt",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "tauri-docs",
+      "title": "Tauri: app size, IPC",
+      "url": "https://v2.tauri.app/concept/size/",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "node-perf",
+      "title": "Node.js docs (diagnostics, compile cache, startup)",
+      "url": "https://nodejs.org/en/learn/diagnostics",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "fly-docs",
+      "title": "Fly.io docs (autostop, regions, concurrency limits)",
+      "url": "https://fly.io/docs/reference/configuration/",
+      "feed": "",
+      "kind": "vendor",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
+    },
+    {
+      "id": "turbo-docs",
+      "title": "Turborepo docs (caching, task graph)",
+      "url": "https://turborepo.com/docs",
+      "feed": "",
+      "kind": "tool",
+      "checked": "2026-12-24",
+      "hash": "",
+      "topic": "performance"
     }
   ],
   "rules": [
@@ -3467,6 +3737,1487 @@
         "kind": "review"
       },
       "topic": "security"
+    },
+    {
+      "id": "PERF-ANY-001",
+      "level": "must",
+      "applies": [
+        "any"
+      ],
+      "rule": "Measure before and after a performance change. Put both numbers and the command in the PR.",
+      "why": "Unmeasured optimizations often change nothing or make things slower.",
+      "sources": [
+        "rust-perf-book"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "evidence",
+        "what": "before and after numbers and the command"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-ANY-002",
+      "level": "must",
+      "applies": [
+        "any"
+      ],
+      "rule": "Bound all work on user data: every list, query, queue read, fetch and loop has a limit or pagination.",
+      "why": "Unbounded work is fine in tests and fails when data grows.",
+      "sources": [
+        "index-luke"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-ANY-003",
+      "level": "must",
+      "applies": [
+        "any"
+      ],
+      "rule": "No I/O call inside a loop when a batch call exists (N+1).",
+      "why": "Per-item round trips multiply latency and load with the row count.",
+      "sources": [
+        "index-luke"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-ANY-004",
+      "level": "must",
+      "applies": [
+        "any"
+      ],
+      "rule": "Every network call has a timeout. Retries have backoff and a cap.",
+      "why": "Without a timeout or retry cap, one slow dependency stalls callers and amplifies outages.",
+      "sources": [
+        "cf-workers"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-ANY-005",
+      "level": "should",
+      "applies": [
+        "any"
+      ],
+      "rule": "Run independent I/O concurrently, with a concurrency bound.",
+      "why": "Sequential awaits add latencies; unbounded fan-out exhausts connections.",
+      "sources": [
+        "tokio-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-ANY-006",
+      "level": "must",
+      "applies": [
+        "any"
+      ],
+      "rule": "Before adding a runtime dependency, state its size cost (bundle bytes or binary bytes). Prefer the platform API.",
+      "why": "Each dependency adds load, parse or binary size that is hard to remove later.",
+      "sources": [
+        "webdev-budgets"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "evidence",
+        "what": "added bundle or binary bytes of the dependency"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-ANY-007",
+      "level": "should",
+      "applies": [
+        "any"
+      ],
+      "rule": "A cache needs a key, a TTL and an invalidation rule. Do not cache to hide a slow query.",
+      "why": "A cache without invalidation serves stale data and hides the real cost.",
+      "sources": [
+        "rfc9111"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-ANY-008",
+      "level": "should",
+      "applies": [
+        "any"
+      ],
+      "rule": "Stream large payloads. Do not buffer a whole body or file in memory.",
+      "why": "Buffering makes memory grow with payload size and delays the first byte.",
+      "sources": [
+        "cf-workers"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-ANY-009",
+      "level": "must",
+      "applies": [
+        "any"
+      ],
+      "rule": "Never raise a budget or weaken a security rule to get green. Use a waiver with a reason.",
+      "why": "A raised budget or weaker rule hides the regression instead of fixing it.",
+      "sources": [],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-CLI-001",
+      "level": "must",
+      "applies": [
+        "rust-cli"
+      ],
+      "rule": "Rust CLI startup (`--version`) stays under the budget.",
+      "why": "CLIs run often, in loops and CI, so startup cost repeats.",
+      "sources": [
+        "rust-perf-book"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "rust_cli_startup_ms",
+        "max": 50,
+        "unit": "ms"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-CLI-002",
+      "level": "must",
+      "applies": [
+        "rust-cli"
+      ],
+      "rule": "The Rust CLI release binary stays under the size budget.",
+      "why": "Binary size affects download and install time.",
+      "sources": [
+        "min-sized-rust"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "rust_cli_artifact_bytes",
+        "max": 15728640,
+        "unit": "bytes"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-CLI-003",
+      "level": "should",
+      "applies": [
+        "rust-cli",
+        "npm-cli"
+      ],
+      "rule": "Load heavy parts lazily: no async runtime, network or big import for commands that do not need them.",
+      "why": "Commands that skip heavy setup start faster.",
+      "sources": [
+        "node-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-CLI-004",
+      "level": "must",
+      "applies": [
+        "npm-cli"
+      ],
+      "rule": "Node CLI startup (`--version`) stays under the budget.",
+      "why": "Node startup is dominated by loading modules.",
+      "sources": [
+        "node-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "npm_cli_startup_ms",
+        "max": 200,
+        "unit": "ms"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-CLI-005",
+      "level": "must",
+      "applies": [
+        "npm-cli"
+      ],
+      "rule": "The Node CLI bundle stays under the size budget.",
+      "why": "Bundle size affects install time and module loading.",
+      "sources": [
+        "node-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "npm_cli_bundle_gzip",
+        "max": 1048576,
+        "unit": "bytes"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-EXPO-001",
+      "level": "must",
+      "applies": [
+        "expo-app"
+      ],
+      "rule": "Long lists use FlashList or FlatList with stable keys, never `ScrollView` + `map`.",
+      "why": "ScrollView renders every item at once.",
+      "sources": [
+        "rn-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-EXPO-002",
+      "level": "must",
+      "applies": [
+        "expo-app"
+      ],
+      "rule": "Animations and gestures run on the UI thread (Reanimated, Gesture Handler).",
+      "why": "JS thread work makes animations and gestures drop frames.",
+      "sources": [
+        "expo-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-EXPO-003",
+      "level": "must",
+      "applies": [
+        "expo-app"
+      ],
+      "rule": "Measure in a release build, never in dev mode.",
+      "why": "Dev mode adds overhead that release builds do not have.",
+      "sources": [
+        "rn-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "evidence",
+        "what": "timings from a release build"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-EXPO-004",
+      "level": "should",
+      "applies": [
+        "expo-app"
+      ],
+      "rule": "`expo-image` with sizes and caching. No barrel imports. React Compiler on.",
+      "why": "Image decoding, barrel imports and re-renders cost startup time and memory.",
+      "sources": [
+        "expo-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-EXPO-005",
+      "level": "should",
+      "applies": [
+        "expo-app"
+      ],
+      "rule": "Defer work the first screen does not need.",
+      "why": "Work before first render delays startup.",
+      "sources": [
+        "expo-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-FLY-001",
+      "level": "must",
+      "applies": [
+        "fly"
+      ],
+      "rule": "`primary_region` is the database region. Concurrency soft and hard limits are set.",
+      "why": "Distance to the database adds latency to every query; limits drive load balancing.",
+      "sources": [
+        "fly-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-FLY-002",
+      "level": "should",
+      "applies": [
+        "fly"
+      ],
+      "rule": "Latency-sensitive apps keep `min_machines_running >= 1`.",
+      "why": "A stopped machine adds a cold start to the next request.",
+      "sources": [
+        "fly-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-LIB-001",
+      "level": "must",
+      "applies": [
+        "ts-lib"
+      ],
+      "rule": "ESM, `\"sideEffects\": false`, named exports, no barrel that pulls everything.",
+      "why": "Tree shaking needs ESM and side-effect-free modules.",
+      "sources": [
+        "webdev-budgets"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-LIB-002",
+      "level": "must",
+      "applies": [
+        "ts-lib"
+      ],
+      "rule": "Package size stays under the budget.",
+      "why": "Library bytes are paid by every consumer.",
+      "sources": [
+        "webdev-budgets"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "lib_gzip",
+        "max": 20000,
+        "unit": "bytes"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-PG-001",
+      "level": "must",
+      "applies": [
+        "postgres"
+      ],
+      "rule": "Each new or changed hot query has an index for its WHERE/JOIN/ORDER BY. Paste `EXPLAIN (ANALYZE, BUFFERS)` in the PR.",
+      "why": "Without an index a query scans the table and slows as it grows.",
+      "sources": [
+        "pg-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "evidence",
+        "what": "EXPLAIN (ANALYZE, BUFFERS) output"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-PG-002",
+      "level": "must",
+      "applies": [
+        "postgres"
+      ],
+      "rule": "List queries have `LIMIT`. Deep pages use keyset pagination, not `OFFSET`.",
+      "why": "OFFSET reads and discards every skipped row.",
+      "sources": [
+        "index-luke"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-PG-003",
+      "level": "must",
+      "applies": [
+        "postgres"
+      ],
+      "rule": "No `SELECT *` in application code.",
+      "why": "Extra columns cost I/O and transfer and defeat index-only scans.",
+      "sources": [
+        "pg-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-PG-004",
+      "level": "must",
+      "applies": [
+        "postgres"
+      ],
+      "rule": "Foreign keys are indexed. Indexes on live tables are built `CONCURRENTLY`.",
+      "why": "Unindexed foreign keys make joins and deletes scan; plain index builds block writes.",
+      "sources": [
+        "pg-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-PG-005",
+      "level": "must",
+      "applies": [
+        "postgres"
+      ],
+      "rule": "Transactions are short. No network call inside a transaction.",
+      "why": "Long transactions hold locks and delay vacuum.",
+      "sources": [
+        "pg-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-PG-006",
+      "level": "should",
+      "applies": [
+        "postgres"
+      ],
+      "rule": "Bulk writes use multi-row `INSERT` or `COPY`.",
+      "why": "Single-row inserts pay a round trip and often a commit each.",
+      "sources": [
+        "pg-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-PG-007",
+      "level": "must",
+      "applies": [
+        "postgres"
+      ],
+      "rule": "`statement_timeout` is set for the application role.",
+      "why": "A runaway query holds a connection and resources until stopped.",
+      "sources": [
+        "pg-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-RS-001",
+      "level": "must",
+      "applies": [
+        "rust"
+      ],
+      "rule": "Shipped binaries: `[profile.release]` sets `lto` (\"thin\" or \"fat\").",
+      "why": "LTO lets the compiler optimize across crates.",
+      "sources": [
+        "rust-perf-book"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "config",
+        "file": "Cargo.toml",
+        "key": "profile.release.lto",
+        "exists": true,
+        "required": false
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-RS-002",
+      "level": "must",
+      "applies": [
+        "rust"
+      ],
+      "rule": "`clippy::perf` is denied.",
+      "why": "The perf lint group catches common avoidable costs.",
+      "sources": [
+        "rust-perf-book"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "lint",
+        "tool": "clippy",
+        "name": "clippy::perf"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-RS-003",
+      "level": "must",
+      "applies": [
+        "rust"
+      ],
+      "rule": "A hot path change comes with a benchmark (criterion or divan) compared to main.",
+      "why": "Without a comparison a hot path regression goes unnoticed.",
+      "sources": [
+        "rust-perf-book"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "evidence",
+        "what": "benchmark result against main"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-RS-004",
+      "level": "should",
+      "applies": [
+        "rust"
+      ],
+      "rule": "No `clone()`, allocation or `Regex::new` inside a hot loop. Borrow, `with_capacity`, `LazyLock`.",
+      "why": "Allocation and recompilation per iteration dominate hot loops.",
+      "sources": [
+        "rust-perf-book"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-RS-005",
+      "level": "must",
+      "applies": [
+        "rust"
+      ],
+      "rule": "File and stdout I/O in loops is buffered (`BufReader`, `BufWriter`, locked stdout).",
+      "why": "Unbuffered I/O issues a system call per small read or write.",
+      "sources": [
+        "rust-perf-book"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-RS-006",
+      "level": "should",
+      "applies": [
+        "rust"
+      ],
+      "rule": "Profile (samply, flamegraph, dhat) before a non-trivial optimization.",
+      "why": "Profiles show where time goes; guesses are often wrong.",
+      "sources": [
+        "rust-perf-book"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "evidence",
+        "what": "profile showing the hot spot"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-RS-007",
+      "level": "must",
+      "applies": [
+        "rust"
+      ],
+      "rule": "`[profile.release]` sets `codegen-units = 1`.",
+      "why": "One codegen unit gives the optimizer the whole crate at once.",
+      "sources": [
+        "rust-perf-book"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "config",
+        "file": "Cargo.toml",
+        "key": "profile.release.codegen-units",
+        "equals": 1,
+        "required": false
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-SQL-001",
+      "level": "must",
+      "applies": [
+        "sqlite"
+      ],
+      "rule": "`journal_mode=WAL`, `synchronous=NORMAL`, `busy_timeout` set.",
+      "why": "WAL lets readers run during writes; busy_timeout avoids immediate lock errors.",
+      "sources": [
+        "sqlite-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-SQL-002",
+      "level": "must",
+      "applies": [
+        "sqlite"
+      ],
+      "rule": "Batch writes inside one transaction. Reuse prepared statements.",
+      "why": "Each implicit transaction pays a commit; preparing repeats parsing.",
+      "sources": [
+        "sqlite-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-SQL-003",
+      "level": "must",
+      "applies": [
+        "sqlite"
+      ],
+      "rule": "Hot queries use an index; check with `EXPLAIN QUERY PLAN`.",
+      "why": "A full scan grows with the table.",
+      "sources": [
+        "sqlite-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "evidence",
+        "what": "EXPLAIN QUERY PLAN output"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-SVC-001",
+      "level": "must",
+      "applies": [
+        "rust-service"
+      ],
+      "rule": "Never block the async runtime: no `std::fs`, `std::thread::sleep`, sync lock held across `.await`, or long CPU work in a task. Use `spawn_blocking` or rayon.",
+      "why": "A blocked worker thread stalls every task scheduled on it.",
+      "sources": [
+        "tokio-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "lint",
+        "tool": "clippy",
+        "name": "clippy::await_holding_lock"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-SVC-002",
+      "level": "must",
+      "applies": [
+        "rust-service"
+      ],
+      "rule": "Channels are bounded. Concurrency is limited (`Semaphore`, tower `ConcurrencyLimit`). No unbounded `spawn` per item.",
+      "why": "Unbounded queues and spawns grow until memory runs out.",
+      "sources": [
+        "tokio-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-SVC-003",
+      "level": "must",
+      "applies": [
+        "rust-service"
+      ],
+      "rule": "Inbound requests and outbound calls have timeouts (tower `TimeoutLayer`, client timeout).",
+      "why": "Without timeouts, slow peers hold tasks and connections.",
+      "sources": [
+        "tokio-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-SVC-004",
+      "level": "must",
+      "applies": [
+        "rust-service"
+      ],
+      "rule": "One shared connection pool, sized to the database limit. No connection per request.",
+      "why": "Connection setup is costly and the database caps connections.",
+      "sources": [
+        "pg-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-SVC-005",
+      "level": "should",
+      "applies": [
+        "rust-service"
+      ],
+      "rule": "Response compression on; bodies streamed.",
+      "why": "Compression and streaming cut transfer time and memory.",
+      "sources": [
+        "mdn-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-SVC-006",
+      "level": "should",
+      "applies": [
+        "rust-service"
+      ],
+      "rule": "A load smoke test (oha or k6) holds the p99 budget.",
+      "why": "Latency regressions show only under concurrent load.",
+      "sources": [],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "p99_ms",
+        "max": 100,
+        "unit": "ms"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-TAURI-001",
+      "level": "must",
+      "applies": [
+        "tauri-app"
+      ],
+      "rule": "No chatty IPC: batch calls, no `invoke` per frame or per item. Large data goes through channels or binary responses, not JSON.",
+      "why": "Each IPC call serializes data and crosses the process boundary.",
+      "sources": [
+        "tauri-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-TAURI-002",
+      "level": "must",
+      "applies": [
+        "tauri-app"
+      ],
+      "rule": "Heavy work runs in async Rust commands off the main thread.",
+      "why": "Work on the main thread freezes the window.",
+      "sources": [
+        "tauri-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-TAURI-003",
+      "level": "should",
+      "applies": [
+        "tauri-app"
+      ],
+      "rule": "Installer size stays under the budget.",
+      "why": "Installer size affects download and install time.",
+      "sources": [
+        "tauri-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "tauri_installer_bytes",
+        "max": 20971520,
+        "unit": "bytes"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-001",
+      "level": "must",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "The LCP image is in the HTML, has `fetchpriority=\"high\"` and no `loading=\"lazy\"`.",
+      "why": "A late-discovered or lazy LCP image delays the largest paint.",
+      "sources": [
+        "webdev-cwv"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "lcp_ms",
+        "max": 2500,
+        "unit": "ms"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-002",
+      "level": "must",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "Images, embeds and late content have `width`/`height`, `aspect-ratio` or `min-height`.",
+      "why": "Content without reserved space shifts the layout when it loads.",
+      "sources": [
+        "webdev-cwv"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "cls",
+        "max": 0.1,
+        "unit": "score"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-003",
+      "level": "must",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "Initial JS stays under the budget. Split by route. `import()` heavy or rare code.",
+      "why": "JS must be downloaded, parsed and run before the page responds.",
+      "sources": [
+        "webdev-budgets"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "js_initial_gzip",
+        "max": 150000,
+        "unit": "bytes"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-004",
+      "level": "must",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "No task over 50 ms in an event handler. Yield (`scheduler.yield()`) or move work off the main thread.",
+      "why": "Long tasks block input and raise INP.",
+      "sources": [
+        "webdev-cwv"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "inp_ms",
+        "max": 200,
+        "unit": "ms"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-005",
+      "level": "should",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "Lazy-load below-the-fold images. Serve AVIF/WebP with `srcset` and `sizes`.",
+      "why": "Offscreen and oversized images waste bandwidth needed for visible content.",
+      "sources": [
+        "mdn-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-006",
+      "level": "must",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "Fonts: self-hosted WOFF2, `font-display: swap` or `optional`, preload at most two.",
+      "why": "Fonts block or swap text; each preload competes with critical resources.",
+      "sources": [
+        "mdn-perf"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-007",
+      "level": "should",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "Animate only `transform` and `opacity`.",
+      "why": "Other properties trigger layout or paint on every frame.",
+      "sources": [
+        "webdev-cwv"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-008",
+      "level": "must",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "Hashed assets: `Cache-Control: public, max-age=31536000, immutable`. HTML: revalidate.",
+      "why": "Hashed files never change; HTML must pick up new hashes.",
+      "sources": [
+        "rfc9111"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-009",
+      "level": "should",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "Keep pages bfcache-eligible: no `unload` handler, no `no-store` on HTML without need.",
+      "why": "Back/forward cache restores a page without reloading it.",
+      "sources": [
+        "webdev-cwv"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-010",
+      "level": "should",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "Prefetch or prerender the likely next page (Speculation Rules, Astro prefetch).",
+      "why": "A prefetched page starts navigation with its resources already loaded.",
+      "sources": [
+        "webdev-cwv"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-011",
+      "level": "should",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "Virtualize lists above about 200 rows.",
+      "why": "Large DOMs slow rendering, layout and memory use.",
+      "sources": [
+        "react-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-012",
+      "level": "must",
+      "applies": [
+        "web-ui"
+      ],
+      "rule": "Every third-party script is `async`/`defer` and justified in the PR.",
+      "why": "Third-party scripts block the main thread and are outside your control.",
+      "sources": [
+        "webdev-cwv"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-013",
+      "level": "should",
+      "applies": [
+        "preact-app"
+      ],
+      "rule": "Preact: signals for hot state, stable keys, no new object as context value on each render.",
+      "why": "Unstable keys and new context objects re-render more than changed.",
+      "sources": [
+        "preact-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-014",
+      "level": "must",
+      "applies": [
+        "astro-site"
+      ],
+      "rule": "Astro: no JS by default. Use `client:visible` or `client:idle`; `client:load` only above the fold and interactive. Images through `astro:assets`.",
+      "why": "Every hydrated island ships and runs JavaScript.",
+      "sources": [
+        "astro-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WEB-015",
+      "level": "must",
+      "applies": [
+        "astro-site"
+      ],
+      "rule": "An Astro page ships no more JS than the `astro_js_gzip` budget.",
+      "why": "Astro output is mostly static; shipped JS should stay small.",
+      "sources": [
+        "astro-docs"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "astro_js_gzip",
+        "max": 50000,
+        "unit": "bytes"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-001",
+      "level": "must",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "Stream request and response bodies. Enforce a max size before reading a body in full.",
+      "why": "Workers have a memory limit; a buffered large body can exceed it.",
+      "sources": [
+        "cf-workers"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-002",
+      "level": "must",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "Use bindings (R2, KV, D1, Queues), not the Cloudflare REST API. Worker-to-Worker: service binding RPC.",
+      "why": "Bindings avoid an extra network hop, auth and API rate limits.",
+      "sources": [
+        "cf-workers"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-003",
+      "level": "must",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "Work the response does not need goes in `ctx.waitUntil()` or a Queue.",
+      "why": "The client waits for everything done before the response is returned.",
+      "sources": [
+        "cf-workers"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-004",
+      "level": "must",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "No request state in module scope. Pure, reusable setup (routers, compiled schemas) belongs in module scope.",
+      "why": "Isolates are reused across requests, so module state can leak between them.",
+      "sources": [
+        "cf-workers"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-005",
+      "level": "must",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "Remote Postgres goes through Hyperdrive; a new client per request.",
+      "why": "Hyperdrive pools connections near the database and avoids per-request setup.",
+      "sources": [
+        "cf-workers"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-006",
+      "level": "must",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "D1: index every column used in WHERE, JOIN, ORDER BY of hot queries; `db.batch()` for several statements; select only needed columns.",
+      "why": "D1 bills and slows by rows scanned; each statement is a round trip.",
+      "sources": [
+        "cf-d1"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "evidence",
+        "what": "EXPLAIN QUERY PLAN output of hot queries"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-007",
+      "level": "should",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "KV is for read-heavy, rarely written data. No counters or write-per-request in KV.",
+      "why": "KV is eventually consistent and limits writes per key.",
+      "sources": [
+        "cf-workers"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-008",
+      "level": "should",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "Cacheable GET routes set `Cache-Control` or use the Cache API.",
+      "why": "A cached response skips compute and database work.",
+      "sources": [
+        "rfc9111"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-009",
+      "level": "must",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "Durable Objects: one object per unit of coordination, never one global object. WebSockets use hibernation.",
+      "why": "One object runs single-threaded and becomes the bottleneck.",
+      "sources": [
+        "cf-do"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-010",
+      "level": "must",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "Worker bundle stays under the budget.",
+      "why": "Larger bundles raise startup time and can hit platform limits.",
+      "sources": [
+        "cf-limits"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "budget",
+        "metric": "worker_gzip",
+        "max": 1048576,
+        "unit": "bytes"
+      },
+      "topic": "performance"
+    },
+    {
+      "id": "PERF-WKR-011",
+      "level": "should",
+      "applies": [
+        "hono-worker"
+      ],
+      "rule": "Fan-out and batch jobs use Queues; long multi-step jobs use Workflows.",
+      "why": "Queues and Workflows retry and resume work a single request cannot hold.",
+      "sources": [
+        "cf-workers"
+      ],
+      "reviewed": "2026-12-24",
+      "stacks": [],
+      "status": "active",
+      "check": {
+        "kind": "review"
+      },
+      "topic": "performance"
     }
   ]
 }
