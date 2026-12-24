@@ -63,6 +63,7 @@ whole-branch review fixes done; PR #3.
 - 2026-11-16 · Fix round · busy-branch `git worktree add` runs with `LC_ALL=C LANG=C` (translated git still gets the hint; tested with a translating git shim); `hook worktree-create` maps `/` in names to `-` (`feat/x` → `feat-x`), `.`/`..` still exit 2, the original name is kept as `hook_name` and a different name mapping onto that task is refused (exit 1); spec §3/§6/§8, README · 4 tests seen failing first, fmt, clippy, `cargo test --locked` green
 - 2026-11-18 · CI minutes fixes · `ci` fails a draft PR in its first step (no job-level `if`, `ci-ok` unchanged), `pull_request` types add `ready_for_review`; `release.yml` concurrency carries bosun's documented exemption; spec §16; matrix job keeps every PR (no paths filter, which would change what `ci-ok` requires) with a `# ci-minutes: allow paths` exemption, owner choice
 - 2026-12-24 · Stack S4 T1 · `up` and `doctor --fix` repair without `--force` (`Mode::Repair`): uncommitted work refuses, rechecked under the lock and after teardown; `dirty` ignores config that hides files; spec §8, §11 · `tests/keep_work.rs`
+- 2026-12-24 · Stack S4 T2 · `down`, `gc`, repair and the `up` rollback keep a HEAD no ref has and a git operation in progress, also for a lost directory; no more `git worktree prune` (it dropped other worktrees); spec §8, §11 · `tests/keep_work.rs` 15/15
 
 ## Blocked
 

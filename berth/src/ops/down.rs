@@ -8,7 +8,7 @@ use crate::cache;
 use crate::cli::DownArgs;
 use crate::config;
 use crate::db;
-use crate::git;
+use crate::git::{self, WorktreeInfo};
 use crate::hooks::run_hooks;
 use crate::manifest::{Entry, Manifest, State};
 use crate::ops::up::{ports_item, repo_lock, unreserve};
@@ -50,6 +50,74 @@ fn broken(entry: &Entry) -> bool {
         State::Ready => !entry.path.exists(),
         State::Failed => false,
     }
+}
+
+/// Work that would be gone with a worktree, and what saves it.
+pub(crate) struct Risk {
+    pub what: String,
+    pub fix: String,
+    /// Whether `--force` helps (git cannot remove a worktree without its `.git`).
+    forcible: bool,
+}
+
+impl Risk {
+    fn new(what: impl Into<String>, fix: impl Into<String>) -> Self {
+        Risk {
+            what: what.into(),
+            fix: fix.into(),
+            forcible: true,
+        }
+    }
+
+    fn advice(&self, mode: Mode, task: &str) -> String {
+        let Risk { what, fix, .. } = self;
+        match mode {
+            _ if !self.forcible => format!("{what}; {fix}"),
+            Mode::Repair => {
+                format!("{what}; {fix}, or run berth down --force {task} to discard it")
+            }
+            _ => format!("{what}; {fix} or pass --force"),
+        }
+    }
+}
+
+/// What removing the registered worktree `wt` would lose: a git operation in progress,
+/// uncommitted changes, or a HEAD no ref has. Of a missing directory git still knows the HEAD.
+pub(crate) fn work_at_risk(main: &Path, wt: &WorktreeInfo) -> Result<Option<Risk>, BerthError> {
+    if wt.path.exists() {
+        if !git::is_toplevel(&wt.path)? {
+            return Ok(Some(Risk {
+                forcible: false,
+                ..Risk::new(
+                    format!("{} has no readable .git", wt.path.display()),
+                    "save what you need from it, delete the directory, then run berth down again",
+                )
+            }));
+        }
+        if let Some(name) = git::operation_in_progress(&wt.path)? {
+            return Ok(Some(Risk::new(
+                format!("{name} in progress"),
+                "finish or abort it",
+            )));
+        }
+        if git::dirty(&wt.path)? {
+            return Ok(Some(Risk::new("uncommitted changes", "commit them")));
+        }
+    }
+    lost_head(main, wt)
+}
+
+/// The HEAD of `wt` when no branch, tag or other shared ref contains it.
+pub(crate) fn lost_head(main: &Path, wt: &WorktreeInfo) -> Result<Option<Risk>, BerthError> {
+    // All zeros: a branch without commits.
+    if wt.head.bytes().all(|b| b == b'0') || git::on_a_ref(main, &wt.head)? {
+        return Ok(None);
+    }
+    let short = wt.head.get(..12).unwrap_or(&wt.head);
+    Ok(Some(Risk::new(
+        format!("HEAD {short} is on no branch or tag"),
+        format!("keep it with git branch <name> {short}"),
+    )))
 }
 
 /// `berth down <task>` for a task name already validated (also used by `gc`, `up` and `doctor`).
@@ -120,18 +188,19 @@ pub(crate) fn down_task(
     leave(main, &path);
 
     // Only a registered linked worktree is berth's to inspect, run hooks in or remove.
-    let registered = is_registered_worktree(main, &path)?;
+    let worktree = find_worktree(main, &path)?;
+    let registered = worktree.is_some();
 
     // 3 and 4. Refusals change nothing.
     let mut refusals = Vec::new();
-    if registered && path.exists() && !force && git::dirty(&path)? {
+    if !force
+        && let Some(wt) = &worktree
+        && let Some(risk) = work_at_risk(main, wt)?
+    {
+        let advice = risk.advice(mode, task);
         let reason = match mode {
-            Mode::Repair => format!(
-                "interrupted, but {} has uncommitted changes; commit them, or run berth down \
-                 --force {task} to discard them",
-                path.display()
-            ),
-            _ => "uncommitted changes; commit them or pass --force".into(),
+            Mode::Repair => format!("{} was interrupted with {advice}", path.display()),
+            _ => advice,
         };
         refusals.push(Item::new("worktree", task, Action::Refused, reason));
     }
@@ -235,25 +304,48 @@ pub(crate) fn down_task(
             ),
         ));
     } else {
-        if path.exists() {
-            let kept = |why: String| {
-                let way_out = match mode {
-                    Mode::Repair => format!("run berth down --force {task}"),
-                    _ => "pass --force".into(),
-                };
-                BerthError::Env(format!(
-                    "{why}; the entry stays `removing`: fix that or {way_out} to remove it anyway"
-                ))
+        // Looked up again: the teardown hook, or an agent beside it, may have worked since step 3.
+        if let Some(wt) = find_worktree(main, &path)? {
+            let risk = if force {
+                lost_head(main, &wt)
+            } else {
+                work_at_risk(main, &wt)
             };
-            // The teardown hook, or an agent beside it, may have written since step 3.
-            if !force && git::dirty(&path)? {
-                let why = format!("{} has uncommitted changes since teardown", path.display());
-                return Err(kept(why));
+            match risk {
+                Ok(Some(risk)) if !force => {
+                    return Err(BerthError::Env(format!(
+                        "after teardown: {}; the entry stays `removing`",
+                        risk.advice(mode, task)
+                    )));
+                }
+                Ok(Some(_)) => eprintln!(
+                    "warning: --force dropped HEAD {}, which no branch or tag has; git branch \
+                     <name> <that commit> restores it until git gc prunes it",
+                    wt.head
+                ),
+                Err(err) if !force => return Err(err),
+                Ok(None) | Err(_) => {}
             }
+        }
+        if path.exists() {
             git::worktree_remove(main, &path, force).map_err(|err| match err {
-                BerthError::Git { .. } if !force => kept(err.to_string()),
+                BerthError::Git { .. } if !force => {
+                    let way_out = match mode {
+                        Mode::Repair => format!("run berth down --force {task}"),
+                        _ => "pass --force".into(),
+                    };
+                    BerthError::Env(format!(
+                        "{err}; the entry stays `removing`: fix that or {way_out} to remove it anyway"
+                    ))
+                }
                 other => other,
             })?;
+        } else if registered {
+            // Only this record: `git worktree prune` would also drop the HEAD of any other
+            // worktree whose directory is away (an unmounted disk). A locked one stays.
+            if let Err(err) = git::worktree_remove(main, &path, force) {
+                eprintln!("warning: git keeps its record of {}: {err}", path.display());
+            }
         }
         items.push(Item::new(
             "worktree",
@@ -262,7 +354,6 @@ pub(crate) fn down_task(
             path.display().to_string(),
         ));
     }
-    git::worktree_prune(main)?;
     unreserve(&state, main, task)?;
     items.push(ports_item(&entry.ports, Action::Remove));
     let mut manifest = Manifest::load(main)?;
@@ -320,13 +411,13 @@ pub fn leave(main: &Path, worktree: &Path) {
     }
 }
 
-/// True when `path` is a linked worktree git knows about (never the main checkout).
-pub(crate) fn is_registered_worktree(main: &Path, path: &Path) -> Result<bool, BerthError> {
+/// The linked worktree git knows at `path` (never the main checkout).
+pub(crate) fn find_worktree(main: &Path, path: &Path) -> Result<Option<WorktreeInfo>, BerthError> {
     let want = crate::sys::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
     if crate::sys::path_within(&want, main) && crate::sys::path_within(main, &want) {
-        return Ok(false);
+        return Ok(None);
     }
-    Ok(git::worktree_list(main)?.iter().any(|w| {
+    Ok(git::worktree_list(main)?.into_iter().find(|w| {
         let have = crate::sys::canonicalize(&w.path).unwrap_or_else(|_| w.path.clone());
         crate::sys::path_within(&have, &want) && crate::sys::path_within(&want, &have)
     }))

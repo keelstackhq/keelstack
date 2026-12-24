@@ -159,3 +159,229 @@ fn repair_rechecks_under_the_lock() {
     assert_eq!(item(&v, "b").0, "drift", "{v}");
     assert!(wt(&fx, "b").exists(), "a healthy worktree was deleted");
 }
+
+/// Commit `file` in the worktree of `task`; returns the new HEAD.
+fn commit(fx: &Fixture, task: &str, file: &str) -> String {
+    let dir = wt(fx, task);
+    write(&dir, file, file);
+    git(&dir, &["add", file]);
+    git(&dir, &["commit", "-q", "-m", file]);
+    git(&dir, &["rev-parse", "HEAD"]).trim().to_string()
+}
+
+/// `a` with one commit, merged into main, then one more commit on a detached HEAD.
+fn detached_after_merge() -> (Fixture, String) {
+    let fx = world();
+    commit(&fx, "a", "one.txt");
+    git(&fx.repo, &["merge", "-q", "--ff-only", "berth/a"]);
+    git(&wt(&fx, "a"), &["checkout", "-q", "--detach"]);
+    let head = commit(&fx, "a", "two.txt");
+    (fx, head)
+}
+
+#[test]
+fn down_and_gc_keep_a_commit_no_ref_has() {
+    let (fx, head) = detached_after_merge();
+    let out = berth(&fx, &["gc", "--delete-branch", "--json"]);
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(0), "{v}");
+    let (action, reason) = item(&v, "a");
+    assert_eq!(action, "skipped", "{v}");
+    assert!(
+        reason.starts_with("kept: ") && reason.contains(&head[..12]),
+        "{reason}"
+    );
+    let out = berth(&fx, &["down", "a", "--json"]);
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(1), "{v}");
+    let (action, reason) = item(&v, "a");
+    assert_eq!(action, "refused");
+    assert!(
+        reason.contains(&format!("git branch <name> {}", &head[..12])),
+        "{reason}"
+    );
+    assert!(wt(&fx, "a").exists());
+    // The way out works.
+    git(&fx.repo, &["branch", "rescued", &head]);
+    let out = berth(&fx, &["down", "a"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+}
+
+#[test]
+fn a_detached_head_that_a_ref_has_is_fine() {
+    let fx = world();
+    commit(&fx, "a", "one.txt");
+    git(&wt(&fx, "a"), &["checkout", "-q", "--detach"]);
+    let out = berth(&fx, &["down", "a"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+}
+
+#[test]
+fn force_names_the_commit_it_drops() {
+    let (fx, head) = detached_after_merge();
+    let out = berth(&fx, &["down", "a", "--force"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(stderr(&out).contains(&head), "{}", stderr(&out));
+}
+
+#[test]
+fn repair_keeps_a_commit_no_ref_has() {
+    for cmd in [["up", "a", "--json"], ["doctor", "--fix", "--json"]] {
+        let (fx, _) = detached_after_merge();
+        interrupt(&fx, "creating");
+        let out = berth(&fx, &cmd);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        let reason = item(&json(&out), "a").1;
+        assert!(reason.contains("on no branch or tag"), "{reason}");
+        assert!(wt(&fx, "a").join("two.txt").exists());
+    }
+}
+
+/// The directory is gone (an unmounted disk, `rm -rf`), but git still knows its HEAD.
+#[test]
+fn a_lost_directory_still_protects_its_head() {
+    let (fx, head) = detached_after_merge();
+    fs::remove_dir_all(wt(&fx, "a")).unwrap();
+    for cmd in [["down", "a", "--json"], ["doctor", "--fix", "--json"]] {
+        let out = berth(&fx, &cmd);
+        assert_eq!(out.status.code(), Some(1), "{}", stderr(&out));
+        assert!(
+            git(&fx.repo, &["worktree", "list", "--porcelain"]).contains(&head),
+            "{cmd:?} dropped the last pointer to {head}"
+        );
+    }
+}
+
+/// `git worktree prune` drops every worktree whose directory is away, berth's or not.
+#[test]
+fn down_leaves_other_worktrees_registered() {
+    let fx = world();
+    let other = fx.root.path().join("other");
+    git(
+        &fx.repo,
+        &["worktree", "add", "-q", "--detach", other.to_str().unwrap()],
+    );
+    write(&other, "o.txt", "o");
+    git(&other, &["add", "."]);
+    git(&other, &["commit", "-q", "-m", "o"]);
+    let head = git(&other, &["rev-parse", "HEAD"]);
+    fs::rename(&other, fx.root.path().join("unmounted")).unwrap();
+    let out = berth(&fx, &["down", "a"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert!(git(&fx.repo, &["worktree", "list", "--porcelain"]).contains(head.trim()));
+}
+
+/// Run git where a conflict or a stop (exit 1) is the point.
+fn git_stops(fx: &Fixture, args: &[&str]) {
+    let _ = std::process::Command::new("git")
+        .current_dir(wt(fx, "a"))
+        .args([
+            "-c",
+            "user.name=t",
+            "-c",
+            "user.email=t@example.invalid",
+            "-c",
+            "sequence.editor=sed -i.bak s/^pick/edit/",
+        ])
+        .args(args)
+        .output()
+        .unwrap();
+}
+
+#[test]
+fn a_git_operation_in_progress_is_kept() {
+    let ops: [(&str, &[&str]); 5] = [
+        ("rebase", &["rebase", "-i", "HEAD~1"]),
+        ("merge", &["merge", "--no-commit", "--no-ff", "side"]),
+        ("cherry-pick", &["cherry-pick", "side"]),
+        ("revert", &["revert", "--no-edit", "HEAD~1"]),
+        ("bisect", &["bisect", "start"]),
+    ];
+    for (name, args) in ops {
+        let fx = world();
+        commit(&fx, "a", "one.txt");
+        write(&wt(&fx, "a"), "one.txt", "two");
+        git(&wt(&fx, "a"), &["commit", "-q", "-am", "two"]);
+        git(&fx.repo, &["merge", "-q", "--ff-only", "berth/a"]);
+        // `side` conflicts with `berth/a` for the cherry-pick; merges run with --no-commit.
+        git(&fx.repo, &["branch", "side", "HEAD~2"]);
+        let tmp = fx.root.path().join("side");
+        git(
+            &fx.repo,
+            &["worktree", "add", "-q", tmp.to_str().unwrap(), "side"],
+        );
+        let file = if name == "cherry-pick" {
+            "one.txt"
+        } else {
+            "s.txt"
+        };
+        write(&tmp, file, "side");
+        git(&tmp, &["add", "."]);
+        git(&tmp, &["commit", "-q", "-m", "side"]);
+        git_stops(&fx, args);
+
+        let v = json(&berth(&fx, &["gc", "--json"]));
+        let (action, reason) = item(&v, "a");
+        assert_eq!(action, "skipped", "{name}: {v}");
+        assert!(reason.contains(&format!("{name} in progress")), "{reason}");
+        let out = berth(&fx, &["down", "a", "--json"]);
+        let v = json(&out);
+        assert_eq!(out.status.code(), Some(1), "{name}: {v}");
+        let reason = item(&v, "a").1;
+        assert!(reason.contains(&format!("{name} in progress")), "{reason}");
+        assert!(wt(&fx, "a").exists(), "{name}");
+    }
+}
+
+/// A commit the teardown hook makes on a detached HEAD.
+#[test]
+fn commits_made_during_teardown_are_kept() {
+    let fx = Fixture::new();
+    fx.config(
+        &fx.repo,
+        "",
+        "[teardown]\nrun = \"git checkout -q --detach && git commit -q --allow-empty -m late\"",
+    );
+    up(&fx, "a");
+    let out = berth(&fx, &["down", "a"]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(stderr(&out).contains("on no branch or tag"));
+    assert!(wt(&fx, "a").exists());
+}
+
+/// The rollback of a failed `up` may drop setup's files, not commits.
+#[test]
+fn rollback_keeps_commits_no_ref_has() {
+    let fx = Fixture::new();
+    fx.config(
+        &fx.repo,
+        "",
+        "[setup]\nrun = \"git checkout -q --detach && git commit -q --allow-empty -m x && exit 1\"",
+    );
+    let out = berth(&fx, &["up", "a"]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    assert!(wt(&fx, "a").exists());
+    let v = json(&berth(&fx, &["ls", "--json"]));
+    assert_eq!(v["worktrees"][0]["state"], "failed", "{v}");
+}
+
+/// A half-deleted worktree (no `.git`) inside the main checkout: git would answer for main.
+#[test]
+fn a_worktree_without_its_git_file_is_not_judged_by_the_main_checkout() {
+    let fx = Fixture::new();
+    fx.config(&fx.repo, "", "[worktree]\nroot = \".worktrees\"");
+    write(
+        &fx.repo,
+        ".git/info/exclude",
+        "/.worktrees/\n/berth.toml\n/.agents/\n",
+    );
+    up(&fx, "a");
+    let dir = fx.repo.join(".worktrees/a");
+    write(&dir, "work.txt", "unsaved");
+    fs::remove_file(dir.join(".git")).unwrap();
+    let out = berth(&fx, &["down", "a", "--json"]);
+    let v = json(&out);
+    assert_eq!(out.status.code(), Some(1), "{v}");
+    assert!(item(&v, "a").1.contains(".git"), "{v}");
+    assert!(dir.join("work.txt").exists());
+}

@@ -44,7 +44,8 @@ refuses (exit 1) a second name that maps onto the same task.
 - `down` (task defaults to the worktree you are in) runs `[teardown]` and removes the worktree
   and its port block. Run from inside the worktree, berth first moves its own cwd to the main
   checkout (your shell must `cd` out). An unknown task is a no-op (exit 0). It refuses a dirty
-  worktree, untracked files included (`--force` overrides). The branch stays unless `--delete-branch` and it is merged
+  worktree, untracked files included, an unfinished rebase, merge or cherry-pick, and a detached
+  HEAD no branch or tag has (`--force` overrides). The branch stays unless `--delete-branch` and it is merged
   into `[worktree].base`.
 - `ls` lists worktrees with state, ahead/behind, dirty and (while something listens) ports.
   `env` prints the environment of a task, or of the worktree you are in: `eval "$(berth env)"`
@@ -53,7 +54,7 @@ refuses (exit 1) a second name that maps onto the same task.
   database tools, the sqlite template, turbo seeding and the hoard server when configured.
   `ls`, `env` and `doctor` take no locks and write nothing. After a crash (`kill -9` mid-`up`),
   `berth up <task>` again, or `berth doctor --fix` for everything: it removes interrupted tasks and
-  stale port blocks. Both keep a worktree with uncommitted changes (exit 1) and say how to go on.
+  stale port blocks. Both keep a worktree `down` would refuse (exit 1) and say how to go on.
 - `gc` runs `down` for every `ready` task whose worktree is clean and whose branch has commits
   that are all merged into `[worktree].base` (fast-forward, merge, or, with git 2.38+, squash or
   rebase). Fresh, dirty and unmerged tasks are kept. berth never fetches: `git pull` first.

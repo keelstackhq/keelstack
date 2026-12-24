@@ -421,6 +421,58 @@ pub fn dirty(wt: &Path) -> Result<bool, BerthError> {
     Ok(!run(wt, &args)?.is_empty())
 }
 
+/// Whether `dir` itself is the top of a readable checkout. False when its `.git` is gone, even
+/// inside another checkout, where git would answer for that one.
+pub fn is_toplevel(dir: &Path) -> Result<bool, BerthError> {
+    let args = [OsStr::new("rev-parse"), OsStr::new("--show-prefix")];
+    let out = exec(dir, &args, None)?;
+    Ok(out.status.success() && text(&out.stdout).is_empty())
+}
+
+/// The multi-step git operation `wt` is in the middle of, if any.
+pub fn operation_in_progress(wt: &Path) -> Result<Option<&'static str>, BerthError> {
+    let mut raw = run(wt, &["rev-parse", "--absolute-git-dir"])?;
+    while raw.ends_with(b"\n") || raw.ends_with(b"\r") {
+        raw.pop();
+    }
+    let git_dir = path_from_git(&raw)?;
+    for (file, name) in [
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+        ("MERGE_HEAD", "merge"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+        // Between two picks of a sequence neither *_HEAD exists.
+        ("sequencer", "cherry-pick or revert"),
+        ("BISECT_LOG", "bisect"),
+    ] {
+        if git_dir.join(file).exists() {
+            return Ok(Some(name));
+        }
+    }
+    // The reftable backend keeps these two out of the file system.
+    for (rev, name) in [
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ] {
+        if run_bool(wt, &["rev-parse", "--verify", "--quiet", rev])? {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a ref that outlives a worktree (branch, tag, remote branch, ...) contains `sha`.
+/// The refs of one worktree only (`refs/bisect`, `refs/worktree`, `refs/rewritten`) do not count.
+pub fn on_a_ref(main: &Path, sha: &str) -> Result<bool, BerthError> {
+    let contains = format!("--contains={sha}");
+    let out = run(main, &["for-each-ref", "--format=%(refname)", &contains])?;
+    let private = ["refs/bisect/", "refs/worktree/", "refs/rewritten/"];
+    Ok(text(&out)
+        .lines()
+        .any(|name| !private.iter().any(|p| name.starts_with(p))))
+}
+
 /// The subset of `paths` (relative to `main`) that git ignores.
 pub fn ignored(main: &Path, paths: &[String]) -> Result<BTreeSet<String>, BerthError> {
     if paths.is_empty() {

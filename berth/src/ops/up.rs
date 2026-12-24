@@ -15,7 +15,7 @@ use crate::git::{self, Repo};
 use crate::hooks::run_hooks;
 use crate::lock::{self, LockGuard};
 use crate::manifest::{DbEntry, Entry, Manifest, Owner, PortBlock, SetupStatus, State};
-use crate::ops::down::Mode;
+use crate::ops::down::{Mode, find_worktree, lost_head};
 use crate::ports::{self, BindProber};
 use crate::registry::{self, Block, Registry};
 use crate::report::{Action, Item, Report};
@@ -776,14 +776,35 @@ struct Job<'a> {
 }
 
 impl Job<'_> {
-    /// Roll back, or with `--keep-on-failure` mark the entry `failed` and keep everything.
+    /// Roll back, or with `--keep-on-failure` mark the entry `failed` and keep everything. A
+    /// worktree whose setup left commits no ref has, or an unfinished git operation, is kept too.
     /// Cleanup errors are reported on stderr; the caller returns the original failure.
     fn fail(&self, keep: bool, copied: &[String], setup: SetupStatus) {
-        if keep {
+        if keep || self.has_commits_at_risk() {
             cleanup("mark the entry failed", self.mark_failed(copied, setup));
         } else {
             self.rollback();
         }
+    }
+
+    /// Files setup left behind are not work (a failed install leaves plenty); commits are.
+    fn has_commits_at_risk(&self) -> bool {
+        let main = &self.repo.main;
+        let why = match find_worktree(main, self.path) {
+            Ok(Some(wt)) => match git::operation_in_progress(&wt.path) {
+                Ok(Some(name)) => Some(format!("{name} in progress")),
+                _ => lost_head(main, &wt).ok().flatten().map(|risk| risk.what),
+            },
+            _ => None,
+        };
+        if let Some(why) = &why {
+            eprintln!(
+                "warning: not rolled back, {why} in {}; berth down {} once it is safe",
+                self.path.display(),
+                self.task
+            );
+        }
+        why.is_some()
     }
 
     fn mark_failed(&self, copied: &[String], setup: SetupStatus) -> Result<(), BerthError> {
@@ -838,7 +859,6 @@ impl Job<'_> {
             "remove the worktree",
             git::worktree_remove(main, self.path, true),
         );
-        cleanup("prune worktrees", git::worktree_prune(main));
         if !self.branch_existed
             && matches!(git::commits_since(main, self.base_sha, self.branch), Ok(0))
         {

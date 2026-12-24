@@ -327,7 +327,9 @@ On failure after step 5, berth rolls back (teardown, database drop if this run c
 (postgres: `createdb` succeeded; compose: `up` was attempted; `dropdb --force`, errors only warn),
 worktree remove, branch delete if berth made it and it has no commits, ports freed) and exits 3 with the failed step and the last 20 hook-output
 lines; `--keep-on-failure` keeps it as `failed` (database included, `created` as recorded) for `down`
-later. Steps 6-7 run unlocked.
+later. Files setup left are removed with the worktree, but when setup left a HEAD no ref has or a
+git operation in progress, the task is kept as `failed` as if `--keep-on-failure` was given. Steps
+6-7 run unlocked.
 
 Atomic writes: temp file in the same directory, `fsync`, `rename`. Locks: `std::fs::File::lock`
 (advisory; confirm the stable MSRV at plan time), waiting up to 30 s, then exit 3 naming the lock
@@ -378,7 +380,12 @@ the process dies, and the holder sidecar is overwritten by the next holder.
 
 **down**: repo lock → `state: removing`. Refuse (exit 1, nothing changed) when the worktree has
 staged or unstaged changes, or untracked files git does not ignore, unless `--force`. Copied files
-are gitignored by rule (§8.3), so they never block. Commits are safe because the branch is kept;
+are gitignored by rule (§8.3), so they never block. Commits on a branch are safe because the branch
+is kept. Also refused without `--force`: a rebase, `git am`, merge, cherry-pick, revert or bisect in
+progress, and a HEAD that no branch, tag or other shared ref contains ("keep it with git branch
+<name> <sha>"), even when the worktree directory is gone, since git still records its HEAD. With
+`--force` such a HEAD is named on stderr. A directory whose `.git` is missing is refused: git
+cannot remove it. All of this is checked again after teardown (exit 3, the entry stays `removing`).
 `--delete-branch` deletes it only if it is merged into `base` (else refused, exit 1). "Merged"
 means the branch is an ancestor of `base`, or, with git >= 2.38, `git merge-tree --write-tree
 <base> <branch>` succeeds and yields base's own tree, i.e. every change of the branch is already
@@ -387,7 +394,8 @@ the object store (harmless; `git gc` prunes them), so the `gc` scan takes no loc
 berth state but is not strictly write-free. berth never fetches: it compares with the local `base`, so
 `git pull` first; with older git only the ancestor test applies. Then
 teardown hook, the database drop (below), `git worktree remove` (`--force` passed through only with berth's `--force`),
-`git worktree prune`, release ports, drop the manifest entry.
+release ports, drop the manifest entry. berth never runs `git worktree prune`: it would also drop
+other worktrees whose directory is away (an unmounted disk) with their HEADs.
 `down` refuses (exit 1) while a live process is still creating the task, and `--delete-branch`
 resolves `[worktree].base` at that moment. An owner on another host cannot be verified and counts
 as live; there the refusal (and `doctor`'s "cannot verify" item) names `berth down --force <task>`,
@@ -409,9 +417,9 @@ and, if the drop still fails, warns and continues (item `db <name> drift`, "not 
 by --force)").
 
 **Repair** (`up` on an interrupted task, `doctor --fix`) is `down` that ignores a failed teardown
-or database drop, but not work: uncommitted changes refuse as in plain `down`, and git never gets
-`--force`. Under the repo lock it first checks that the entry is still broken; if another berth
-repaired it meanwhile it is refused. Only the user's own `--force` deletes uncommitted work.
+or database drop, but not work: everything plain `down` refuses for the sake of work is refused
+here too, and git never gets `--force`. Under the repo lock it first checks that the entry is still broken; if another berth
+repaired it meanwhile it is refused. Only the user's own `--force` deletes work.
 "Uncommitted" ignores `status.showUntrackedFiles` and `diff.ignoreSubmodules`, and is checked
 again after teardown.
 
@@ -423,7 +431,8 @@ one commit beyond the recorded `base` (a fresh task is never "merged"), the bran
 the resolved `[worktree].base` (the "merged" rule of `down`, so squash merges count only with git
 >= 2.38; `git pull` first, berth never fetches) and the worktree is clean. Every other entry is
 item `worktree <task> skipped` with `kept: state <s>`, `worktree missing`, `branch missing`, `no
-commits yet`, `not merged into <base>` or `uncommitted changes`. `--dry-run` reports `ok` "would
+commits yet`, `not merged into <base>`, `uncommitted changes`, `<operation> in progress` or `HEAD
+<sha> is on no branch or tag`. `--dry-run` reports `ok` "would
 remove" and changes nothing. No entries: item `gc repo ok` "nothing to collect". The report's
 `worktrees` lists the entries removed (or that would be). Exit 0; 1 if a `down` refused (its
 refusal items are included); 3 if a `down` failed (an `error <task>` item; the other tasks still
