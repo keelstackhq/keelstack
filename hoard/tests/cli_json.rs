@@ -97,6 +97,8 @@ fn errors_before_the_run_are_json_too() {
         let (code, v) = json(&[command, "--json", "--storage", "r2"]);
         assert_eq!(code, 1, "{command}");
         assert!(v["error"].as_str().unwrap().contains("r2"), "{v}");
+        let (code, v) = json(&[command, "--json=true"]);
+        assert_eq!((code, &v["ok"]), (2, &Value::Bool(false)), "{v}");
         let (code, v) = json(&[command, "--json", "--bogus"]);
         assert_eq!(code, 2, "{command}");
         assert_eq!(v["command"], command);

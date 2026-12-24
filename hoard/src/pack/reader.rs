@@ -198,10 +198,13 @@ impl PackReader {
             match read_header(stream).await {
                 Ok(Some(x)) => break x,
                 Ok(None) => return Ok(self.mark_corrupt(hash)),
-                // `UnexpectedEof` is a truncated pack: it would end the same way again.
-                Err(e)
-                    if e.kind() != std::io::ErrorKind::UnexpectedEof && attempt + 1 < ATTEMPTS =>
-                {
+                // A truncated pack: it would end the same way again, and one bad pack must
+                // not open the breaker for the healthy ones.
+                Err(e) if e.kind() == std::io::ErrorKind::UnexpectedEof => {
+                    warn!("pack {} is truncated: {}", entry.pack, redacted(&e));
+                    return Ok(PackGet::Miss);
+                }
+                Err(_) if attempt + 1 < ATTEMPTS => {
                     backoff(attempt).await;
                     attempt += 1;
                 }

@@ -196,3 +196,27 @@ async fn failing_pack_reads_open_the_read_breaker() {
     // HEAD answers from the index: no storage request, so the breaker does not gate it.
     assert_eq!(head(&t, A).await.status(), 200);
 }
+
+#[tokio::test]
+async fn a_truncated_pack_does_not_open_the_read_breaker() {
+    let mock = common::gha_mock::spawn("tok-trunc").await;
+    let client = hoard::gha_twirp::GhaTwirp::new(&mock.url, "tok-trunc").unwrap();
+    let backend = std::sync::Arc::new(hoard::pack::backend::PackBackend::github(client, "v1"));
+    let names = common::pack::names("cache/", &[]);
+    // The index says a whole envelope; the stored pack ends inside its header.
+    let mut bad = common::pack::build_pack(&[(A, b"alpha")]);
+    bad.bytes.truncate(6);
+    let mut idx = common::pack::put_pack(&backend, &names.pack_key(1), &bad, 1000).await;
+    let good = common::pack::build_pack(&[(B, b"bravo")]);
+    idx.merge(&common::pack::put_pack(&backend, &names.pack_key(2), &good, 1000).await);
+    common::pack::put_index(&backend, &names.index_key(1), &idx).await;
+    let t = common::spawn_pack_server_on(backend, names).await;
+    for _ in 0..4 {
+        assert_eq!(get(&t, A).await.status(), 404);
+    }
+    assert_eq!(
+        get(&t, B).await.status(),
+        200,
+        "healthy packs stay readable"
+    );
+}

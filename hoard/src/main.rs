@@ -84,7 +84,8 @@ impl Command {
 /// The `--json` command asked for in raw argv, for failures before clap has parsed it.
 fn json_in_argv() -> Option<&'static str> {
     let args: Vec<_> = std::env::args_os().skip(1).collect();
-    if !args.iter().any(|a| a == "--json") {
+    let json = |a: &std::ffi::OsString| a == "--json" || a.to_string_lossy().starts_with("--json=");
+    if !args.iter().any(json) {
         return None;
     }
     let first = args
