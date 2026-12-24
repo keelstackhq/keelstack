@@ -252,7 +252,7 @@ The push always uses `token`, even if checkout kept its credentials, and it also
 template fetches of `splice update`: for a private template or channel repo, install the app there
 too and give the token step `owner:` and `repositories:` naming this repo and the template repos.
 Template `post` commands and migration steps run without secret-like environment variables
-(names ending in `_TOKEN`, `_PAT`, `_SECRET`, `_PASSWORD`, `_PASSWD`, `_KEY`, `_APIKEY` or `_CREDENTIALS`, with a `TOKEN` or `SECRET` part
+(names ending in `_TOKEN`, `_TOKENS`, `_PAT`, `_SECRET`, `_PASSWORD`, `_PASSWD`, `_PASSPHRASE`, `_KEY`, `_KEY_B64`, `_APIKEY`, `_CREDENTIALS`, `_DSN` or `DATABASE_URL`, with a `TOKEN` or `SECRET` part
 elsewhere, or `npm_config_*_auth*`); a post or step that needs a token is not supported. This
 keeps the bot's token out of tool logs, telemetry and package lifecycle scripts. It does not
 contain hostile template code: a process of the same user can still read splice's own environment
