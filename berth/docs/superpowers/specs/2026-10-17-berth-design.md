@@ -57,6 +57,7 @@ berth env [<task>] [--format sh|fish|pwsh|dotenv|json]   task defaults to the wo
 berth gc [--dry-run] [--delete-branch] [--json]
 berth doctor [--fix] [--json]
 berth hook worktree-create|worktree-remove|session-start|statusline   JSON payload on stdin
+berth completions bash|zsh|fish|elvish|powershell   the completion script; needs no repo, --json only confirms
 ```
 
 Global flags: `-C <dir>`, `--json`, `--no-color`, `-v`. `<task>` is a slug
@@ -542,7 +543,7 @@ src/config.rs               berth.toml (deny unknown fields), defaults, .worktre
 src/manifest.rs registry.rs .agents/worktrees.json; per-user ports.json; atomic writes
 src/lock.rs ports.rs        repo/user locks with owner record; slot hash, block search, bind probe
 src/git.rs copy.rs hooks.rs git CLI wrapper; allow-list copy; setup/teardown runner with timeout
-src/env.rs  src/ops/        placeholders and formats; up down ls env doctor
+src/env.rs  src/ops/        placeholders and formats; up down ls env gc doctor hook completions
 tests/                      cli_*.rs, concurrency.rs, secrets.rs, common/mod.rs, snapshots/
 ```
 
@@ -551,7 +552,7 @@ tests/                      cli_*.rs, concurrency.rs, secrets.rs, common/mod.rs,
 All fetching-free; versions are **not** stated here and are pinned exactly in the M1 plan after
 `cargo search`/crates.io checks, dated in `docs/PROGRESS.md`:
 
-- `clap` (derive) — CLI. `serde`, `serde_json` — manifest and `--json`. `toml` — config with
+- `clap` (derive) — CLI. `clap_complete` — `berth completions`. `serde`, `serde_json` — manifest and `--json`. `toml` — config with
   `deny_unknown_fields`. `thiserror` — error enum. `globset` not used: git matches the copy patterns via
   `ls-files --exclude`/`--exclude-from`. `wait-timeout` not used: std `try_wait` loop for hook timeouts.
 - Dev: `tempfile`, `assert_cmd`, `predicates`, `insta` (json, yaml features as needed).

@@ -31,6 +31,7 @@ berth env [<task>] [--format sh|fish|pwsh|dotenv|json]
 berth doctor [--fix] [--json]
 berth gc [--dry-run] [--delete-branch] [--json]
 berth hook worktree-create|worktree-remove|session-start|statusline   (Claude Code; JSON on stdin)
+berth completions bash|zsh|fish|elvish|powershell   # e.g. eval "$(berth completions bash)"
 ```
 
 Global flags: `-C <dir>`, `--json`, `--no-color`, `-v` (prints each git command and hook command

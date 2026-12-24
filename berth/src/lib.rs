@@ -57,6 +57,9 @@ pub fn run(cli: Cli) -> Result<Report, BerthError> {
             "hook has no report; it is handled by ops::hook::run".into(),
         ));
     }
+    if let cli::Command::Completions(args) = &cli.command {
+        return Ok(ops::completions::completions(args));
+    }
     let dir = match cli.dir {
         Some(dir) => dir,
         None => std::env::current_dir().map_err(|source| BerthError::Io {
@@ -78,6 +81,6 @@ pub fn run(cli: Cli) -> Result<Report, BerthError> {
         cli::Command::Env(args) => ops::env::env(&ctx, args),
         cli::Command::Gc(args) => ops::gc::gc(&ctx, args),
         cli::Command::Doctor(args) => ops::doctor::doctor(&ctx, args.fix),
-        cli::Command::Hook(_) => unreachable!("handled above"),
+        cli::Command::Hook(_) | cli::Command::Completions(_) => unreachable!("handled above"),
     }
 }

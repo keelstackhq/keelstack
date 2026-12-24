@@ -66,6 +66,7 @@ whole-branch review fixes done; PR #3.
 - 2026-12-24 · Stack S4 T2 · `down`, `gc`, repair and the `up` rollback keep a HEAD no ref has and a git operation in progress, also for a lost directory; no more `git worktree prune` (it dropped other worktrees); spec §8, §11 · `tests/keep_work.rs` 15/15
 - 2026-12-24 · Stack S4 T3 · owner records its process start time (`Owner::alive`, old manifests load); `down` refuses a live `removing` owner and re-checks ownership after teardown; spec §6, §11 · `tests/owner.rs` 4/4
 - 2026-12-24 · Stack S4 T4 · `[db].project` must contain `{task}`; `timeout_secs` 1 to 604800 and no clock overflow; staged copies are new files with mode 0600; spec §4, §10 · `tests/config.rs`, `tests/hooks.rs`, `src/copy.rs`
+- 2026-12-24 · Stack S4 T7 (berth half) · `berth completions <shell>` (`clap_complete`, no repo needed); spec §3, §15 · `tests/completions.rs` 2/2
 
 ## Blocked
 
