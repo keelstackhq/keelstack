@@ -34,6 +34,8 @@ const GHAC_HINT: &str = "run hoard through the GitHub Action, or use --storage r
 
 const TWIRP_TIMEOUT: Duration = Duration::from_secs(60);
 const BLOCK_TIMEOUT: Duration = Duration::from_secs(300);
+/// Tries of one idempotent request (spec §6.4).
+pub(crate) const ATTEMPTS: u32 = 3;
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
 /// Longest pause between two reads of a response body (downloads have no total bound).
 const READ_TIMEOUT: Duration = Duration::from_secs(30);
@@ -60,6 +62,39 @@ fn http(what: &'static str) -> impl FnOnce(reqwest::Error) -> GhaError {
     move |e| GhaError::Http {
         what,
         source: e.without_url(),
+    }
+}
+
+impl GhaError {
+    /// A failure worth repeating: a 5xx or a transport error. Not a rate limit, and not a
+    /// timeout (a hung service would stall every attempt for the full time limit).
+    pub(crate) fn is_transient(&self) -> bool {
+        match self {
+            Self::Status { status, .. } => (500..600).contains(status),
+            Self::Http { source, .. } => !source.is_timeout(),
+            _ => false,
+        }
+    }
+}
+
+/// The pause after failed attempt number `attempt` (from 0): about 100 ms, then 200 ms.
+pub(crate) async fn backoff(attempt: u32) {
+    let ms = rand::random_range(50..150u64) << attempt;
+    tokio::time::sleep(Duration::from_millis(ms)).await;
+}
+
+/// Runs an idempotent request up to [`ATTEMPTS`] times while it fails transiently.
+async fn retrying<T, F>(mut request: impl FnMut() -> F) -> Result<T, GhaError>
+where
+    F: Future<Output = Result<T, GhaError>>,
+{
+    let mut attempt = 0;
+    loop {
+        match request().await {
+            Err(e) if e.is_transient() && attempt + 1 < ATTEMPTS => backoff(attempt).await,
+            r => return r,
+        }
+        attempt += 1;
     }
 }
 
@@ -262,19 +297,21 @@ impl GhaTwirp {
             let id = block_id(ids.len());
             let n = block.len();
             let what = "Put Block";
-            let resp = self
-                .client
-                .put(with_query(
-                    url,
-                    &format!("comp=block&blockid={}", query_escape(&id)),
-                ))
-                .header("x-ms-version", AZURE_VERSION)
-                .timeout(BLOCK_TIMEOUT)
-                .body(block)
-                .send()
-                .await
-                .map_err(http(what))?;
-            blob_status(what, resp.status())?;
+            let block = Bytes::from(block);
+            let block_url = with_query(url, &format!("comp=block&blockid={}", query_escape(&id)));
+            retrying(|| async {
+                let resp = self
+                    .client
+                    .put(&block_url)
+                    .header("x-ms-version", AZURE_VERSION)
+                    .timeout(BLOCK_TIMEOUT)
+                    .body(block.clone())
+                    .send()
+                    .await
+                    .map_err(http(what))?;
+                blob_status(what, resp.status())
+            })
+            .await?;
             ids.push(id);
             total += n as u64;
             if n < BLOCK_SIZE {
@@ -287,17 +324,21 @@ impl GhaTwirp {
         }
         xml.push_str("</BlockList>");
         let what = "Put Block List";
-        let resp = self
-            .client
-            .put(with_query(url, "comp=blocklist"))
-            .header("x-ms-version", AZURE_VERSION)
-            .header("content-type", "application/xml")
-            .timeout(TWIRP_TIMEOUT)
-            .body(xml)
-            .send()
-            .await
-            .map_err(http(what))?;
-        blob_status(what, resp.status())?;
+        let list_url = with_query(url, "comp=blocklist");
+        retrying(|| async {
+            let resp = self
+                .client
+                .put(&list_url)
+                .header("x-ms-version", AZURE_VERSION)
+                .header("content-type", "application/xml")
+                .timeout(TWIRP_TIMEOUT)
+                .body(xml.clone())
+                .send()
+                .await
+                .map_err(http(what))?;
+            blob_status(what, resp.status())
+        })
+        .await?;
         Ok(total)
     }
 
@@ -309,7 +350,7 @@ impl GhaTwirp {
             size_bytes: size.to_string(),
             version,
         };
-        let r: FinalizeResp = self.call(what, &req).await?;
+        let r: FinalizeResp = retrying(|| self.call(what, &req)).await?;
         if !r.ok {
             return Err(GhaError::Protocol {
                 what,
@@ -333,7 +374,7 @@ impl GhaTwirp {
             restore_keys,
             version,
         };
-        match self.call::<_, GetResp>(what, &req).await {
+        match retrying(|| self.call::<_, GetResp>(what, &req)).await {
             Ok(r) if r.ok && !r.signed_download_url.is_empty() => {
                 let matched = if r.matched_key.is_empty() {
                     key.to_string()
@@ -359,14 +400,18 @@ impl GhaTwirp {
         GhaError,
     > {
         let what = "download";
-        let resp = self
-            .client
-            .get(url)
-            .header("x-ms-version", AZURE_VERSION)
-            .send()
-            .await
-            .map_err(http(what))?;
-        blob_status(what, resp.status())?;
+        let resp = retrying(|| async {
+            let resp = self
+                .client
+                .get(url)
+                .header("x-ms-version", AZURE_VERSION)
+                .send()
+                .await
+                .map_err(http(what))?;
+            blob_status(what, resp.status())?;
+            Ok(resp)
+        })
+        .await?;
         let len = resp.content_length();
         let body = resp
             .bytes_stream()
@@ -392,27 +437,32 @@ impl GhaTwirp {
                     msg: format!("invalid range: offset {offset}, length {len}"),
                 })?
                 - 1;
-        let resp = self
-            .client
-            .get(url)
-            .header("x-ms-version", AZURE_VERSION)
-            .header("range", format!("bytes={offset}-{end}"))
-            .send()
-            .await
-            .map_err(http(what))?;
-        if resp.status().as_u16() == 200 {
-            return Err(GhaError::Protocol {
-                what,
-                msg: "the server ignored the Range header (HTTP 200)".into(),
-            });
-        }
-        blob_status(what, resp.status())?;
-        if resp.status().as_u16() != 206 {
-            return Err(GhaError::Status {
-                what,
-                status: resp.status().as_u16(),
-            });
-        }
+        let range = format!("bytes={offset}-{end}");
+        let resp = retrying(|| async {
+            let resp = self
+                .client
+                .get(url)
+                .header("x-ms-version", AZURE_VERSION)
+                .header("range", &range)
+                .send()
+                .await
+                .map_err(http(what))?;
+            if resp.status().as_u16() == 200 {
+                return Err(GhaError::Protocol {
+                    what,
+                    msg: "the server ignored the Range header (HTTP 200)".into(),
+                });
+            }
+            blob_status(what, resp.status())?;
+            if resp.status().as_u16() != 206 {
+                return Err(GhaError::Status {
+                    what,
+                    status: resp.status().as_u16(),
+                });
+            }
+            Ok(resp)
+        })
+        .await?;
         Ok(resp
             .bytes_stream()
             .map_err(|e| std::io::Error::other(e.without_url())))

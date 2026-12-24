@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 // Coordination helper (hull piece `coordination`, D-035). Dependency-free.
 //   labels [--dry-run] [--offline] [--repo owner/name]   sync .github/labels.json to GitHub, never deletes
-//   check [--root dir]                                   COORDINATION.md, docs/coordination/project.md, labels.json
+//   check [--root dir]                                   COORDINATION.md, docs/coordination/{project.md,areas.json}, labels.json
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { pathsArg } from "./claims.mjs";
 
 const PROJECT_HEADINGS = [
   "Integration branch",
@@ -73,6 +74,30 @@ export function validateLabels(data) {
   return errs;
 }
 
+/** Every problem of a parsed areas.json, as messages. claims.mjs cannot work with a broken one. */
+export function validateAreas(data) {
+  if (!data || typeof data !== "object" || Array.isArray(data))
+    return ["areas.json: must be an object"];
+  const errs = [];
+  const { areas = [], integration = [] } = data;
+  const texts = (list) => Array.isArray(list) && list.every((x) => typeof x === "string" && x);
+  if (!texts(integration)) errs.push("areas.json: `integration` must be an array of branch names");
+  if (!Array.isArray(areas)) return [...errs, "areas.json: `areas` must be an array"];
+  for (const a of areas) {
+    if (typeof a?.agent !== "string" || !a.agent)
+      errs.push("areas.json: every area needs an agent");
+    else if (!texts(a.paths) || !a.paths.length)
+      errs.push(`areas.json: area of '${a.agent}' needs paths`);
+    else
+      try {
+        a.paths.forEach((p) => pathsArg(p));
+      } catch (e) {
+        errs.push(`areas.json: area of '${a.agent}': ${e.message}`);
+      }
+  }
+  return errs;
+}
+
 function checkTree(root) {
   const errs = [];
   const read = (rel) => {
@@ -85,7 +110,7 @@ function checkTree(root) {
   if (coord !== null) {
     if (!/coordination:\s*1\b/.test(coord))
       errs.push("COORDINATION.md: marker `coordination: 1` is missing");
-    for (let n = 1; n <= 8; n++)
+    for (let n = 1; n <= 9; n++)
       if (!new RegExp(`^## ${n}\\.`, "m").test(coord))
         errs.push(`COORDINATION.md: section ## ${n}. is missing`);
   }
@@ -98,12 +123,16 @@ function checkTree(root) {
     for (const h of PROJECT_HEADINGS)
       if (!heads.includes(h)) errs.push(`docs/coordination/project.md: heading '${h}' is missing`);
   }
-  const labels = read(".github/labels.json");
-  if (labels !== null) {
+  for (const [rel, validate] of [
+    [".github/labels.json", validateLabels],
+    ["docs/coordination/areas.json", validateAreas],
+  ]) {
+    const text = read(rel);
+    if (text === null) continue;
     try {
-      errs.push(...validateLabels(JSON.parse(labels)));
+      errs.push(...validate(JSON.parse(text)));
     } catch (e) {
-      errs.push(`.github/labels.json: not valid JSON (${e.message})`);
+      errs.push(`${rel}: not valid JSON (${e.message})`);
     }
   }
   return errs;

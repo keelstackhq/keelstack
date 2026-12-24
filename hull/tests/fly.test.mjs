@@ -71,7 +71,10 @@ test("Dockerfile: builder tag equals pins.toml rust, proxy-ca stage, gates, scra
   const pins = parsePins(await read(dir, "pins.toml"));
   assert.match(
     docker,
-    new RegExp(`^FROM rust:${pins.rust.replaceAll(".", "\\.")}-alpine AS build$`, "m"),
+    new RegExp(
+      `^FROM rust:${pins.rust.replaceAll(".", "\\.")}-alpine@sha256:[0-9a-f]{64} AS build$`,
+      "m",
+    ),
   );
   assert.match(docker, /^FROM scratch AS proxy-ca$/m);
   assert.match(docker, /^COPY --from=proxy-ca \/ \/usr\/local\/share\/ca-certificates\/$/m);

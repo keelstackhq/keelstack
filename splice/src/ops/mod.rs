@@ -4,6 +4,7 @@ pub mod add;
 pub mod adopt;
 pub mod channel;
 pub mod check;
+pub mod completions;
 pub mod diff;
 pub mod exclude;
 pub mod explain;

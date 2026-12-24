@@ -5,7 +5,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use super::risk_check::{
-    Found, decisive_review, delegation_blocked, review_models, submitted, verdict_inputs, withdrawn,
+    Found, autonomous_clean, decisive_review, delegation_blocked, independent_inputs,
+    review_models, submitted, unattended_flow, verdict_inputs, withdrawn,
 };
 use super::verdict::CONTEXT;
 use crate::core::approve::trust_files_in;
@@ -14,7 +15,8 @@ use crate::core::carry::{
 };
 use crate::core::records::{Record, parse_record};
 use crate::core::risk::{
-    OwnerView, UNVERIFIED_AUTHOR, VERDICT_AUTHOR, apply_record, is_bot_session, relayer_excluded,
+    OwnerView, UNVERIFIED_AUTHOR, VERDICT_AUTHOR, apply_record, ci_verdict, distinct_roots,
+    is_bot_session, relayer_excluded,
 };
 use crate::github::{Comment, Compare, GitCommit, Github, PrFile, Pull, Review, Status};
 
@@ -435,7 +437,12 @@ pub fn carry_verdict_in(
     if cands.is_empty() || linked.is_empty() || has_verdict(gh, &pull.head_sha) || !open() {
         return None;
     }
-    let (comments, excluded) = verdict_inputs(gh, pull.number, linked).ok()?;
+    // D-033: under the unattended policy the older head needs what its own status would.
+    let strict = unattended_flow(gh, pull).ok()?;
+    let (comments, excluded) = match strict {
+        Some(_) => independent_inputs(gh, pull).ok()?,
+        None => verdict_inputs(gh, pull.number, linked).ok()?,
+    };
     let models = review_models(gh, &pull.base_sha).ok()?;
     let mut reviews = gh.list_reviews(pull.number).ok()?;
     reviews.sort_by_key(|r| r.id);
@@ -449,6 +456,17 @@ pub fn carry_verdict_in(
         let Some(id) = approved_by_independent(&comments, &excluded, models.as_deref(), h) else {
             return false;
         };
+        // The newest record may approve a head that review-ci rejected: that head was red.
+        let all = (comments.iter()).map(|c| (c.user.as_str(), c.body.as_str(), c.unedited()));
+        if ci_verdict(all, h).is_some_and(|(approves, _)| !approves) {
+            return false;
+        }
+        if let Some(flow) = strict {
+            let clean = autonomous_clean(&comments, h, &excluded, models.as_deref(), flow);
+            if distinct_roots(clean).len() < flow.verdicts_needed {
+                return false;
+            }
+        }
         (check(gh, pull, default_branch, h))
             .map_err(|why| eprintln!("bosun: risk-check: no carry from {}: {why}", short(h)))
             .is_ok_and(|path| standing(&comments, &reviews, owners, &path, (h, Some(id))))

@@ -170,6 +170,28 @@ thread_local! {
     static NEW_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// The one workflow run `tool_rules` lets a session start (`signer.yml`) is for the repo it works
+/// in: `BOSUN_REPO` or `origin`, as `bosun approve --via-signer` reads it. Unknown is refused.
+fn signer_elsewhere(dir: &Path, tool: &str, input: &Value) -> Option<String> {
+    let text = |k: &str| input.get(k).and_then(Value::as_str).unwrap_or_default();
+    if tool != "mcp__github__actions_run_trigger" || text("method").trim() != "run_workflow" {
+        return None;
+    }
+    let here = match std::env::var("BOSUN_REPO") {
+        Ok(r) => crate::ctx::parse_repo(&r),
+        Err(_) => git_out(dir, &["remote", "get-url", "origin"])
+            .and_then(|u| crate::ctx::parse_remote_url(&u)),
+    };
+    let same = here.as_ref().is_some_and(|r| {
+        r.owner.eq_ignore_ascii_case(text("owner").trim())
+            && r.name.eq_ignore_ascii_case(text("repo").trim())
+    });
+    let here = here.map_or("unknown: set BOSUN_REPO".into(), |r| r.to_string());
+    (!same).then(|| {
+        format!("`{tool}` may run signer.yml only in this session's repo ({here}), with its `owner` and `repo`")
+    })
+}
+
 /// The new guard's judge; runs only when the legacy judge allows (see [`judge`]).
 fn judge_new(cwd: Option<&Path>, input: &Value, repeat: Option<String>) -> Option<String> {
     #[cfg(test)]
@@ -208,6 +230,9 @@ fn judge_new(cwd: Option<&Path>, input: &Value, repeat: Option<String>) -> Optio
     }
     if let Some(why) = tool_rules(tool, &tool_input, &branch_at, &default, &own_session()) {
         // `own_session` is the ctx session id (the hook's input `session_id` is Claude's UUID).
+        return Some(deny(&why));
+    }
+    if let Some(why) = signer_elsewhere(&dir, tool, &tool_input) {
         return Some(deny(&why));
     }
     if let Some(why) = answers_lock(tool, &tool_input).or_else(|| bosun_dir_lock(tool, &tool_input))

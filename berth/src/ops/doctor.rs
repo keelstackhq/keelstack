@@ -10,6 +10,7 @@ use crate::config::{Config, Provider, Remote, Seed};
 use crate::copy::plan_copy;
 use crate::db;
 use crate::manifest::{Manifest, State, manifest_path};
+use crate::ops::down::{Mode, force_advice};
 use crate::ops::up::worktree_path;
 use crate::ports::{BindProber, Prober};
 use crate::registry::{self, Registry};
@@ -24,7 +25,7 @@ const EXCLUDED: [&str; 2] = [".agents/worktrees.json", ".berth/x"];
 fn in_progress(e: &crate::manifest::Entry) -> bool {
     matches!(e.state, State::Creating | State::Removing)
         && e.owner.host == sys::hostname()
-        && sys::pid_alive(e.owner.pid, &e.owner.host)
+        && e.owner.alive()
 }
 
 fn canon(path: &Path) -> PathBuf {
@@ -104,7 +105,7 @@ pub fn doctor(ctx: &Ctx, fix: bool) -> Result<Report, BerthError> {
         items.extend(manifest_items(&manifest, main, &root)?);
         items.extend(exclude_items(main)?);
         items.extend(port_items(&manifest));
-        items.extend(owner_items(&manifest));
+        items.extend(owner_items(main, &manifest));
         items.extend(db_entry_items(&manifest));
         report.worktrees = manifest.worktrees;
     }
@@ -116,7 +117,7 @@ pub fn doctor(ctx: &Ctx, fix: bool) -> Result<Report, BerthError> {
 
 /// `--fix`: what a killed `up`, `down` or deleted directory leaves behind, repaired in the same
 /// order every command uses (repo lock inside `down_task`, then the user lock; never both held).
-/// Tasks go through `down_task --force`, which removes only a never-finished or vanished worktree.
+/// Tasks go through `down_task` in `Mode::Repair`: uncommitted work is kept and stays drift.
 fn repair(ctx: &Ctx) -> Result<Vec<Item>, BerthError> {
     let main = &ctx.repo.main;
     let mut out = Vec::new();
@@ -128,12 +129,17 @@ fn repair(ctx: &Ctx) -> Result<Vec<Item>, BerthError> {
             match e.state {
                 // Another host's owner cannot be checked: never remove, tell the user how.
                 State::Creating | State::Removing if e.owner.host != here => {
+                    let advice = if e.state == State::Creating {
+                        force_advice(main, e)
+                    } else {
+                        format!("berth down {task}")
+                    };
                     out.push(Item::new(
                         "worktree",
                         task,
                         Action::Drift,
                         format!(
-                            "owner on another host ({}); cannot verify; run berth down --force {task} if it is gone",
+                            "owner on another host ({}); cannot verify; if it is gone, run {advice}",
                             e.owner.host
                         ),
                     ));
@@ -149,7 +155,7 @@ fn repair(ctx: &Ctx) -> Result<Vec<Item>, BerthError> {
         }
         for (task, why) in broken {
             // A failed removal (a locked worktree, say) is drift for that task; the rest still gets fixed.
-            let item = match crate::ops::down::down_task(ctx, &task, true, false) {
+            let item = match crate::ops::down::down_task(ctx, &task, Mode::Repair, false) {
                 Ok(report) if report.exit_code == 0 => {
                     Item::new("worktree", &task, Action::Remove, format!("{why}: removed"))
                 }
@@ -353,7 +359,7 @@ fn port_items(manifest: &Manifest) -> Vec<Item> {
         .collect()
 }
 
-fn owner_items(manifest: &Manifest) -> Vec<Item> {
+fn owner_items(main: &Path, manifest: &Manifest) -> Vec<Item> {
     let here = sys::hostname();
     let bad: Vec<Item> = manifest
         .worktrees
@@ -368,11 +374,12 @@ fn owner_items(manifest: &Manifest) -> Vec<Item> {
                     Action::Drift,
                     format!(
                         "owner on another host ({}); cannot verify; run berth down {task} there, \
-                         or berth down --force {task} if that up is gone",
-                        e.owner.host
+                         or if that up is gone {}",
+                        e.owner.host,
+                        force_advice(main, e)
                     ),
                 ))
-            } else if !sys::pid_alive(e.owner.pid, &e.owner.host) {
+            } else if !e.owner.alive() {
                 Some(Item::new(
                     "owner",
                     task,

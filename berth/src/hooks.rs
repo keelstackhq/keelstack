@@ -30,7 +30,12 @@ pub fn run_hooks(
     timeout: Duration,
 ) -> Result<f64, BerthError> {
     let start = Instant::now();
-    let deadline = start + timeout;
+    let deadline = start.checked_add(timeout).ok_or_else(|| {
+        BerthError::Env(format!(
+            "the {step} timeout of {}s is too large; lower timeout_secs in berth.toml",
+            timeout.as_secs()
+        ))
+    })?;
     for cmd in cmds {
         vlog(&format!("hook {step}: {cmd}"));
         run_one(step, cmd, cwd, env, deadline, timeout)?;

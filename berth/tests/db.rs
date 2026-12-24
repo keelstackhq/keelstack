@@ -192,7 +192,8 @@ fn compose_project_and_url() {
 
 #[test]
 fn compose_bad_project() {
-    let msg = config_msg(plan("provider = \"compose\"\nproject = \"-x\"", "r", "t").unwrap_err());
+    let msg =
+        config_msg(plan("provider = \"compose\"\nproject = \"-x{task}\"", "r", "t").unwrap_err());
     assert!(msg.contains("[db].project"), "{msg}");
 }
 

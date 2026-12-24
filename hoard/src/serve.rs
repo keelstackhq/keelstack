@@ -25,8 +25,10 @@ use crate::ratelimit::RateGate;
 use crate::redact::redacted;
 use crate::server::{AppState, router};
 use crate::stats::{Stats, StatsSnapshot, human_bytes, render_summary};
-use crate::store::{Store, StoreError, build_operator};
-use crate::writebehind::{CONCURRENCY, DRAIN_TIMEOUT, WriteBehind, default_spool_dir};
+use crate::store::{Store, StoreError, build_operator, sweep_fs_tmp};
+use crate::writebehind::{
+    CONCURRENCY, DRAIN_TIMEOUT, SpoolLock, WriteBehind, default_spool_dir, lock_spool, sweep_spools,
+};
 
 /// Key prefix used by the fs backend.
 const FS_PREFIX: &str = "cache/";
@@ -46,6 +48,9 @@ const PACK_INDEX_WAIT: Duration = Duration::from_secs(10);
 /// Upper bound for all shutdown work together (drain, then prune, then the summary). The
 /// GitHub Action waits 300 s for the shutdown reply; staying under it keeps the summary.
 const SHUTDOWN_BUDGET: Duration = Duration::from_secs(270);
+
+/// How long open connections get to finish after the shutdown work; then they are dropped.
+const CONNECTION_GRACE: Duration = Duration::from_secs(10);
 
 /// Time bounds of the shutdown work: the drain gets `min(drain, budget)`, the prune
 /// `min(prune, budget - time already spent)`.
@@ -215,6 +220,11 @@ fn env_hint(cfg: &Config) -> String {
 /// Runs the server until `POST /_hoard/shutdown`, SIGTERM or Ctrl-C, then runs the shutdown
 /// work (hooks, summary) and removes the port and token files.
 pub async fn run_serve(cfg: Config) -> anyhow::Result<()> {
+    run_serve_within(cfg, CONNECTION_GRACE).await
+}
+
+/// [`run_serve`] with the connection grace as a parameter (tests).
+async fn run_serve_within(cfg: Config, grace: Duration) -> anyhow::Result<()> {
     let (prefix, storage_line) = storage_layout(&cfg)?;
     let store = Arc::new(Store::new(build_operator(&cfg)?));
     let store_for_shutdown = store.clone();
@@ -244,19 +254,23 @@ pub async fn run_serve(cfg: Config) -> anyhow::Result<()> {
 
     let stats = Arc::new(Stats::default());
     let rate_gate = Arc::new(RateGate::default());
+    let spool_dir = default_spool_dir();
+    sweep_stale(&cfg, &spool_dir);
+    // Claimed before anything creates the dir; held until the server ends.
+    let _spool_lock = claim_spool(&cfg, &spool_dir);
     let packs = start_packs(
         &cfg,
         &prefix,
         &stats,
         &rate_gate,
         PackBackend::from_config,
-        default_spool_dir(),
+        spool_dir.clone(),
     )?;
     // Packing replaces write-behind for Turborepo artifacts.
     let write_behind = if packs.is_some() {
         None
     } else {
-        start_write_behind(&cfg, &store, &stats, &rate_gate)
+        start_write_behind(&cfg, &store, &stats, &rate_gate, spool_dir)
     };
     let refresh = start_refresher(&cfg, &stats);
     let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<oneshot::Sender<StatsSnapshot>>(8);
@@ -285,7 +299,7 @@ pub async fn run_serve(cfg: Config) -> anyhow::Result<()> {
     }
 
     let (stop_tx, stop_rx) = oneshot::channel::<()>();
-    let server = tokio::spawn(
+    let mut server = tokio::spawn(
         axum::serve(listener, router(state))
             .with_graceful_shutdown(async {
                 let _ = stop_rx.await;
@@ -320,7 +334,17 @@ pub async fn run_serve(cfg: Config) -> anyhow::Result<()> {
     // with the current stats.
     drop(shutdown_rx);
     let _ = stop_tx.send(());
-    server.await.context("server task failed")??;
+    match tokio::time::timeout(grace, &mut server).await {
+        Ok(r) => r.context("server task failed")??,
+        // Returning ends the process, and with it whatever is still open.
+        Err(_) => {
+            warn!(
+                "connections still open {}s after shutdown; dropping them",
+                grace.as_secs_f32()
+            );
+            server.abort();
+        }
+    }
     Ok(())
 }
 
@@ -389,11 +413,11 @@ fn start_write_behind(
     store: &Arc<Store>,
     stats: &Arc<Stats>,
     gate: &Arc<RateGate>,
+    dir: PathBuf,
 ) -> Option<Arc<WriteBehind>> {
     if !cfg.write_behind || cfg.mode != Mode::ReadWrite {
         return None;
     }
-    let dir = default_spool_dir();
     if let Err(e) = std::fs::create_dir_all(&dir) {
         warn!(
             path = %dir.display(),
@@ -410,6 +434,30 @@ fn start_write_behind(
         dir,
         CONCURRENCY,
     )))
+}
+
+/// Removes, in the background (startup must stay quick), what killed servers left behind.
+fn sweep_stale(cfg: &Config, spool_dir: &Path) {
+    let root = spool_dir.parent().map(Path::to_path_buf);
+    let fs_root = (cfg.storage == Storage::Fs).then(|| cfg.fs_root.clone());
+    tokio::task::spawn_blocking(move || {
+        if let Some(root) = root {
+            sweep_spools(&root);
+        }
+        if let Some(fs_root) = fs_root {
+            sweep_fs_tmp(&fs_root);
+        }
+    });
+}
+
+/// The lock on the spool dir, when this run spools at all.
+fn claim_spool(cfg: &Config, dir: &Path) -> Option<SpoolLock> {
+    if cfg.mode != Mode::ReadWrite || !(cfg.pack || cfg.write_behind) {
+        return None;
+    }
+    lock_spool(dir)
+        .inspect_err(|e| warn!(path = %dir.display(), error = %e, "cannot lock the spool dir"))
+        .ok()
 }
 
 /// What `refresh-on-hit` does in this run (spec §7.3).
@@ -530,7 +578,7 @@ struct ShutdownCache<'a> {
     packs: Option<&'a Packs>,
 }
 
-/// Shutdown hook for `storage=r2`, `mode=read-write` (spec §7.2): enforce `max-size`, bounded
+/// Shutdown hook for `storage=r2` or `fs`, `mode=read-write` (spec §7.2): enforce `max-size`, bounded
 /// by `bound` (at most [`PRUNE_TIMEOUT`], less when the shutdown budget is nearly spent).
 /// Returns the summary lines: `Pruned: ...` when something was deleted,
 /// `Prune: failed (...)` on an error or timeout (also logged), nothing otherwise.
@@ -540,7 +588,7 @@ async fn prune_on_shutdown_within(
     bound: Duration,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    if cfg.storage != Storage::R2 || cfg.mode != Mode::ReadWrite {
+    if cfg.storage == Storage::Github || cfg.mode != Mode::ReadWrite {
         return lines;
     }
     let run = prune(
@@ -561,7 +609,7 @@ async fn prune_on_shutdown_within(
         Ok(Err(e)) => {
             warn!(
                 error = %redacted(&e),
-                "prune failed; the lifecycle rule still bounds the bucket"
+                "prune failed; it runs again on the next shutdown"
             );
             lines.push(format!("Prune: failed ({})", short_reason(&e)));
         }
@@ -1218,7 +1266,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shutdown_prune_skipped_for_fs_and_read_mode() {
+    async fn shutdown_prune_skipped_for_github_and_read_mode() {
         let dir = tempfile::tempdir().unwrap();
         let mut cfg =
             Config::try_from(ServeArgs::parse_from(["serve", "--storage", "fs"])).unwrap();
@@ -1232,18 +1280,111 @@ mod tests {
             write_behind: None,
             packs: None,
         };
-        assert!(
-            prune_on_shutdown_within(&cfg, cache, PRUNE_TIMEOUT)
-                .await
-                .is_empty()
-        );
-        cfg.storage = Storage::R2;
-        cfg.mode = Mode::Read;
-        assert!(
-            prune_on_shutdown_within(&cfg, cache, PRUNE_TIMEOUT)
-                .await
-                .is_empty()
-        );
+        for (storage, mode) in [
+            (Storage::Github, Mode::ReadWrite),
+            (Storage::R2, Mode::Read),
+            (Storage::Fs, Mode::Read),
+        ] {
+            cfg.storage = storage;
+            cfg.mode = mode;
+            let lines = prune_on_shutdown_within(&cfg, cache, PRUNE_TIMEOUT).await;
+            assert!(lines.is_empty(), "{lines:?}");
+        }
         assert!(store.op.exists("cache/aa").await.unwrap());
+    }
+
+    /// The size cap holds on fs too, and only inside hoard's prefix.
+    #[tokio::test]
+    async fn shutdown_prunes_fs_storage_to_the_cap() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg =
+            Config::try_from(ServeArgs::parse_from(["serve", "--storage", "fs"])).unwrap();
+        cfg.fs_root = dir.path().to_path_buf();
+        cfg.max_size = 0;
+        let store = Store::new(build_operator(&cfg).unwrap());
+        store.op.write("cache/aa", vec![0u8; 10]).await.unwrap();
+        std::fs::write(dir.path().join("mine"), b"x").unwrap();
+        let cache = ShutdownCache {
+            store: &store,
+            prefix: "cache/",
+            write_behind: None,
+            packs: None,
+        };
+        let lines = prune_on_shutdown_within(&cfg, cache, PRUNE_TIMEOUT).await;
+        assert_eq!(lines, vec!["Pruned: 1 objects, 10 B"]);
+        assert!(!store.op.exists("cache/aa").await.unwrap());
+        assert!(dir.path().join("mine").exists());
+    }
+
+    /// A client that stops mid-request cannot hold the server open, and the queued upload of
+    /// an earlier PUT is still stored.
+    #[tokio::test]
+    async fn a_hanging_connection_does_not_block_shutdown() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let dir = tempfile::tempdir().unwrap();
+        let path = |n: &str| dir.path().join(n).to_str().unwrap().to_string();
+        let cfg = Config::try_from(ServeArgs::parse_from([
+            "serve",
+            "--storage",
+            "fs",
+            "--fs-root",
+            &path("store"),
+            "--write-behind",
+            "on",
+            "--pack",
+            "off",
+            "--port",
+            "0",
+            "--port-file",
+            &path("port"),
+            "--token-file",
+            &path("token"),
+            "--summary-file",
+            &path("summary.md"),
+            "--token",
+            "tok",
+        ]))
+        .unwrap();
+        let port_file = cfg.port_file.clone();
+        let server = tokio::spawn(run_serve_within(cfg, Duration::from_millis(200)));
+        while !port_file.exists() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let port: u16 = std::fs::read_to_string(&port_file)
+            .unwrap()
+            .parse()
+            .unwrap();
+        let send = async |req: &str| {
+            let mut s = tokio::net::TcpStream::connect((Ipv4Addr::LOCALHOST, port))
+                .await
+                .unwrap();
+            s.write_all(req.as_bytes()).await.unwrap();
+            s
+        };
+        let auth = "Host: x\r\nAuthorization: Bearer tok\r\nConnection: close\r\n";
+        let mut out = String::new();
+        send(&format!(
+            "PUT /v8/artifacts/ab HTTP/1.1\r\n{auth}Content-Length: 3\r\n\r\nabc"
+        ))
+        .await
+        .read_to_string(&mut out)
+        .await
+        .unwrap();
+        assert!(out.starts_with("HTTP/1.1 200"), "{out}");
+        let _hanging = send(&format!(
+            "POST /v8/artifacts HTTP/1.1\r\n{auth}Content-Type: application/json\r\nContent-Length: 100\r\n\r\n{{\"a"
+        ))
+        .await;
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let _stop = send(&format!(
+            "POST /_hoard/shutdown HTTP/1.1\r\n{auth}Content-Length: 0\r\n\r\n"
+        ))
+        .await;
+        tokio::time::timeout(Duration::from_secs(5), server)
+            .await
+            .expect("shutdown is blocked by the open connection")
+            .unwrap()
+            .unwrap();
+        assert!(dir.path().join("store/cache/turbo/v1/ab").is_file());
     }
 }

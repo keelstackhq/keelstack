@@ -1,0 +1,11 @@
+# S3 hoist
+
+Read `hoist/CLAUDE.md`. T1-T3 decide whether live credentials survive: opus implements.
+
+- [ ] **T1 (P0) Never revoke a credential that may be in use.** `system/rotate.rs:784-797` (revoke `:449`), `ops/apply/r2_sink.rs:201-249` (revoke `:163`), `cloudflare_write.rs:205-225`, `ops/secrets/rotate.rs:85-91`, `github_write.rs:592-612`. `fly secrets import` stores the value, then deploys; a failed deploy exits nonzero and hoist revokes the NEW token. Import with `--stage`, deploy as its own step, and never revoke because of a failed deploy. After any ambiguous write (timeout, transport error, 5xx) or a partial multi-name write, keep the new credential, record `pending_ref`, print its id and the rerun command. Revoke only on a definite refusal. Tests per sink: stored-then-failed, timeout, 422, second of three names fails.
+- [ ] **T2 (P0) Release reviewers do not fail open.** `github_write.rs:131-140,257-260`: any 422 naming "reviewer" drops the live approvers. Retry without reviewers only when the live environment has none AND the text is the plan-limit one; else return the error.
+- [ ] **T3 (P1) HTTP retries.** `http.rs:627-640,747-764`: GET, PUT, DELETE and PATCH get up to 3 attempts with backoff on transport errors and 502/503/504; POST never. Honour `x-ratelimit-reset` up to the 60 s cap, else fail at once and name the reset time.
+- [ ] **T4 (P1) Fleet.** `fleet/run.rs:14-27`: a per-command deadline (config key, default 15 min) kills the process group and counts as a failed deploy, so rollback runs. `fleet/rollout.rs:125-136`: take the rollback image from the newest successful release; none = error.
+- [ ] **T5 (P1) `hoist/secrets/action.yml`.** Optional `sha256` input, warning when empty, like `hoist/release`. Curls get `--retry 3 --connect-timeout 15 --max-time 180`.
+- [ ] **T6 (P2)** `ops/secrets/repo_init.rs:135` prints a `splice new` of a template that does not exist: print the manual steps instead and report the `docs/secrets.md:95` change for S7. `release check`: exit 3 when every registry read fails, say "pending" when the workspace is ahead.
+- [ ] **T7 (P2)** `hoist completions <shell>`. Action pins in `hoist/.github` and the examples: current SHAs (see S7).

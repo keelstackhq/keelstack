@@ -198,11 +198,19 @@ drop the restored cache.
 
 Details:
 
-- The archive restored is the newest one saved on the same OS and architecture. Matrix legs save
-  one archive each, so legs that run different tasks share only one leg's task cache.
+- Archives belong to one repository and one ref. A job restores the newest archive of its own ref
+  on the same OS and architecture; if there is none, that of the pull request's base branch, then
+  of the default branch. It saves only to its own ref, so a pull request never replaces the cache
+  of `main`, and several repositories can share one bucket.
+- `pull_request_target` and `workflow_run` jobs run on the base or default branch's ref and save
+  there: set `mode: read` when they run pull request code.
+- Outside GitHub Actions (no `GITHUB_REPOSITORY`/`GITHUB_REF`) all runs share one `local` scope.
+- Matrix legs save one archive each, so legs that run different tasks share only one leg's task
+  cache.
 - Nothing is uploaded when the cache did not change since the restore. On r2 and fs, the archive
-  it replaces is deleted.
-- A cache larger than `vp-max-size` (default 2 GB) is not saved; run `vp cache clean`.
+  it replaces on the same ref is deleted.
+- A cache larger than `vp-max-size` (default 2 GB) is not saved; run `vp cache clean`. A restore that would
+  unpack to more than twice that (plus 64 MiB) fails with a warning and leaves the directory as is.
 - Only tasks run through `vp run` use the task cache. When packages call `vp build`, `vp test` or
   `vp lint` directly (for example under turbo, which then caches them through hoard), the
   directory stays empty: restore prints `no cache found` and save prints `skipped: cache
@@ -256,7 +264,7 @@ All inputs are optional. Inputs marked (r2) are used only with `storage: r2`.
 | `r2-endpoint` | — | S3 endpoint URL override, e.g. MinIO (r2). Replaces `r2-account-id`. |
 | `r2-lifecycle` | `auto` | `auto` (set the bucket's expiry rule), `verify` (fail if it is missing) or `manual` (r2). |
 | `max-age-days` | `7` | Delete R2 objects this many days after their last write, 1–36500 (r2). |
-| `max-size` | `5GB` | Size cap for the R2 prefix; the oldest objects are pruned above it (r2). |
+| `max-size` | `5GB` | Size cap for the R2 or fs prefix; the oldest objects are pruned above it (r2, fs). |
 | `refresh-on-hit` | `true` | R2 only: a hit re-writes objects older than `max-age-days / 2`, so artifacts in use never expire. |
 | `vp-max-size` | `2GB` | Vite+ only: skip saving the task cache when it is larger than this (then run `vp cache clean`). |
 | `version` | empty | hoard binary version. Empty: this action's own release, the only one it can verify. |
@@ -283,7 +291,7 @@ Outputs are set in the post step, so only a later job can read them
 | Every task is a cache miss on every run | Look at the job summary. `Uploaded 0` with `Upload errors: N`: storage refused the writes (see the warning in the log). `Misses` only on the first run of a branch is normal with `storage: github` (branch scoping); run the workflow on `push` to `main`. Also check that `turbo.json` does not disable `remoteCache` and that the task's `outputs` are declared. |
 | `hoard: N uploads failed` | The storage refused N uploads. The build still passed; the next run misses those tasks. The log line before it has the cause (credentials, bucket name, network). |
 | `GitHub cache throttled N uploads` | GitHub's cache rate limit (about 200 uploads per minute per repository). On a 429, uploads pause (for the `Retry-After` time, at most 10 minutes) and the skipped tasks are uploaded on a later run; reads continue. When the pause ends, uploads resume; another 429 pauses them again. A busy monorepo is a good fit for `storage: r2`. |
-| `storage reads keep failing: answering reads as misses for 30s` | The read breaker. After 3 read errors in a row (timeouts, 5xx; a miss is not an error) hoard answers reads as misses for 30 s without calling storage, then reads go to storage again as a probe: a hit or miss closes the breaker, and one more error reopens it at once. A dead backend costs a few slow requests, not one timeout per task. Writes are not affected. It covers unpacked reads (any storage with `pack` off, and `r2`); with `pack` on, reads are answered from the pack index and ranged pack reads, which the breaker does not gate. |
+| `storage reads keep failing: answering reads as misses for 30s` | The read breaker. After 3 read errors in a row (timeouts, 5xx; a miss is not an error) hoard answers reads as misses for 30 s without calling storage, then reads go to storage again as a probe: a hit or miss closes the breaker, and one more error reopens it at once. A dead backend costs a few slow requests, not one timeout per task. Writes are not affected. With `pack` on it covers `GET` (the ranged pack read); `HEAD` and the batch query answer from the pack index without calling storage. |
 | `hoard binary could not be downloaded …; continuing without the cache` | The runner could not reach the release asset in 90 s. The job runs without the remote cache. Check the runner's network or proxy. |
 | The step fails with a setup error | Bad input or missing R2 lifecycle rule with `r2-lifecycle: verify`. The message says how to fix it. These are the only cache errors that fail a job. |
 | `storage: r2` but the summary says `Storage: github` | The R2 inputs were empty (a fork pull request, or a secret name typo). See the warning in the summary. |
@@ -303,9 +311,14 @@ The action runs the `hoard` binary for you. You can also run it yourself:
 | `hoard serve --detach` | Same, in the background: returns once the server is ready and writes `--pid-file`; output goes to `--log-file`. Exits 1 on a setup error, 3 when the server did not start for another reason. |
 | `hoard stop [--summary markdown]` | Shuts the server down, waits for its uploads and prints the markdown summary; signals only its own hoard process group. |
 | `hoard env` | Prints the `export TURBO_API/TURBO_TOKEN/TURBO_TEAM` lines for a running server. |
-| `hoard prune [--force]` | Deletes the oldest objects until the R2 prefix fits in `max-size` (at most once per 24 h without `--force`). |
+| `hoard prune [--force]` | Deletes the oldest objects until the R2 or fs prefix fits in `max-size` (at most once per 24 h without `--force`). |
 | `hoard doctor` | Checks the storage credentials, bucket read/write and the R2 lifecycle rule, and prints the fixes. |
 | `hoard vp restore` / `hoard vp save` | Restores or saves the Vite+ task-cache directory (`--workspace`, default `.`); prints one line and exits 0 unless the setup is wrong. |
+| `hoard completions <shell>` | Prints a `bash`, `elvish`, `fish`, `powershell` or `zsh` completion script, e.g. `source <(hoard completions bash)`. |
+
+`hoard doctor --json` and `hoard prune --json` print one JSON object on stdout (`version`,
+`command`, `ok`, `exit_code`, `error` on failure, plus `checks` or the prune counts); logs go to
+stderr and the exit codes do not change. Fields: [spec §4.1](docs/superpowers/specs/2026-10-14-hoard-design.md#41-cli).
 
 R2 token permissions for the binary: with the default `--r2-lifecycle auto`, a read-write server
 needs Admin Read & Write, because it sets the bucket's lifecycle rule. `--r2-lifecycle verify`
@@ -324,6 +337,10 @@ Run `hoard serve --help` for every flag; defaults are in
 `write-behind` and `pack` default to `auto`: both on for `storage=github`, off for `fs`; `pack`
 is ignored for `r2` (see [spec §6.5](docs/superpowers/specs/2026-10-14-hoard-design.md#65-packing-turborepo-artifacts-pack-on)).
 `refresh-on-hit` (R2 only, on by default): [How the bucket stays bounded](#how-the-bucket-stays-bounded).
+
+`hoard serve` cleans up after killed servers when it starts: upload spool directories that no
+running process holds, and, with `storage=fs`, temp files under `<fs-root>/.hoard-tmp` older than
+24 h. With `storage=fs` the `max-size` cap (default 5 GB) is also enforced at shutdown, as on R2.
 
 ## CircleCI and other CI
 

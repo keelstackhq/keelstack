@@ -37,6 +37,10 @@ workflow (trusted publishing).
 4. The run builds five targets first (no tap needed). `hoist release check` lists, per package,
    whether it is on its registry at the workspace version.
 5. Pin the new bosun in `.bosun/version` and the setup script when needed (`bosun/docs/releasing.md`).
+6. Move the pins of the released actions (`keelstackhq/keelstack/<tool>@<sha> # vX.Y.Z`, the
+   `pins.toml` files and CircleCI hoard pins in `hull/`)
+   in a follow-up PR: a release commit cannot name its own SHA, so `bump-version.sh` leaves them.
+   `node hull/scripts/check-pins.mjs` lists the template pins that are behind.
 
 A failed run is re-run the same way (`gh workflow run release.yml --ref main -f sha=<merge commit>
 -f version=X.Y.Z`): the run builds again, but if the draft release of the tag exists, the draft

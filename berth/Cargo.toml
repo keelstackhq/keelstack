@@ -2,7 +2,7 @@
 name = "keel-berth"
 version.workspace = true
 edition = "2024"
-rust-version = "1.97"
+rust-version = "1.100"
 description = "Give each parallel coding agent an isolated, ready workspace in a git repo"
 license = "MIT"
 repository = "https://github.com/keelstackhq/keelstack"
@@ -22,6 +22,7 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
+clap_complete.workspace = true
 serde = { workspace = true, features = ["derive"] }
 serde_json.workspace = true
 thiserror.workspace = true

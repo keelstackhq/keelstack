@@ -41,6 +41,40 @@ pub struct Loop {
     pub reasons: Vec<String>,
 }
 
+fn at_limit(rounds: u32, max: u32) -> Step {
+    Step::AskOwner(format!(
+        "round limit {max} reached ({rounds} rounds done); the owner must answer before round {}",
+        max + 1
+    ))
+}
+
+impl Loop {
+    /// Under the unattended policy (D-033) a PR is ready only when the gate is met: `blocks` says
+    /// which verdicts block it, `short` which are missing. Then each of the `judged` verdicts on
+    /// the head was a round, so reviews that do not count still reach the limit.
+    pub fn gated(
+        mut self,
+        blocks: Vec<String>,
+        short: Option<String>,
+        judged: u32,
+        max: u32,
+    ) -> Loop {
+        if self.step != Step::Ready || (blocks.is_empty() && short.is_none()) {
+            return self;
+        }
+        self.rounds += judged.saturating_sub(1);
+        self.step = if self.rounds >= max {
+            at_limit(self.rounds, max)
+        } else if blocks.is_empty() {
+            Step::SpawnReviewer
+        } else {
+            Step::Fix
+        };
+        self.reasons = blocks.into_iter().chain(short).collect();
+        self
+    }
+}
+
 /// `seen` is every verdict comment of the PR; a request-changes at the head beats an approve.
 pub fn plan(head: &str, seen: &[Seen], max: u32) -> Loop {
     let own: Vec<&Verdict> = seen.iter().filter(|s| !s.bot).map(|s| &s.verdict).collect();
@@ -49,12 +83,7 @@ pub fn plan(head: &str, seen: &[Seen], max: u32) -> Loop {
     heads.dedup();
     let rounds = u32::try_from(heads.len()).unwrap_or(u32::MAX);
     let at: Vec<&Verdict> = own.iter().copied().filter(|v| v.head_sha == head).collect();
-    let limit = || {
-        Step::AskOwner(format!(
-            "round limit {max} reached ({rounds} rounds done); the owner must answer before round {}",
-            max + 1
-        ))
-    };
+    let limit = || at_limit(rounds, max);
     let (step, findings, reasons) = if at.iter().any(|v| v.escalate_risk) {
         (
             Step::AskOwner("the review escalated to the owner".into()),

@@ -289,3 +289,120 @@ fn bot_escalation_is_ignored() {
     assert_eq!(code, 0, "{v}");
     assert_eq!(v["data"]["step"], "spawn-reviewer");
 }
+
+const UNATTENDED: &str = "[approvals]\npolicy = \"unattended\"\n\n[review]\nverdicts_needed = 1\nblock_on = \"blocker\"\n";
+
+/// PR 1 closes issue 7, leased by `author`, under `config` at its base and on main.
+fn unattended(config: &str) -> FakeGithub {
+    let f = fake();
+    f.issue(7, "task", &[], "Do it.");
+    f.comment(
+        7,
+        &common::lease_note("author", "2026-11-18T12:00:00Z", "src/**"),
+    );
+    for at in ["base0000", "refs/heads/main"] {
+        f.content(".bosun/bosun.toml", at, config);
+    }
+    f
+}
+
+fn approve(f: &FakeGithub, session: &str, confidence: f64) {
+    let v = verdict("sha1", "approve", confidence, false, 1);
+    post_as(f, "ada", session, &v);
+}
+
+#[test]
+fn unattended_is_ready_only_with_a_clean_independent_verdict() {
+    for (session, confidence) in [("rev", 0.87), ("author", 0.95), ("author/r1", 0.95)] {
+        let f = unattended(UNATTENDED);
+        approve(&f, session, confidence);
+        let (code, v) = lp(&f, &["1"]);
+        assert_eq!(code, 0, "{v}");
+        assert_eq!(v["data"]["step"], "spawn-reviewer", "{session}: {v}");
+        let why = v["data"]["reasons"][0].as_str().unwrap();
+        assert!(why.contains("0/1 independent clean verdicts"), "{why}");
+        assert_eq!(v["next"][0]["tool"], "create_session");
+        let prompt = v["next"][0]["args"]["prompt"].as_str().unwrap();
+        assert!(prompt.contains("does not count"), "{prompt}");
+        assert!(prompt.contains("bosun verdict comment"), "{prompt}");
+        assert!(!v["data"]["reason"].as_str().unwrap().contains("review.yml"));
+        // The report uses the same rule.
+        let (_, r) = lp(&f, &["--report"]);
+        assert_eq!(r["data"]["prs"][0]["step"], "spawn-reviewer", "{r}");
+        approve(&f, "rev2", 0.95);
+        let (_, v) = lp(&f, &["1"]);
+        assert_eq!(v["data"]["step"], "ready", "{v}");
+        assert_eq!(
+            lp(&f, &["--report"]).1["data"]["prs"],
+            serde_json::json!([])
+        );
+    }
+    // The first review is asked for in its own session too; other policies ask as before.
+    let (_, v) = lp(&unattended(UNATTENDED), &["1"]);
+    assert_eq!(v["next"][0]["tool"], "create_session", "{v}");
+    let f = unattended(&UNATTENDED.replace("\"unattended\"", "\"quorum\""));
+    let (_, v) = lp(&f, &["1"]);
+    assert_eq!(v["next"][0]["tool"], "Agent", "{v}");
+    assert_eq!(v["data"]["reason"], Value::Null);
+    approve(&f, "author", 0.87);
+    assert_eq!(lp(&f, &["1"]).1["data"]["step"], "ready");
+}
+
+#[test]
+fn unattended_reviews_of_one_head_that_do_not_count_reach_the_limit() {
+    let f = unattended(UNATTENDED);
+    for n in 1..=3 {
+        // The same session again: its newest verdict replaces the older one, the round counts.
+        approve(&f, "author", 0.95);
+        let (code, v) = lp(&f, &["1", "--max", "3"]);
+        assert_eq!(v["data"]["rounds"], n, "{v}");
+        assert_eq!(code, if n < 3 { 0 } else { 5 }, "{v}");
+    }
+}
+
+#[test]
+fn unattended_ci_mode_names_the_workflow_only_without_a_ci_record() {
+    let f = unattended(&format!("{UNATTENDED}mode = \"ci\"\n"));
+    let (_, v) = lp(&f, &["1"]);
+    let why = v["data"]["reason"].as_str().unwrap();
+    assert!(why.contains(".github/workflows/review.yml"), "{why}");
+    // The agent gets the review itself, with or without a tool that starts sessions.
+    assert!(why.contains("wait for no person"), "{why}");
+    assert!(why.contains("Without a create_session tool"), "{why}");
+    let ci = |approved: bool, confidence: f64| {
+        let line = format!(
+            "Review verdict: x.\n\n{{\"bosun\":\"verdict\",\"session\":\"review-ci\",\"head_sha\":\"sha1\",\"approved\":{approved},\"confidence\":{confidence},\"major\":0}}"
+        );
+        f.comment_by(1, "github-actions[bot]", &line);
+        lp(&f, &["1"]).1["data"].clone()
+    };
+    let d = ci(true, 0.87);
+    assert_eq!(d["step"], "spawn-reviewer", "{d}");
+    assert!(!d["reason"].as_str().unwrap().contains("review.yml"), "{d}");
+    let d = ci(true, 0.95);
+    assert_eq!(d["step"], "ready", "{d}");
+    let d = ci(false, 0.95);
+    assert_eq!(d["step"], "fix", "{d}");
+}
+
+#[test]
+fn unattended_a_bot_verdict_that_blocks_the_gate_is_not_ready() {
+    let f = unattended(&UNATTENDED.replace(
+        "policy = \"unattended\"",
+        "policy = \"unattended\"\nverdict_bots = [\"review-bot[bot]\"]",
+    ));
+    f.permission("review-bot[bot]", "read");
+    approve(&f, "rev", 0.95);
+    let v = verdict("sha1", "request-changes", 0.9, false, 1);
+    post(&f, "review-bot[bot]", &v);
+    f.last_comment(|c| c.user_type = Some("Bot".into()));
+    let (_, v) = lp(&f, &["1"]);
+    assert_eq!(v["data"]["step"], "fix", "{v}");
+    assert!(
+        v["data"]["reasons"][0]
+            .as_str()
+            .unwrap()
+            .contains("review-bot"),
+        "{v}"
+    );
+}

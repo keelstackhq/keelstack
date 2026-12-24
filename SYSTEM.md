@@ -18,6 +18,8 @@ flowchart LR
   p_github --> c_bosun_app_key(["bosun-app-key"])
   c_bosun_app_key --> u_main_health_yml_report[/"main-health.yml:report"/]
   c_bosun_app_key --> u_main_open_yml_judge[/"main-open.yml:judge"/]
+  c_bosun_app_key --> u_review_yml_preflight[/"review.yml:preflight"/]
+  c_bosun_app_key --> u_review_yml_post[/"review.yml:post"/]
   c_bosun_app_key --> u_risk_yml_risk[/"risk.yml:risk"/]
   c_bosun_app_key --> u_signer_yml_mirror[/"signer.yml:mirror"/]
   c_bosun_app_key --> u_signer_yml_judge[/"signer.yml:judge"/]
@@ -59,7 +61,7 @@ flowchart LR
 
 | credential | kind | role | purpose | storage | consumers | created | expires | rotate | status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| bosun-app-key | app_key | checks | Private key of the GitHub App keelstackhq-bosun-gate: mints installation tokens that post risk-check, review-verdict, main-open and bosun-ci-ok | `gh-env:bosun-app/BOSUN_APP_KEY` | main-health.yml:report, main-open.yml:judge, risk.yml:risk, signer.yml:mirror, signer.yml:judge, verdict.yml:verdict | — | never | — | active |
+| bosun-app-key | app_key | checks | Private key of the GitHub App keelstackhq-bosun-gate: mints installation tokens that post risk-check, review-verdict, main-open and bosun-ci-ok | `gh-env:bosun-app/BOSUN_APP_KEY` | main-health.yml:report, main-open.yml:judge, review.yml:preflight, review.yml:post, risk.yml:risk, signer.yml:mirror, signer.yml:judge, verdict.yml:verdict | — | never | — | active |
 | release-tag-key | ssh_key | push-tags | Write deploy key, the only bypass actor of ruleset `hoist: tags`: release.yml pushes vX.Y.Z and v0 over SSH with it | `gh-env:release-tags/RELEASE_TAG_KEY` | release.yml:preflight, release.yml:release | — | never | — | active |
 
 ## cloudflare
@@ -116,7 +118,7 @@ flowchart LR
 
 | credential | kind | role | purpose | storage | consumers | created | expires | rotate | status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| anthropic-api-key | api_token | review | CI review (review.yml) when variable BOSUN_REVIEW_CI is true; optional ([github] optional_secrets) | `gh-env:review/ANTHROPIC_API_KEY` | review.yml:review | — | — | — | active |
+| anthropic-api-key | api_token | review | CI review (review.yml) of every PR push; optional ([github] optional_secrets) | `gh-env:review/ANTHROPIC_API_KEY` | review.yml:review | — | — | — | active |
 
 ## bosun
 

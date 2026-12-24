@@ -540,10 +540,100 @@ fn old_revoke_failure_after_seal_says_the_token_was_written() {
 }
 
 #[test]
+fn every_old_token_is_tried_and_each_failure_named() {
+    let (_dir, d) = desired();
+    let (_sk, key_json) = keypair();
+    let bad = "cloudflare/forbidden.json";
+    let cf = cf_api(&[
+        ("DELETE /user/tokens/old-1", 403, bad, &[]),
+        ("DELETE /user/tokens/old-2", 200, OK, &[]),
+        ("DELETE /user/tokens/old-3", 403, bad, &[]),
+    ]);
+    let gh = FakeApi::start(&[
+        (KEY_PATH, 200, &key_json, &[]),
+        (PUT_PATH, 201, "empty.json", &[]),
+    ]);
+    let change = deploy(&["old-1", "old-2", "old-3"]);
+    let e = execute_cloudflare(&http(&cf), Some(&gh_http(&gh)), &d, &change).unwrap_err();
+    let deleted = cf
+        .requests()
+        .iter()
+        .filter(|r| r.method == "DELETE")
+        .count();
+    assert_eq!(deleted, 3);
+    let text = e.to_string();
+    assert!(
+        text.contains("only the revocation of old-1, old-3 failed"),
+        "{text}"
+    );
+    assert!(!text.contains("old-2"), "{text}");
+}
+
+#[test]
 fn deploy_token_without_github_client_is_usage_before_any_request() {
     let (_dir, d) = desired();
     let cf = cf_api(&[]);
     let e = execute_cloudflare(&http(&cf), None, &d, &deploy(&[])).unwrap_err();
     assert!(matches!(e, hoist::HoistError::Usage(_)), "{e}");
     assert!(cf.requests().is_empty());
+}
+
+#[test]
+fn an_unanswered_secret_write_keeps_the_new_token() {
+    for status in [500, 503, 0] {
+        let (_dir, d) = desired();
+        let (_sk, key_json) = keypair();
+        let cf = cf_api(&[("DELETE /user/tokens/new-id", 200, OK, &[])]);
+        let gh = FakeApi::start(&[
+            (KEY_PATH, 200, &key_json, &[]),
+            (PUT_PATH, status, "{}", &[]),
+        ]);
+        let e = execute_cloudflare(&http(&cf), Some(&gh_http(&gh)), &d, &deploy(&["old-1"]))
+            .unwrap_err()
+            .to_string();
+        assert!(cf.requests().iter().all(|r| r.method != "DELETE"), "{e}");
+        assert!(
+            e.contains("new-id may be stored in") && e.contains("hoist secrets rotate"),
+            "{e}"
+        );
+        assert!(!e.contains(MINTED));
+    }
+}
+
+#[test]
+fn an_unreachable_public_key_means_nothing_was_stored() {
+    let (_dir, d) = desired();
+    let cf = cf_api(&[("DELETE /user/tokens/new-id", 200, OK, &[])]);
+    let gh = FakeApi::start(&[(KEY_PATH, 500, "{}", &[])]);
+    execute_cloudflare(&http(&cf), Some(&gh_http(&gh)), &d, &deploy(&[])).unwrap_err();
+    assert!(cf.requests().iter().any(|r| r.method == "DELETE"));
+}
+
+#[test]
+fn a_refused_retry_of_an_unanswered_secret_write_keeps_the_new_token() {
+    // The first attempt may have stored the value: a later refusal does not undo it, not even
+    // after the public key was read again (422).
+    for statuses in [&[0, 403][..], &[503, 422], &[503, 422, 403], &[0, 401]] {
+        let (_dir, d) = desired();
+        let (_sk, key_json) = keypair();
+        let cf = cf_api(&[("DELETE /user/tokens/new-id", 200, OK, &[])]);
+        let mut routes: Vec<RouteSpec> = vec![(KEY_PATH, 200, &key_json, &[])];
+        routes.extend(statuses.iter().map(|s| (PUT_PATH, *s, "{}", &[][..])));
+        let gh = FakeApi::start(&routes);
+        let e = execute_cloudflare(&http(&cf), Some(&gh_http(&gh)), &d, &deploy(&[]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            cf.requests().iter().all(|r| r.method != "DELETE"),
+            "{statuses:?}: {e}"
+        );
+        assert!(e.contains("may be stored in"), "{e}");
+    }
+}
+
+#[test]
+fn a_revoke_whose_retry_finds_nothing_is_done() {
+    let key = "DELETE /user/tokens/x";
+    let cf = FakeApi::start(&[(key, 503, "{}", &[]), (key, 404, "{}", &[])]);
+    revoke_token(&http(&cf), "x").unwrap();
 }

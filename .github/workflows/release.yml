@@ -45,8 +45,7 @@ name: release
 #     environment release. A package that is not on its registry yet is published once by
 #     `hoist release bootstrap` (trusted publishing cannot create one); the crates.io trusted
 #     publisher is added by hand.
-#   - repository variables: none. The repository must be public (npm provenance; the plan's
-#     partial clone also fetches blobs anonymously).
+#   - repository variables: none. The repository must be public (npm provenance).
 #   - tags: a ruleset on `v*` whose only bypass actor is that deploy key (it creates `vX.Y.Z` and
 #     moves `v<major>`; nothing else may).
 #
@@ -116,9 +115,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.merge_commit_sha || inputs.sha || github.sha }}
           fetch-depth: 0
-          filter: blob:none
-          # The first parent's Cargo.toml is a blob this partial clone fetches on demand
-          # (anonymously: the repository is public). Nothing here pushes.
+          # Full history, for the first parent's Cargo.toml. Nothing here pushes.
           persist-credentials: false
       - name: Did the workspace version change?
         id: plan
@@ -192,8 +189,15 @@ jobs:
               fi
             done < <(find . -mindepth 4 -maxdepth 4 -path '*/npm/*/package.json' -not -path '*/node_modules/*' -not -path '*/tests/*' -not -path '*/cargo-deny*' | LC_ALL=C sort)
             [ "$bad" = 0 ] || exit 1
-            if [ "$EVENT" = workflow_dispatch ] && gh release view "v$version" --json isDraft -q .isDraft 2>/dev/null | grep -qx false; then
-              released=true
+            # Only gh's "release not found" means unreleased: any other error fails the job.
+            if [ "$EVENT" = workflow_dispatch ]; then
+              err=$(mktemp)
+              if draft=$(gh release view "v$version" --json isDraft -q .isDraft 2>"$err"); then
+                if [ "$draft" = false ]; then released=true; fi
+              elif ! grep -qx 'release not found' "$err"; then
+                echo "::error::cannot tell whether v$version is released: $(tr '\n' ' ' <"$err")"
+                exit 1
+              fi
             fi
           else
             echo "the workspace version did not change: nothing to release"
@@ -289,7 +293,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.97"
+          toolchain: "1.100"
           targets: ${{ matrix.target }}
       # No rust-cache here: this job builds the released binaries, and a cache another job could
       # write must not reach what gets signed, published and run with secrets.
@@ -298,7 +302,7 @@ jobs:
       - if: matrix.zig
         uses: mlugg/setup-zig@d1434d08867e3ee9daa34448df10607b98908d29 # v2.2.1
         with:
-          version: 0.17.0
+          version: 0.17.1
           use-cache: false
       - if: matrix.zig
         run: cargo install --locked cargo-zigbuild@0.23.4
@@ -422,10 +426,10 @@ jobs:
         with:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
-      - uses: pnpm/action-setup@fc06bc1257f339d1d5d8b3a19a8cae5388b55320 # v4.4.0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
-          version: 10.28.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+          version: 10.34.10
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
@@ -503,7 +507,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.plan.outputs.released != 'true' && needs.build.result == 'success' && needs.action.result == 'success'
         with:
           node-version: 24
@@ -631,11 +635,24 @@ jobs:
             echo "::error::release $TAG is published but its tag is missing; fix it by hand (the release is immutable)"
             exit 1
           fi
-          # Is $VERSION on a registry? Then anything published came from the draft: never delete it.
+          # Is $VERSION of any lockstep crate or npm package on its registry? Then what is
+          # published came from the draft: never delete it. Every package is asked, since a
+          # partial publish may have reached any of them. An error or an odd answer stops here.
+          # Needs the checkout, which exists whenever a draft may be replaced (BUILD_OK).
           on_registry() {
-            local code
-            for url in "https://crates.io/api/v1/crates/keel-hoist/$VERSION" "https://registry.npmjs.org/@keelstackhq%2Fhoist/$VERSION"; do
-              code=$(curl -s -o /dev/null -w '%{http_code}' -A keelstack-release "$url")
+            local crates="" npm="" m name url code
+            for m in $(awk '/^members *=/ { f = 1 } f { print } f && /\]/ { exit }' Cargo.toml | grep -o '"[^"]*"' | tr -d '"'); do
+              name=$(awk '/^\[/ { s = ($0 == "[package]") } s && /^name *=/ { gsub(/^[^"]*"|".*$/, ""); print; exit }' "$m/Cargo.toml")
+              [ -n "$name" ] || { echo "::error::no crate name in $m/Cargo.toml: not deleting anything"; exit 1; }
+              crates="$crates https://crates.io/api/v1/crates/$name/$VERSION"
+            done
+            npm=$({ find . -mindepth 4 -maxdepth 4 -path '*/npm/*/package.json' -not -path '*/node_modules/*' -not -path '*/tests/*' -not -path '*/cargo-deny*' -exec jq -er .name {} + \
+              && jq -er '.[].npm' splice/npm/splice/platforms.json; } | LC_ALL=C sort -u) \
+              || { echo "::error::cannot list the npm packages: not deleting anything"; exit 1; }
+            [ -n "$crates" ] && [ -n "$npm" ] || { echo "::error::no packages to ask about: not deleting anything"; exit 1; }
+            for name in $npm; do crates="$crates https://registry.npmjs.org/${name/\//%2F}/$VERSION"; done
+            for url in $crates; do
+              code=$(curl -s -o /dev/null -w '%{http_code}' -A keelstack-release --max-time 30 --retry 3 "$url")
               case "$code" in 200) return 0 ;; 404) ;; *) echo "::error::cannot tell whether $VERSION is on a registry ($url answered $code): not deleting anything"; exit 1 ;; esac
             done
             return 1
@@ -656,14 +673,14 @@ jobs:
               exit 0
             fi
             # Incomplete. Nothing can have been published from it if no registry has the version:
-            # then it is remade from this run's build; otherwise a person decides.
+            # then it is remade from this run's build (none built: run again); otherwise a person decides.
+            if [ "$BUILD_OK" != true ]; then
+              echo "::error::the draft of $TAG lacks assets and this run built nothing to remake it: run the workflow again"
+              exit 1
+            fi
             if on_registry; then
               echo "::error::the draft of $TAG lacks assets, but $VERSION is already on a registry (published from it): do not delete it; add the missing assets by hand, or ask the owner"
               diff expected-all.txt draft-names.txt || true
-              exit 1
-            fi
-            if [ "$BUILD_OK" != true ]; then
-              echo "::error::the draft of $TAG lacks assets and this run built nothing to remake it: run the workflow again"
               exit 1
             fi
             echo "::notice::the draft of $TAG is incomplete and nothing is published from it: replacing it"
@@ -787,15 +804,15 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           persist-credentials: false
       # The toolchains run on every run, re-runs included: a re-run publishes what is missing.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
       # npm >= 11.5.1 does the OIDC exchange for trusted publishing.
-      - run: npm install -g npm@12.2.0
+      - run: npm install -g npm@12.2.3
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.97"
+          toolchain: "1.100"
       - name: Require a public repository (npm provenance)
         env:
           GH_TOKEN: ${{ github.token }}
@@ -939,7 +956,7 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         if: needs.plan.outputs.released != 'true'
         with:
           node-version: 24

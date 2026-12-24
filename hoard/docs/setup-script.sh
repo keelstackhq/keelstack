@@ -226,7 +226,7 @@ cargo_tool() {
   [ -z "${d:-}" ] || rm -rf "$d"
   echo "setup-script: prebuilt $crate $ver unavailable or not matching its pinned sha256; building it with cargo (minutes)" >&2
   if command -v cargo >/dev/null 2>&1; then
-    cargo install --locked "$crate" || echo "setup-script: cargo install of $crate failed; continuing without it" >&2
+    cargo install --locked "$crate" --version "$ver" || echo "setup-script: cargo install of $crate failed; continuing without it" >&2
   else
     echo "setup-script: no cargo found; skipping $crate" >&2
   fi

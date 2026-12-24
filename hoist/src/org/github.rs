@@ -514,7 +514,7 @@ pub(crate) fn apply(
             if *name == w.branch && ty == "branch" {
                 continue;
             }
-            let del = http.send_json(Method::Delete, &format!("{path}/{id}"), None);
+            let del = http.delete(&format!("{path}/{id}"));
             failed.extend(rejected("github", &label, del)?);
         }
     }

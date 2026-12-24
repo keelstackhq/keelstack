@@ -127,3 +127,66 @@ fn pack_version_is_a_distinct_sha256_hex() {
     assert_ne!(v, vp_version("v1"));
     assert_ne!(v, pack_version("v2"));
 }
+
+fn posts(mock: &GhaMock) -> usize {
+    mock.requests()
+        .iter()
+        .filter(|r| r.method == "POST")
+        .count()
+}
+
+#[tokio::test]
+async fn a_5xx_is_retried_for_idempotent_calls_at_most_three_times() {
+    let (mock, client, url) = uploaded(b"0123456789").await;
+    let version = pack_version("v1");
+
+    mock.fail_next_twirp(500, 2);
+    let found = client.get_download_url(KEY, &[], &version).await.unwrap();
+    assert!(found.is_some());
+
+    mock.fail_next_blob_get(500, 2);
+    let body = client.download_range(&url, 0, 2).await.unwrap();
+    assert_eq!(collect(body).await.unwrap(), b"01");
+
+    mock.fail_next_blob_get(502, 2);
+    let (_, body) = client.download(&url).await.unwrap();
+    assert_eq!(collect(body).await.unwrap(), b"0123456789");
+
+    let before = posts(&mock);
+    mock.fail_with(500);
+    let err = client.get_download_url(KEY, &[], &version).await;
+    assert!(matches!(err, Err(GhaError::Status { status: 500, .. })));
+    assert_eq!(posts(&mock) - before, 3, "bounded");
+}
+
+#[tokio::test]
+async fn rate_limits_and_create_entry_are_not_retried() {
+    let (mock, client, _url) = uploaded(b"0123456789").await;
+    let version = pack_version("v1");
+    for (status, create) in [(429, false), (500, true)] {
+        let before = posts(&mock);
+        mock.fail_next_twirp(status, 1);
+        let failed = if create {
+            client.create_entry("other", &version).await.is_err()
+        } else {
+            client.get_download_url(KEY, &[], &version).await.is_err()
+        };
+        assert!(failed, "{status}");
+        assert_eq!(posts(&mock) - before, 1, "{status}");
+    }
+}
+
+#[tokio::test]
+async fn blocks_and_finalize_are_retried() {
+    let mock = gha_mock::spawn(TOKEN).await;
+    let client = GhaTwirp::new(&mock.url, TOKEN).unwrap();
+    let version = pack_version("v1");
+    let url = client.create_entry(KEY, &version).await.unwrap().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("blob");
+    std::fs::write(&path, b"data").unwrap();
+    mock.fail_next_blob_put(500, 1);
+    assert_eq!(client.upload_blocks(&url, &path).await.unwrap(), 4);
+    mock.fail_next_twirp(500, 1);
+    client.finalize(KEY, &version, 4).await.unwrap();
+}

@@ -5,10 +5,10 @@ name: cargo-deny-npm
 # building it from source (docs/superpowers/specs/2026-11-10-fast-setup-design.md):
 # - @keelstackhq/cargo-deny-linux-x64 and -linux-arm64: upstream's binary, unchanged, in bin/;
 # - @keelstackhq/cargo-deny: the launcher (npm/cargo-deny/bin/cargo-deny.js).
-# Manual runs only, from main, in environment `release` (deployment branches: default branch
+# Manual runs only (with the expected sha256 of both tarballs, checked by the caller), from main, in environment `release` (deployment branches: default branch
 # only; no required reviewer, D-022: nobody approves a run, so a run started by anyone with
 # write access publishes). Each
-# tarball is checked against upstream's .sha256 before anything is published; npm trusted
+# tarball is checked against the given sha256 before anything is published; npm trusted
 # publishing (OIDC, no token) with provenance. Platform packages first, then the launcher. A
 # re-run skips what npm already has. Not part of bosun's release (hoist does not see npm/cargo-deny*).
 # See bosun/docs/releasing.md, "cargo-deny on npm".
@@ -22,6 +22,14 @@ on:
     inputs:
       version:
         description: "Upstream cargo-deny version to republish, e.g. 0.20.2 (the release tag, no v)"
+        required: true
+        type: string
+      sha256_x64:
+        description: "Expected sha256 of cargo-deny-<version>-x86_64-unknown-linux-musl.tar.gz"
+        required: true
+        type: string
+      sha256_arm64:
+        description: "Expected sha256 of cargo-deny-<version>-aarch64-unknown-linux-musl.tar.gz"
         required: true
         type: string
 
@@ -48,7 +56,7 @@ jobs:
     env:
       VERSION: ${{ inputs.version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - name: The version is x.y.z
@@ -57,17 +65,20 @@ jobs:
             echo "::error::version must be x.y.z (an upstream cargo-deny release tag), got: $VERSION"
             exit 1
           fi
-      - name: Download upstream's tarballs and check them against its .sha256
+      - name: Download upstream's tarballs and check them against the expected sha256
+        env:
+          SHA256_X64: ${{ inputs.sha256_x64 }}
+          SHA256_ARM64: ${{ inputs.sha256_arm64 }}
         run: |
           base="https://github.com/EmbarkStudios/cargo-deny/releases/download/${VERSION}"
           mkdir -p dl
-          for target in x86_64-unknown-linux-musl aarch64-unknown-linux-musl; do
+          for pair in "x86_64-unknown-linux-musl:$SHA256_X64" "aarch64-unknown-linux-musl:$SHA256_ARM64"; do
+            target="${pair%%:*}"
+            want="${pair#*:}"
             tarball="cargo-deny-${VERSION}-${target}.tar.gz"
+            [[ $want =~ ^[0-9a-f]{64}$ ]] || { echo "::error::expected sha256 of $tarball is not 64 lowercase hex digits"; exit 1; }
             curl -fsSL --retry 3 -o "dl/$tarball" "$base/$tarball"
-            curl -fsSL --retry 3 -o "dl/$tarball.sha256" "$base/$tarball.sha256"
-            # Upstream's .sha256 holds the hash (with or without a file name): check it as ours.
-            hash=$(awk '{ print $1; exit }' "dl/$tarball.sha256")
-            (cd dl && echo "$hash  $tarball" | sha256sum -c -)
+            (cd dl && echo "$want  $tarball" | sha256sum -c --strict -)
           done
       - name: Put the binaries and upstream's licenses into the packages
         run: |
@@ -91,11 +102,11 @@ jobs:
           echo "$got"
           test "$got" = "cargo-deny ${VERSION}"
       # npm >= 11.5.1 and Node >= 22.14.0 do the OIDC exchange for trusted publishing.
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
           package-manager-cache: false # this job holds an id-token: no cache restore
-      - run: npm install -g npm@12.2.0
+      - run: npm install -g npm@12.2.3
       - name: Set the version in the three packages
         run: |
           for p in cargo-deny-linux-x64 cargo-deny-linux-arm64; do

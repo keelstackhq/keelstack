@@ -4,9 +4,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { appendFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fakeGh, gitEnv, job, releaseYml, runStep, stepScript } from "./release-yml.mjs";
 
 const yml = releaseYml();
@@ -106,6 +106,13 @@ function draftRun(gh, previous, { built = true, curl = "404" } = {}) {
   writeFileSync(join(dir, "release/splice-x86_64-unknown-linux-musl.tar.gz"), "asset\n");
   writeFileSync(join(dir, "notes.md"), "notes\n");
   writeFileSync(join(dir, "expected-all.txt"), [...EXPECTED].sort().join("\n") + "\n");
+  // The step reads the package names from the checkout: this repo's own manifests.
+  const root = new URL("../../", import.meta.url).pathname;
+  const files = execFileSync("git", ["ls-files", "Cargo.toml", ":(glob)*/Cargo.toml", ":(glob)*/npm/*/package.json", "splice/npm/splice/platforms.json"], { cwd: root, encoding: "utf8" });
+  for (const f of files.trim().split("\n")) {
+    mkdirSync(dirname(join(dir, f)), { recursive: true });
+    copyFileSync(join(root, f), join(dir, f));
+  }
   const fake = fakeGh(gh);
   const r = runStep(DRAFT_STEP, {
     cwd: dir,

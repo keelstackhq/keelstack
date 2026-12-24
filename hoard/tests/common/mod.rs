@@ -206,6 +206,23 @@ pub async fn spawn_pack_server(
     spawn_server(parts, mode, no_reads, dir).await
 }
 
+/// A read-only server with pack on over `backend`.
+pub async fn spawn_pack_server_on(
+    backend: Arc<hoard::pack::backend::PackBackend>,
+    names: Arc<hoard::pack::names::PackNames>,
+) -> TestServer {
+    let dir = tempfile::tempdir().unwrap();
+    let store = Store::new(build_operator(&fs_config(dir.path())).unwrap());
+    let mut parts = ServerParts::new(Arc::new(store));
+    let reader =
+        hoard::pack::reader::PackReader::start(backend, names, true, Duration::from_secs(10));
+    parts.packs = Some(Arc::new(hoard::pack::Packs {
+        reader,
+        writer: None,
+    }));
+    spawn_server(parts, Mode::Read, false, dir).await
+}
+
 /// A read-write server over `store` that refreshes R2 objects on a GET hit through `refresher`.
 pub async fn spawn_refresh_server(
     store: Store,

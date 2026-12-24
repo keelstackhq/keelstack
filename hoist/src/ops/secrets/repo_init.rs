@@ -115,7 +115,7 @@ pub fn secrets_repo_init(
         true => vec![HumanStep {
             id: "required-check".into(),
             title: format!(
-                "once the template's CI runs, add its gate as a required check of ruleset \
+                "once the repo's CI runs, add its gate as a required check of ruleset \
                  `{RULESET}` in {repo} (Settings → Rules)"
             ),
             url: String::new(),
@@ -131,8 +131,9 @@ pub fn secrets_repo_init(
     } else if !drift {
         done.hint = Some(
             format!(
-                "next: render the secrets template and push it to {repo}:\n  splice new \
-                 gh:keelstackhq/keelstack//hull/template-secrets\n"
+                "next, in a clone of {repo} (layout: hoist spec §15.1, access.toml: §15.2):\n  \
+                 1. write access.toml (recipients and rules) and README.md by hand\n  \
+                 2. run `hoist secrets sync` (writes .sops.yaml), then open a PR\n"
             )
             .into(),
         );

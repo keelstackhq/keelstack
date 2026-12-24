@@ -48,12 +48,24 @@ pub enum Command {
     Set(SetArgs),
     /// Add or remove a channel: an extra template source kept current beside the main one.
     Channel(ChannelArgs),
+    /// Print a shell completion script.
+    Completions(CompletionsArgs),
 }
 
 impl Command {
     /// Subcommand names, as typed on the command line.
-    pub const NAMES: [&'static str; 10] = [
-        "new", "adopt", "add", "update", "set", "check", "diff", "explain", "pieces", "channel",
+    pub const NAMES: [&'static str; 11] = [
+        "new",
+        "adopt",
+        "add",
+        "update",
+        "set",
+        "check",
+        "diff",
+        "explain",
+        "pieces",
+        "channel",
+        "completions",
     ];
 
     pub fn name(&self) -> &'static str {
@@ -67,6 +79,7 @@ impl Command {
             Command::Diff(_) => "diff",
             Command::Explain(_) => "explain",
             Command::Pieces(_) => "pieces",
+            Command::Completions(_) => "completions",
             Command::Channel(a) => match a.command {
                 ChannelCommand::Add(_) => "channel add",
                 ChannelCommand::Remove(_) => "channel remove",
@@ -250,6 +263,12 @@ pub struct PiecesArgs {
     /// Allow pre-release versions.
     #[arg(long)]
     pub pre: bool,
+}
+
+#[derive(Debug, Clone, Args)]
+pub struct CompletionsArgs {
+    /// bash, elvish, fish, powershell or zsh.
+    pub shell: clap_complete::Shell,
 }
 
 #[derive(Debug, Clone, Args)]

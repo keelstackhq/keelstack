@@ -10,7 +10,7 @@ use crate::manifest::{Entry, Manifest, State};
 use crate::ops::up::{state_name, worktree_path};
 use crate::ports::{BindProber, Prober};
 use crate::report::{Action, Item, Report};
-use crate::{BerthError, Ctx, sys};
+use crate::{BerthError, Ctx};
 
 pub fn ls(ctx: &Ctx) -> Result<Report, BerthError> {
     let main = &ctx.repo.main;
@@ -68,7 +68,7 @@ fn entry_item(main: &Path, entry: &Entry, registered: &BTreeSet<PathBuf>) -> Ite
             format!("missing: worktree directory deleted; run berth down {task}"),
         );
     }
-    if entry.state == State::Creating && !sys::pid_alive(entry.owner.pid, &entry.owner.host) {
+    if entry.state == State::Creating && !entry.owner.alive() {
         return Item::new(
             "worktree",
             task,
@@ -91,7 +91,9 @@ fn entry_item(main: &Path, entry: &Entry, registered: &BTreeSet<PathBuf>) -> Ite
             format!("unregistered: not a worktree of this repo; run berth down {task}"),
         );
     }
-    let tree = match git::dirty(&entry.path) {
+    let dirty = git::dirty(&entry.path)
+        .and_then(|dirty| Ok(dirty || git::hidden_edit(&entry.path)?.is_some()));
+    let tree = match dirty {
         Ok(true) => "dirty",
         Ok(false) => "clean",
         Err(_) => "dirty ?",

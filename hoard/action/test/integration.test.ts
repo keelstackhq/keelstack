@@ -176,7 +176,7 @@ test.skipIf(!bin)(
       const first = await job("first", "task results v1");
       expect(first.main).toContain("hoard vp restore: no cache found");
       expect(first.post).toMatch(
-        /hoard vp save: saved cache\/vp\/v1\/[a-z0-9]+-[a-z0-9]+\/4242-1-[0-9a-f]{8} \(/,
+        /hoard vp save: saved cache\/vp2\/v1\/.+\/[a-z0-9]+-[a-z0-9]+\/4242-1-[0-9a-f]{8} \(/,
       );
       expect(first.summary).toContain(
         "**Vite+ task cache:** restore: no cache found · save: saved",
@@ -185,7 +185,7 @@ test.skipIf(!bin)(
 
       const second = await job("second");
       expect(second.main).toMatch(
-        /hoard vp restore: restored cache\/vp\/v1\/.+\/4242-1-[0-9a-f]{8} \(/,
+        /hoard vp restore: restored cache\/vp2\/v1\/.+\/4242-1-[0-9a-f]{8} \(/,
       );
       expect(
         await readFile(join(second.ws, "node_modules/.vite/task-cache/cache.db"), "utf8"),

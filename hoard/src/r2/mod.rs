@@ -5,6 +5,7 @@ use std::time::Duration;
 use opendal::layers::TimeoutLayer;
 use opendal::{Operator, services};
 
+mod crypto;
 pub mod lifecycle;
 pub mod prune;
 pub mod refresh;
@@ -62,6 +63,7 @@ fn s3_operator_with(
     }
     // Default HTTP transport (reqwest + rustls); idempotent.
     opendal::install_default();
+    crypto::install();
     let s3 = services::S3::default()
         .endpoint(endpoint)
         .region(region)
@@ -76,12 +78,13 @@ fn s3_operator_with(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::AsyncReadExt;
 
     #[test]
     fn builds_with_static_credentials() {
         let op = s3_operator("http://127.0.0.1:9", R2_REGION, "b", "k", "s").unwrap();
         assert_eq!(op.info().scheme(), "s3");
-        assert!(op.info().capability().write_with_if_not_exists);
+        assert!(op.info().capability().write_with_if_not_exists());
     }
 
     /// A server that accepts connections and never answers: requests fail within the bound
@@ -92,9 +95,16 @@ mod tests {
     async fn hung_endpoint_times_out() {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr = listener.local_addr().unwrap();
+        let (first_tx, first_rx) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
             let mut held = Vec::new();
-            while let Ok((sock, _)) = listener.accept().await {
+            let mut first_tx = Some(first_tx);
+            while let Ok((mut sock, _)) = listener.accept().await {
+                if let Some(tx) = first_tx.take() {
+                    let mut buf = [0u8; 4096];
+                    let n = sock.read(&mut buf).await.unwrap_or(0);
+                    let _ = tx.send(String::from_utf8_lossy(&buf[..n]).to_lowercase());
+                }
                 held.push(sock);
             }
         });
@@ -106,6 +116,15 @@ mod tests {
         let store = crate::store::Store::new(op);
         let start = std::time::Instant::now();
         assert!(store.get("cache/aa").await.is_err());
+        // The request left the process, SigV4-signed (OpenDAL ships no default crypto here).
+        let request = tokio::time::timeout(Duration::from_secs(1), first_rx)
+            .await
+            .expect("no request was sent")
+            .unwrap();
+        assert!(
+            request.contains("authorization: aws4-hmac-sha256 credential=k/"),
+            "{request}"
+        );
         let body = futures::stream::iter(vec![Ok(bytes::Bytes::from_static(b"x"))]);
         let h = crate::envelope::Header {
             v: 1,

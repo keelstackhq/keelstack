@@ -1,0 +1,8 @@
+# Security headers for the static assets (Cloudflare reads this file from the build output).
+# The starter policy only reports: it blocks nothing until you act. Widen a source (connect-src for
+# an API on another origin, img-src, font-src) until the browser console is quiet, then rename the
+# header to Content-Security-Policy to enforce it (frame-ancestors works only then).
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'

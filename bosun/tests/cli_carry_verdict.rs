@@ -107,6 +107,31 @@ fn only_an_approving_newest_record_of_an_independent_session_counts() {
 }
 
 #[test]
+fn under_the_unattended_policy_only_a_clean_head_carries() {
+    let go = |confidence: f64, extra: &dyn Fn(&FakeGithub)| {
+        let fake = world();
+        fake.content(".bosun/bosun.toml", D, "project = \"w\"\n[approvals]\npolicy = \"unattended\"\n[review]\nverdicts_needed = 1\n");
+        extra(&fake);
+        let r = Record::Verdict { session: "session_r".into(), head_sha: H.into(), approved: true, confidence: Some(confidence), major: Some(0), model: None, relayed_by: None };
+        fake.comment_by(1, "github-actions[bot]", &format!("Review verdict: x.\n\n{}", r.to_line()));
+        carried(&fake)
+    };
+    assert!(go(0.95, &|_| {}));
+    assert!(!go(0.85, &|_| {})); // the older head was red at 0.85
+    assert!(!go(0.95, &|f| verdict(f, H, "session_s", false))); // another session rejects it
+    assert!(!go(0.95, &|f| { f.pull_commit_shas(1, &[H]); f.git_commit_message(H, "x\n\nBosun-Session: session_r"); }));
+}
+
+#[test]
+fn a_ci_rejection_of_the_older_head_is_not_carried_over() {
+    let fake = world(); verdict(&fake, H, "review-ci", false);
+    verdict(&fake, H, "session_r", true); // the newest record approves, the head itself was red
+    assert!(!carried(&fake));
+    let fake = world(); verdict(&fake, H, "review-ci", true); // CI's own approval carries
+    assert!(carried(&fake));
+}
+
+#[test]
 fn a_verdict_relayed_by_the_lease_holder_is_not_carried() {
     for relayer in ["session_a", "session_a/task-7"] {
         let fake = world();

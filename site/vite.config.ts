@@ -11,6 +11,9 @@ export default defineConfig({
     // The workspace dependency "@<scope>/ui" has a scope-dependent sort position; keep the
     // template's key order instead of oxfmt's alphabetical one.
     sortPackageJson: false,
+    // oxfmt 0.83 also rewrites fenced blocks in Markdown (toml comment spacing), which breaks the
+    // exact command blocks the docs share with src/data.
+    embeddedLanguageFormatting: "off",
     ignorePatterns: [
       "**/dist/**",
       "**/.astro/**",

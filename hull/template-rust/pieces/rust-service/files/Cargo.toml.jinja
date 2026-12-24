@@ -15,7 +15,8 @@ workspace = true
 # Versions equal pins.toml [crates]; `node scripts/pins.mjs --check` fails on drift.
 [dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "tokio"] }
-tokio = { version = "=1.54.2", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+tokio = { version = "=1.55.0", features = ["rt-multi-thread", "macros", "net", "signal", "time"] }
+tower-http = { version = "=0.7.1", default-features = false, features = ["timeout"] }
 {% if "sqlite" in pieces %}sqlx = { version = "=0.9.1", default-features = false, features = ["sqlite", "runtime-tokio", "migrate", "macros"] }
 hyper = { version = "=1.13.1", default-features = false, features = ["client", "http1"], optional = true }
 hyper-util = { version = "=0.1.22", default-features = false, features = ["tokio"], optional = true }

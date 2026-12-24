@@ -145,7 +145,7 @@ test("release.yml: every job has a timeout", async () => {
     detect: 15,
     advisories: 15,
     build: 30,
-    publish: 20,
+    publish: 45,
     prepare: 15,
   };
   assert.deepEqual(Object.keys(wf.jobs).sort(), Object.keys(want).sort());
@@ -169,7 +169,7 @@ test("ci.yml: one job + ci-ok, every later step checks skip, no Node setup, no p
   const steps = wf.jobs.ci.steps;
   const checkout = steps.find((s) => s.uses?.startsWith("actions/checkout"));
   assert.equal(checkout.with["fetch-depth"], 0);
-  assert.equal(checkout.with.filter, "blob:none");
+  assert.equal(checkout.with.filter, undefined);
   assert.ok(!steps.some((s) => /setup-node|pnpm|hoard/.test(s.uses ?? "")));
   const i = steps.findIndex((s) => s.id === "affected");
   assert.ok(i > 0);

@@ -1,0 +1,1 @@
+- hull: generated Workers and static sites send security headers (static sites: a CSP that only reports until you rename it) (not a SPA served by rust-service), rust-service has a request timeout (`REQUEST_TIMEOUT_SECS`), base images are pinned by digest, template pins updated (vite-plus 1.11.1).

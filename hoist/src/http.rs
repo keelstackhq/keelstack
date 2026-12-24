@@ -4,6 +4,7 @@
 
 use crate::auth::Secret;
 use crate::error::HoistError;
+use crate::timeutil::{format_rfc3339, now_secs};
 use serde_json::Value;
 use std::fmt;
 use std::time::{Duration, Instant};
@@ -164,7 +165,8 @@ pub enum HttpError {
     BadLink { service: Service, path: String },
     /// 401: the token is invalid or expired. Never degraded to "unknown", which would let a
     /// plan with a dead token read as in sync.
-    Unauthorized { service: Service },
+    /// `ambiguous`: see `Rejected`.
+    Unauthorized { service: Service, ambiguous: bool },
     /// A request hoist refused to follow (a redirect off the API host): deliberate, not a
     /// network failure.
     Refused {
@@ -173,20 +175,22 @@ pub enum HttpError {
         detail: &'static str,
     },
     /// A write the API refused (4xx/5xx other than 401). `message` is the API's own message,
-    /// never the request body.
+    /// never the request body. `ambiguous`: an earlier attempt of the same call got no clear
+    /// answer (a transport error, 502, 503 or 504), so it may have taken effect all the same.
     Rejected {
         service: Service,
         method: Method,
         path: String,
         status: u16,
         message: String,
+        ambiguous: bool,
     },
 }
 
 impl fmt::Display for HttpError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            HttpError::Unauthorized { service } => write!(
+            HttpError::Unauthorized { service, .. } => write!(
                 f,
                 "{} rejected the token (401); check {}",
                 service.name(),
@@ -246,12 +250,17 @@ impl fmt::Display for HttpError {
                 path,
                 status,
                 message,
+                ambiguous,
             } => write!(
                 f,
-                "{} rejected {} {} ({status}): {message}",
+                "{} rejected {} {} ({status}): {message}{}",
                 service.name(),
                 method.as_str(),
-                bare(path)
+                bare(path),
+                match ambiguous {
+                    true => " (an earlier attempt got no clear answer and may have taken effect)",
+                    false => "",
+                }
             ),
             HttpError::BadPage {
                 service,
@@ -280,6 +289,28 @@ impl fmt::Display for HttpError {
 
 impl std::error::Error for HttpError {}
 
+impl HttpError {
+    /// Whether the write this error ends may have taken effect all the same: a transport error, a
+    /// 2xx with an unreadable body, or any status that is not a 4xx. A 4xx is a definite refusal,
+    /// unless an earlier attempt of the call may have landed. A failed read writes nothing.
+    pub fn is_ambiguous(&self) -> bool {
+        match self {
+            HttpError::Transport { method, .. } | HttpError::InvalidJson { method, .. } => {
+                *method != "GET"
+            }
+            HttpError::Rejected {
+                status, ambiguous, ..
+            } => *ambiguous || !(400..500).contains(status),
+            HttpError::Unauthorized { ambiguous, .. } => *ambiguous,
+            HttpError::Status { .. }
+            | HttpError::PageLimit { .. }
+            | HttpError::BadPage { .. }
+            | HttpError::BadLink { .. }
+            | HttpError::Refused { .. } => false,
+        }
+    }
+}
+
 impl From<HttpError> for HoistError {
     fn from(err: HttpError) -> Self {
         HoistError::Network(err.to_string())
@@ -297,9 +328,40 @@ struct Response {
     body: Vec<u8>,
     link_next: Option<String>,
     retry_after: Option<u64>,
-    rate_remaining_zero: bool,
+    /// `x-ratelimit-remaining` and `x-ratelimit-reset` (Unix seconds).
+    rate_remaining: Option<u64>,
+    rate_reset: Option<i64>,
     /// The one response header a caller asked for (`get_json_header`); never logged.
     wanted: Option<String>,
+}
+
+impl Response {
+    fn rate_limited(&self) -> bool {
+        self.status == 429
+            || (self.status == 403
+                && (self.retry_after.is_some() || self.rate_remaining == Some(0)))
+    }
+
+    /// Seconds the server asks to wait: `Retry-After`, else the time to the rate-limit reset
+    /// (not while requests remain: that reset is of a limit that was not hit).
+    fn wait_secs(&self, now: i64) -> Option<u64> {
+        let reset = || {
+            let at = self.rate_reset.filter(|_| {
+                self.rate_limited() && self.rate_remaining.is_none_or(|left| left == 0)
+            })?;
+            Some(u64::try_from(at.saturating_sub(now)).unwrap_or(0).max(1))
+        };
+        self.retry_after.or_else(reset)
+    }
+}
+
+/// The last response of a call.
+struct Answer {
+    resp: Response,
+    /// An earlier attempt may have taken effect (see `HttpError::Rejected`).
+    ambiguous: bool,
+    /// When to try again, for a wait too long to sit out (RFC 3339).
+    until: Option<String>,
 }
 
 pub struct Http {
@@ -371,7 +433,10 @@ pub fn fetch(url: &str) -> Result<(u16, String), String> {
 
 const MAX_ATTEMPTS: u32 = 3;
 const JSON: &str = "application/json";
+/// A longer wait is not slept: the call fails at once and names the time.
 const MAX_RETRY_AFTER_SECS: u64 = 60;
+/// Pause before the second attempt after a transport error or 502/503/504; doubled for the third.
+const BACKOFF_MS: u64 = 500;
 
 impl Http {
     /// Base URL from `HOIST_GITHUB_API`, `HOIST_CLOUDFLARE_API`, `HOIST_GITHUB_UPLOADS`,
@@ -622,35 +687,74 @@ impl Http {
         serde_json::from_slice(body).map_err(|_| self.invalid(path))
     }
 
-    /// One logical GET with rate-limit retries. `Err(fetched)` is a non-success outcome that
-    /// callers return as is.
-    fn fetch(&self, path: &str) -> Result<Result<Response, Fetched>, HttpError> {
+    /// `send` with retries when `retry`: up to `MAX_ATTEMPTS`, after a transport error, a 502,
+    /// 503 or 504 (a short backoff) or a rate limit (the wait the server names).
+    fn exchange(
+        &self,
+        method: &'static str,
+        path: &str,
+        payload: Option<&[u8]>,
+        content_type: &str,
+        retry: bool,
+    ) -> Result<Answer, HttpError> {
+        let mut ambiguous = false;
         let mut attempt = 1;
         loop {
-            let resp = self.send("GET", path, None, JSON)?;
-            let limited = resp.status == 429
-                || (resp.status == 403 && (resp.retry_after.is_some() || resp.rate_remaining_zero));
-            if limited {
-                if attempt >= MAX_ATTEMPTS {
-                    return Ok(Err(Fetched::Forbidden("rate limited".to_string())));
+            let more = retry && attempt < MAX_ATTEMPTS;
+            let backoff = BACKOFF_MS << (attempt - 1);
+            attempt += 1;
+            let resp = match self.send(method, path, payload, content_type) {
+                Err(HttpError::Transport { .. }) if more => {
+                    ambiguous = true;
+                    self.sleep_ms(backoff);
+                    continue;
                 }
-                self.sleep(resp.retry_after.unwrap_or(1));
-                attempt += 1;
-                continue;
-            }
-            return match resp.status {
-                200..=299 => Ok(Ok(resp)),
-                404 => Ok(Err(Fetched::NotFound)),
-                401 => Err(HttpError::Unauthorized {
-                    service: self.service,
-                }),
-                403 => Ok(Err(Fetched::Forbidden(hint(&resp.body, 403)))),
-                status => Err(HttpError::Status {
-                    service: self.service,
-                    path: path.to_string(),
-                    status,
-                }),
+                sent => sent?,
             };
+            let gateway = matches!(resp.status, 502..=504);
+            let now = now_secs();
+            let wait = resp.wait_secs(now);
+            let until = wait
+                .filter(|secs| *secs > MAX_RETRY_AFTER_SECS && (gateway || resp.rate_limited()))
+                .map(|secs| {
+                    let secs = i64::try_from(secs).unwrap_or(i64::MAX);
+                    format_rfc3339(now.saturating_add(secs))
+                });
+            if !more || until.is_some() || !(gateway || resp.rate_limited()) {
+                return Ok(Answer {
+                    resp,
+                    ambiguous,
+                    until,
+                });
+            }
+            ambiguous |= gateway;
+            match wait {
+                Some(secs) => self.sleep(secs),
+                None if gateway => self.sleep_ms(backoff),
+                None => self.sleep(1),
+            }
+        }
+    }
+
+    /// One logical GET, retried. `Err(fetched)` is a non-success outcome that callers return as is.
+    fn fetch(&self, path: &str) -> Result<Result<Response, Fetched>, HttpError> {
+        let Answer { resp, until, .. } = self.exchange("GET", path, None, JSON, true)?;
+        if resp.rate_limited() {
+            return Ok(Err(Fetched::Forbidden(rate_limited(until.as_deref()))));
+        }
+        match resp.status {
+            200..=299 => Ok(Ok(resp)),
+            404 => Ok(Err(Fetched::NotFound)),
+            401 => Err(HttpError::Unauthorized {
+                service: self.service,
+                ambiguous: false,
+            }),
+            403 => Ok(Err(Fetched::Forbidden(hint(&resp.body, 403)))),
+            status => Err(HttpError::Status {
+                service: self.service,
+                path: path.to_string(),
+                status,
+            }),
         }
     }
 
@@ -711,7 +815,10 @@ impl Http {
     }
 
     fn sleep(&self, retry_after_secs: u64) {
-        let mut ms = retry_after_secs.min(MAX_RETRY_AFTER_SECS) * 1000;
+        self.sleep_ms(retry_after_secs.min(MAX_RETRY_AFTER_SECS) * 1000);
+    }
+
+    fn sleep_ms(&self, mut ms: u64) {
         if let Some(cap) = self.max_sleep_ms {
             ms = ms.min(cap);
         }
@@ -721,7 +828,9 @@ impl Http {
     }
 
     /// One write. 2xx is `Ok`; 401 is `Unauthorized`; any other failure is `Rejected`.
-    /// `Put`, `Patch` and `Delete` retry on a rate limit (max 3 attempts); `Post` never does.
+    /// `Put`, `Patch` and `Delete` are retried (max 3 attempts) on a transport error, a 502, 503
+    /// or 504 and a rate limit; `Post` never is. [`HttpError::is_ambiguous`] says whether a failed
+    /// write may have landed.
     pub fn send_json(
         &self,
         method: Method,
@@ -730,6 +839,22 @@ impl Http {
     ) -> Result<Written, HttpError> {
         let payload = body.map(|b| serde_json::to_vec(b).expect("a JSON value serializes"));
         self.write(method, path, payload.as_deref(), JSON)
+    }
+
+    /// `DELETE` of something that must be gone: a 404 is a success when an earlier attempt of this
+    /// call may have deleted it. Any other 404 stays an error.
+    pub fn delete(&self, path: &str) -> Result<Written, HttpError> {
+        match self.send_json(Method::Delete, path, None) {
+            Err(HttpError::Rejected {
+                status: 404,
+                ambiguous: true,
+                ..
+            }) => Ok(Written {
+                status: 404,
+                body: None,
+            }),
+            sent => sent,
+        }
     }
 
     /// One write with a raw body (a release asset), sent as `content_type`. Same rules as
@@ -751,42 +876,54 @@ impl Http {
         payload: Option<&[u8]>,
         content_type: &str,
     ) -> Result<Written, HttpError> {
-        let mut attempt = 1;
-        loop {
-            let resp = self.send(method.as_str(), path, payload, content_type)?;
-            let limited = resp.status == 429
-                || (resp.status == 403 && (resp.retry_after.is_some() || resp.rate_remaining_zero));
-            if limited && method.retries() && attempt < MAX_ATTEMPTS {
-                self.sleep(resp.retry_after.unwrap_or(1));
-                attempt += 1;
-                continue;
+        let Answer {
+            resp,
+            ambiguous,
+            until,
+        } = self.exchange(
+            method.as_str(),
+            path,
+            payload,
+            content_type,
+            method.retries(),
+        )?;
+        match resp.status {
+            200..=299 => {
+                let body = if resp.body.iter().all(u8::is_ascii_whitespace) {
+                    None
+                } else {
+                    Some(
+                        serde_json::from_slice(&resp.body)
+                            .map_err(|_| self.invalid_for(method.as_str(), path))?,
+                    )
+                };
+                Ok(Written {
+                    status: resp.status,
+                    body: if resp.status == 204 { None } else { body },
+                })
             }
-            return match resp.status {
-                200..=299 => {
-                    let body = if resp.body.iter().all(u8::is_ascii_whitespace) {
-                        None
-                    } else {
-                        Some(
-                            serde_json::from_slice(&resp.body)
-                                .map_err(|_| self.invalid_for(method.as_str(), path))?,
-                        )
+            401 => Err(HttpError::Unauthorized {
+                service: self.service,
+                ambiguous,
+            }),
+            status => {
+                let mut message = write_message(self.service, &resp.body, status);
+                if let Some(until) = &until {
+                    let why = match resp.rate_limited() {
+                        true => rate_limited(Some(until)),
+                        false => format!("try again after {until}"),
                     };
-                    Ok(Written {
-                        status: resp.status,
-                        body: if resp.status == 204 { None } else { body },
-                    })
+                    message = format!("{message}; {why}");
                 }
-                401 => Err(HttpError::Unauthorized {
-                    service: self.service,
-                }),
-                status => Err(HttpError::Rejected {
+                Err(HttpError::Rejected {
                     service: self.service,
                     method,
                     path: path.to_string(),
                     status,
-                    message: write_message(self.service, &resp.body, status),
-                }),
-            };
+                    message,
+                    ambiguous,
+                })
+            }
         }
     }
 
@@ -891,7 +1028,8 @@ impl Http {
         };
         let link_next = header("link").and_then(|v| parse_link_next(&v));
         let retry_after = header("retry-after").and_then(|v| v.trim().parse().ok());
-        let rate_remaining_zero = header("x-ratelimit-remaining").is_some_and(|v| v.trim() == "0");
+        let rate_remaining = header("x-ratelimit-remaining").and_then(|v| v.trim().parse().ok());
+        let rate_reset = header("x-ratelimit-reset").and_then(|v| v.trim().parse().ok());
         let wanted = self.want.as_deref().and_then(header);
         let body = response
             .body_mut()
@@ -913,9 +1051,17 @@ impl Http {
             body,
             link_next,
             retry_after,
-            rate_remaining_zero,
+            rate_remaining,
+            rate_reset,
             wanted,
         })
+    }
+}
+
+fn rate_limited(until: Option<&str>) -> String {
+    match until {
+        Some(t) => format!("rate limited until {t}; try again after that"),
+        None => "rate limited".to_string(),
     }
 }
 
@@ -1028,6 +1174,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_wait_is_the_time_to_a_reset_that_was_hit() {
+        const NOW: i64 = 1_800_000_000;
+        let wait = |status, retry_after, rate_remaining, reset_in: i64| {
+            let resp = Response {
+                status,
+                body: Vec::new(),
+                link_next: None,
+                retry_after,
+                rate_remaining,
+                rate_reset: Some(NOW + reset_in),
+                wanted: None,
+            };
+            resp.wait_secs(NOW)
+        };
+        assert_eq!(wait(403, None, Some(0), 7), Some(7));
+        assert_eq!(wait(429, None, None, 7), Some(7));
+        assert_eq!(wait(429, None, Some(0), 3600), Some(3600));
+        // A reset that just passed still waits a moment.
+        assert_eq!(wait(429, None, Some(0), -5), Some(1));
+        assert_eq!(wait(429, Some(2), Some(0), 7), Some(2), "Retry-After wins");
+        // The reset of a limit that was not hit says nothing.
+        assert_eq!(wait(429, None, Some(9), 7), None);
+        assert_eq!(wait(503, None, Some(0), 7), None);
+    }
+
+    #[test]
     fn display_and_log_drop_the_query() {
         let path = || "/x?after=SECRETCURSOR".to_string();
         let service = Service::Github;
@@ -1076,11 +1248,15 @@ mod tests {
             path: path(),
             status: 422,
             message: "Validation Failed".into(),
+            ambiguous: false,
         };
         let text = rejected.to_string();
         assert!(!text.contains("SECRETCURSOR"), "{text}");
         assert_eq!(text, "GitHub rejected PUT /x (422): Validation Failed");
-        let unauthorized = HttpError::Unauthorized { service };
+        let unauthorized = HttpError::Unauthorized {
+            service,
+            ambiguous: false,
+        };
         assert!(!unauthorized.to_string().contains("SECRETCURSOR"));
     }
 

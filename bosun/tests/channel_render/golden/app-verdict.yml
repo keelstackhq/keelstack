@@ -43,7 +43,7 @@ jobs:
       name: bosun-app
       deployment: false
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
@@ -59,7 +59,7 @@ jobs:
         id: app
         # A missing or broken key never stops the gate: bosun falls back per [checks] mode.
         continue-on-error: true
-        uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.BOSUN_APP_CLIENT_ID }}
           private-key: ${{ secrets.BOSUN_APP_KEY }}
@@ -99,3 +99,16 @@ jobs:
           BOSUN_RUN_ATTEMPT: ${{ github.run_attempt }}
           REQUIRE: ${{ steps.check.outputs.require }}
         run: bosun verdict apply "$COMMENT" $REQUIRE
+      # A verdict record written with GITHUB_TOKEN starts no other workflow, so judge the PR
+      # again here: two verdicts can turn `risk-check` green (spec §8). Exit 5 (needs-human) is
+      # the verdict, carried by the status; other non-zero exits fail the job.
+      - name: bosun risk-check
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BOSUN_APP_TOKEN: ${{ steps.app.outputs.token }}
+          BOSUN_REPO: ${{ github.repository }}
+          PR: ${{ github.event.issue.number }}
+        run: |
+          rc=0
+          bosun risk-check "$PR" || rc=$?
+          [ "$rc" = 0 ] || [ "$rc" = 5 ]

@@ -347,6 +347,28 @@ fn a_section_block_edited_on_an_up_to_date_source_gets_channel_advice() {
 }
 
 #[test]
+fn the_advice_for_a_stale_channel_names_the_forced_update_and_the_lock_to_commit() {
+    let w = World::new("v1.0.0");
+    w.edit("AGENTS.md", |t| t.replace("rules one", "rules MINE"));
+    let (_, v) = w.keel();
+    let t = drift_title(&v);
+    assert!(
+        t.contains("splice update --channel decisions --force"),
+        "{t}"
+    );
+    assert!(t.contains(".splice/channels/decisions.toml"), "{t}");
+    // The advice is true: it takes the channel's newer block and moves the channel lock.
+    splice(&w.repo, &["update", "--channel", "decisions", "--force"]);
+    let agents = std::fs::read_to_string(w.repo.join("AGENTS.md")).unwrap();
+    assert!(agents.contains("rules two"), "{agents}");
+    let status = git(&w.repo, &["status", "--porcelain"]);
+    assert!(
+        status.contains(".splice/channels/decisions.toml"),
+        "{status}"
+    );
+}
+
+#[test]
 fn an_edited_channel_file_on_an_up_to_date_source_is_excluded_by_default() {
     let w = World::new("v2.0.0");
     w.edit("docs/agents/rig.md", |t| format!("{t}mine\n"));

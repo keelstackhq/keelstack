@@ -30,6 +30,7 @@ use crate::core::risk::{
     unseen_diff,
 };
 use crate::core::touch::{Changed, outside, plan_tick_file};
+use crate::core::trailers::author_sessions;
 use crate::core::verdict::{Verdict, bot_verdict_json, comment_json, effective};
 use crate::core::weaken;
 use crate::ctx::{Ctx, RepoId};
@@ -853,6 +854,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     let need = Need {
         repo: &ctx.repo,
         pr: n,
+        by_bot: pull.by_bot(),
         base_ref: &pull.base_ref,
         view: &view,
         signed_ok,
@@ -1094,7 +1096,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
             let by = approver(
                 gh,
                 &ctx.repo,
-                n,
+                (n, pull.by_bot()),
                 head,
                 &view,
                 signed_ok,
@@ -1155,8 +1157,13 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     let owner_fix = if owners.is_empty() && !teams_unreadable {
         format!("fill {OWNERS_PATH} on the base branch, then an owner must approve head {head}")
     } else {
+        let review = if pull.by_bot() {
+            ""
+        } else {
+            " an owner's GitHub review (then comment `/bosun recheck` (or re-run the risk workflow)),"
+        };
         let fix = format!(
-            "an owner in {OWNERS_PATH} must approve head {head}: the owner's own PR comment `/bosun approve {head}`, an owner's GitHub review (then comment `/bosun recheck` (or re-run the risk workflow)), or a signed approval (`bosun approve {n}@{head} --sign-key <pem>`); a chat approval does not count (D-025)"
+            "an owner in {OWNERS_PATH} must approve head {head}: the owner's own PR comment `/bosun approve {head}`,{review} or a signed approval (`bosun approve {n}@{head} --sign-key <pem>`); a chat approval does not count (D-025)"
         );
         if teams_unreadable {
             format!(
@@ -1421,6 +1428,8 @@ fn revert_evidence(
 struct Need<'a> {
     repo: &'a RepoId,
     pr: u64,
+    /// A Bot opened the PR: no review counts as an owner's approval (see [`approver`]).
+    by_bot: bool,
     base_ref: &'a str,
     view: &'a OwnerView,
     signed_ok: bool,
@@ -1542,7 +1551,7 @@ fn approval_on(gh: &dyn Github, need: &Need, sha: &str) -> Result<Found> {
     let by = approver(
         gh,
         repo,
-        pr,
+        (pr, need.by_bot),
         sha,
         view,
         signed_ok,
@@ -1901,16 +1910,19 @@ pub fn decisive_review(reviews: &[Review], owner: &str, head: &str) -> Option<St
 /// The owner who approved `head`: by a GitHub review (their newest decisive review on `head` is
 /// an approval) or by an unedited PR comment `/bosun approve <head>`.
 /// The approver and its kind: the owner's own approval, or a key signature (D-022).
+/// On a PR a Bot opened (`by_bot`) an approving review is ignored, and so lifts no withdrawal:
+/// agents act as the owner's login and a review does not say it came through an app.
 fn approver(
     gh: &dyn Github,
     repo: &RepoId,
-    pr: u64,
+    (pr, by_bot): (u64, bool),
     head: &str,
     view: &OwnerView,
     signed_ok: bool,
     (bootstrap, signer_on, plain_ok): (Option<(&str, Form)>, bool, bool),
 ) -> Result<Option<(String, Approver)>> {
-    let reviews = gh.list_reviews(pr)?;
+    let mut reviews = gh.list_reviews(pr)?;
+    reviews.retain(|r| !(by_bot && r.state == "APPROVED"));
     let owners = view.logins();
     // While a team is unreadable, a login that may be a member withdraws, never approves.
     let possible = unreadable_withdrawers(view, &reviews);
@@ -2105,6 +2117,127 @@ pub fn verdict_inputs(gh: &dyn Github, n: u64, ls: &[u64]) -> Result<(Vec<Commen
         excluded.extend(lease_sessions(notes.iter().map(|c| c.body.as_str())));
     }
     Ok((comments, excluded))
+}
+
+/// [`verdict_inputs`] with every author session the PR shows: the lease holders of the issues its
+/// body, title and commits close, and the sessions its commit trailers and the session URLs in its
+/// body name. A closed number that holds no issue has no lease, so it is skipped.
+pub(crate) fn independent_inputs(
+    gh: &dyn Github,
+    pull: &Pull,
+) -> Result<(Vec<Comment>, Vec<String>)> {
+    let repo = format!("{}/{}", gh.repo_owner(), gh.repo_name());
+    let messages = gh.pull_commit_messages(pull.number)?;
+    let mut linked = linked_issues_in(&pull.body, &repo);
+    for text in std::iter::once(&pull.title).chain(&messages) {
+        linked.extend(closing_issues_in(text, Some(&repo)));
+    }
+    linked.sort_unstable();
+    linked.dedup();
+    linked.retain(|i| !absent(gh, *i));
+    let (comments, mut excluded) = verdict_inputs(gh, pull.number, &linked)?;
+    excluded.extend(risk::linked_sessions(&pull.body));
+    excluded.extend(messages.iter().flat_map(|m| author_sessions(m)));
+    Ok((comments, excluded))
+}
+
+/// Whether GitHub confirms that `issue` does not exist (404) or was deleted (410). A transferred
+/// one (301) may hold a lease, and any other failure says nothing: not absent.
+fn absent(gh: &dyn Github, issue: u64) -> bool {
+    match gh.get_issue(issue) {
+        Ok(found) => found.is_none(),
+        Err(e) => e.message.contains(&format!("/issues/{issue}: 410")),
+    }
+}
+
+/// The review flow of a PR under the unattended policy (D-033), `None` under any other. Read at
+/// the PR's base and, for a PR into another branch, on the default branch too (a status belongs
+/// to the head, so a weaker branch must not mint a green one for main); the stricter flow wins.
+pub(crate) fn unattended_flow(gh: &dyn Github, pull: &Pull) -> Result<Option<risk::Flow>> {
+    let mut refs = vec![pull.base_sha.clone()];
+    if pull.base_ref != default_branch(gh)? {
+        refs.push(default_ref(gh)?);
+    }
+    let mut out: Option<risk::Flow> = None;
+    for r in &refs {
+        if unattended_at(gh, r)? {
+            let f = flow_at(gh, r)?;
+            out = Some(out.map_or(f, |o| risk::Flow {
+                verdicts_needed: o.verdicts_needed.max(f.verdicts_needed),
+                block_on_blocker: o.block_on_blocker && f.block_on_blocker,
+            }));
+        }
+    }
+    Ok(out)
+}
+
+/// What the head of `pull` lacks under the unattended `flow`: the bound verdict records on it plus
+/// `extra`, `(comment id, record)` not written yet, hold too few clean verdicts of independent
+/// sessions. `None`: enough. The sessions that are not independent come with it.
+pub(crate) fn unattended_short(
+    gh: &dyn Github,
+    pull: &Pull,
+    flow: risk::Flow,
+    extra: &[(u64, Record)],
+) -> Result<(Option<String>, Vec<String>)> {
+    let (comments, excluded) = independent_inputs(gh, pull)?;
+    let models = review_models(gh, &pull.base_sha)?;
+    let own: Vec<(u64, String)> = (extra.iter())
+        .map(|(id, r)| (*id, format!("Review verdict: x.\n\n{}", r.to_line())))
+        .collect();
+    let mut all: Vec<(u64, &str, &str)> = (comments.iter())
+        .map(|c| (c.id, c.user.as_str(), c.body.as_str()))
+        .chain((own.iter()).map(|(id, b)| (*id, risk::VERDICT_AUTHOR, b.as_str())))
+        .collect();
+    all.sort_by_key(|(id, ..)| *id);
+    let all = all.into_iter().map(|(_, user, body)| (user, body));
+    let clean = clean_verdicts_in(all, &pull.head_sha, &excluded, models.as_deref(), flow);
+    let (clean, need) = (risk::distinct_roots(clean).len(), flow.verdicts_needed);
+    let short = (clean < need)
+        .then(|| format!("{clean}/{need} independent clean verdicts (unattended, D-033)"));
+    Ok((short, excluded))
+}
+
+/// Why `review-verdict` may not go green under the unattended policy, where it is the only review
+/// gate: the bound verdict records on the head plus `record` (the one being written) hold too few
+/// clean verdicts of independent sessions. `None`: enough of them, or another policy. What cannot
+/// be read is a reason too (fail closed).
+pub(crate) fn unattended_hold(gh: &dyn Github, n: u64, record: &Record) -> Option<String> {
+    let Record::Verdict {
+        session,
+        confidence,
+        relayed_by,
+        ..
+    } = record
+    else {
+        return None;
+    };
+    let judge = || -> Result<Option<String>> {
+        // Read again: review-ci hands `record` a pull without its body.
+        let pull = gh.get_pull(n)?.ok_or_else(|| {
+            BosunError::error(format!("PR #{n} does not exist"), "check the PR number")
+        })?;
+        let Some(flow) = unattended_flow(gh, &pull)? else {
+            return Ok(None);
+        };
+        let own = [(u64::MAX, record.clone())];
+        let (Some(short), excluded) = unattended_short(gh, &pull, flow, &own)? else {
+            return Ok(None);
+        };
+        let mine = |s: &str| excluded.iter().any(|e| risk::same_session(e, s));
+        let why = if mine(session) || relayed_by.as_deref().is_some_and(mine) {
+            "own session of the PR's author; ".to_string()
+        } else if let Some(c) = confidence.filter(|c| *c < risk::VERDICT_MIN_CONFIDENCE) {
+            format!(
+                "confidence {c:.2} is below {:.2}; ",
+                risk::VERDICT_MIN_CONFIDENCE
+            )
+        } else {
+            String::new()
+        };
+        Ok(Some(format!("{why}{short}")))
+    };
+    judge().unwrap_or_else(|e| Some(format!("cannot check independence: {}", e.message)))
 }
 
 /// D-017: the PR's comments and the sessions that cannot review it, only when the PR closes an

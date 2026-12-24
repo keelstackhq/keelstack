@@ -7,7 +7,7 @@ use common::{commit_all, git, inline_template, splice_cmd, stage_all};
 use tempfile::TempDir;
 
 const DATE: &str = "2026-01-01T00:00:00+00:00";
-const SECRETS: [&str; 9] = [
+const SECRETS: [&str; 14] = [
     "s3cret-gh",
     "s3cret-ghs",
     "s3cret-npm",
@@ -17,6 +17,11 @@ const SECRETS: [&str; 9] = [
     "s3cret-pat",
     "s3cret-client",
     "s3cret-auth",
+    "s3cret-passphrase",
+    "s3cret-tokens",
+    "s3cret-keyb64",
+    "s3cret-pgconn",
+    "s3cret-dsn",
 ];
 
 const PIECE: &str = r#"id = "base"
@@ -41,6 +46,11 @@ fn with_env(cmd: &mut assert_cmd::Command) -> &mut assert_cmd::Command {
         .env("GITHUB_TOKEN", "s3cret-ghs")
         .env("NPM_TOKEN", "s3cret-npm")
         .env("ACTIONS_ID_TOKEN_REQUEST_URL", "s3cret-url")
+        .env("GPG_PASSPHRASE", "s3cret-passphrase")
+        .env("API_TOKENS", "s3cret-tokens")
+        .env("SIGNING_KEY_B64", "s3cret-keyb64")
+        .env("DATABASE_URL", "s3cret-pgconn")
+        .env("SENTRY_DSN", "s3cret-dsn")
         .env("SPLICE_KEEP_ME", "visible");
     // A name with `/` and `:` cannot be set on Windows.
     #[cfg(unix)]

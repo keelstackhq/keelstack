@@ -16,12 +16,13 @@ path = "src/main.rs"
 
 [dependencies]
 clap = { workspace = true, features = ["derive"] }
+clap_complete.workspace = true
 dialoguer.workspace = true
 diffy.workspace = true
 dirs.workspace = true
 globset.workspace = true
 indexmap = { workspace = true, features = ["serde"] }
-minijinja.workspace = true
+minijinja = { workspace = true, features = ["serde"] }
 regex.workspace = true
 semver.workspace = true
 serde = { workspace = true, features = ["derive"] }

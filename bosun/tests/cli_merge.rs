@@ -1365,7 +1365,8 @@ fn merge_refuses_a_cargo_dir_planted_between_gates() {
     );
 }
 
-/// A private repo cannot be fetched anonymously: its own error, exit 5, the owner merges.
+/// A private repo whose fetch URL is not the expected host gets no token: its own error, exit 5,
+/// the owner merges.
 #[test]
 fn merge_names_a_private_repo() {
     let (fake, dir) = merge_ready("true");
@@ -1377,6 +1378,244 @@ fn merge_names_a_private_repo() {
         v["error"]["fix"].as_str().unwrap(),
     );
     assert!(m.contains("private") && f.contains("owner"), "{v}");
+}
+
+/// How the fake git host answers.
+#[derive(Clone)]
+enum Host {
+    /// Smart HTTP for this repo, 401 without the token.
+    Serve(std::path::PathBuf),
+    /// 403 with the request's own credential in the body.
+    Echo,
+    /// 302 to another host.
+    Redirect(String),
+}
+
+/// `x-access-token:<token>` as HTTP Basic sends it.
+fn basic() -> String {
+    bosun::github::b64::encode(format!("x-access-token:{}", common::TOKEN_CANARY).as_bytes())
+}
+
+/// A git host on 127.0.0.1: the repo's URL and the `Authorization` header of every request.
+fn git_host(host: Host) -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+    let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/acme/widget.git", server.server_addr());
+    let seen = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let log = seen.clone();
+    std::thread::spawn(move || {
+        for mut req in server.incoming_requests() {
+            let header = |n: &'static str| {
+                (req.headers().iter().find(|h| h.field.equiv(n)))
+                    .map_or(String::new(), |h| h.value.to_string())
+            };
+            let (auth, protocol) = (header("Authorization"), header("Git-Protocol"));
+            log.lock().unwrap().push(auth.clone());
+            let reply = |code: u16, kind: &str, body: Vec<u8>| {
+                let h = tiny_http::Header::from_bytes("Content-Type", kind).unwrap();
+                tiny_http::Response::from_data(body)
+                    .with_status_code(code)
+                    .with_header(h)
+            };
+            let resp = match &host {
+                Host::Echo => reply(403, "text/plain", format!("no: {auth}").into_bytes()),
+                Host::Redirect(to) => {
+                    let to = format!("{to}/info/refs?service=git-upload-pack");
+                    reply(302, "text/plain", Vec::new())
+                        .with_header(tiny_http::Header::from_bytes("Location", to).unwrap())
+                }
+                Host::Serve(_) if auth != format!("Basic {}", basic()) => {
+                    reply(401, "text/plain", Vec::new()).with_header(
+                        tiny_http::Header::from_bytes("WWW-Authenticate", "Basic").unwrap(),
+                    )
+                }
+                Host::Serve(repo) => {
+                    let refs = req.url().contains("/info/refs");
+                    let mut input = tempfile::tempfile().unwrap();
+                    std::io::copy(req.as_reader(), &mut input).unwrap();
+                    std::io::Seek::rewind(&mut input).unwrap();
+                    let mut cmd = Command::new("git");
+                    cmd.env("GIT_PROTOCOL", protocol)
+                        .args(["upload-pack", "--stateless-rpc"]);
+                    if refs {
+                        cmd.arg("--http-backend-info-refs");
+                    }
+                    let out = cmd.arg(repo).stdin(input).output().unwrap().stdout;
+                    let (kind, mut body) = match refs {
+                        true => (
+                            "advertisement",
+                            b"001e# service=git-upload-pack\n0000".to_vec(),
+                        ),
+                        false => ("result", Vec::new()),
+                    };
+                    body.extend(out);
+                    reply(200, &format!("application/x-git-upload-pack-{kind}"), body)
+                }
+            };
+            let _ = req.respond(resp);
+        }
+    });
+    (url, seen)
+}
+
+/// `bosun merge` of a private repo fetched from `url`, with a `git` on PATH that logs each call
+/// (`cred` when it has the one-shot credential): (exit code, envelope, git log). No output of bosun or of
+/// its gates may hold the token.
+fn merge_private(fake: &FakeGithub, dir: &Path, url: &str) -> (i32, Value, String) {
+    use std::os::unix::fs::PermissionsExt;
+    fake.repo_set("visibility", json!("private"));
+    let tmp = tempfile::tempdir().unwrap();
+    let (bin, log) = (tmp.path().join("bin"), tmp.path().join("git.log"));
+    std::fs::create_dir(&bin).unwrap();
+    let path = std::env::var("PATH").unwrap();
+    let shim = format!(
+        "#!/bin/sh\ncase \"$GIT_CONFIG_VALUE_0\" in *Basic*) c='cred ';; esac\necho \"$c$*\" >> '{}'\nPATH='{path}' exec git \"$@\"\n",
+        log.display()
+    );
+    std::fs::write(bin.join("git"), shim).unwrap();
+    std::fs::set_permissions(bin.join("git"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    let out = bosun()
+        .env("BOSUN_GITHUB_API", fake.url())
+        .env("BOSUN_SESSION", ORCH)
+        .env("BOSUN_GIT_URL", url)
+        .env("BOSUN_NOW", NOW)
+        .env("BOSUN_VERBOSE", "1")
+        .env("GIT_TRACE_CURL", "1")
+        .env("NO_PROXY", "127.0.0.1")
+        .env("no_proxy", "127.0.0.1")
+        .env("PATH", format!("{}:{path}", bin.display()))
+        .arg("-C")
+        .arg(dir)
+        .args(["merge", "20"])
+        .output()
+        .unwrap();
+    let log = std::fs::read_to_string(&log).unwrap_or_default();
+    let (o, e) = (
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr),
+    );
+    for (what, text) in [("stdout", &*o), ("stderr", &*e), ("argv", &log)] {
+        no_token(what, text);
+    }
+    (out.status.code().unwrap(), one_object(&out.stdout), log)
+}
+
+fn no_token(what: &str, text: &str) {
+    for t in [common::TOKEN_CANARY, &basic()] {
+        assert!(!text.contains(t), "the token is in {what}: {text}");
+    }
+}
+
+/// A private repo is fetched with the token as a one-shot config of that one git call: no other
+/// git call, no gate, no file of the temp tree and no argv has it, and `.git/config` is untouched.
+#[cfg(unix)]
+#[test]
+fn merge_private_repo_fetches_with_a_one_shot_credential() {
+    let seen = tempfile::tempdir().unwrap();
+    let at = seen.path().display();
+    // The profile holds this very line, so the search leaves it out.
+    let fmt = format!(
+        "env > {at}/env; cat .git/config > {at}/config; cat .git/FETCH_HEAD > {at}/fetch; grep -rlF --exclude=rust.toml -e {} -e {} ../ > {at}/files; true",
+        common::TOKEN_CANARY,
+        basic()
+    );
+    let (fake, dir) = merge_ready(&fmt);
+    let (url, auth) = git_host(Host::Serve(dir.path().to_path_buf()));
+    let (code, v, log) = merge_private(&fake, dir.path(), &url);
+    assert_eq!(code, 0, "{v}");
+    assert!(fake.merged(20));
+    let auth = auth.lock().unwrap();
+    assert!(!auth.is_empty() && auth.iter().all(|a| *a == format!("Basic {}", basic())));
+    let cred: Vec<&str> = log.lines().filter(|l| l.starts_with("cred ")).collect();
+    assert!(cred.len() == 1 && cred[0].contains(" fetch "), "{log}");
+    let read = |n: &str| std::fs::read_to_string(seen.path().join(n)).unwrap();
+    let env = read("env");
+    assert!(env.contains("CARGO_HOME="), "the gate never ran: {env}");
+    no_token("the gate's environment", &env);
+    for name in ["GIT_CONFIG_COUNT", "GIT_CONFIG_KEY", "GIT_CONFIG_VALUE"] {
+        assert!(!env.contains(name), "{name}: {env}");
+    }
+    no_token("FETCH_HEAD", &read("fetch"));
+    assert_eq!(read("files"), "", "the token is on disk");
+    let fresh = tempfile::tempdir().unwrap();
+    git(fresh.path(), &["init", "-q"]);
+    let config = std::fs::read_to_string(fresh.path().join(".git/config")).unwrap();
+    assert_eq!(read("config"), config);
+}
+
+/// With another API host (GHES) the token is not github.com's, so github.com never gets it.
+#[cfg(unix)]
+#[test]
+fn merge_private_repo_never_sends_another_hosts_token_to_github() {
+    let (fake, dir) = merge_ready("true");
+    let (code, v, log) = merge_private(&fake, dir.path(), "https://github.com/acme/widget.git");
+    assert_eq!(code, 5, "{v}");
+    assert!(!log.contains("cred "), "{log}");
+    assert!(!log.contains(" fetch "), "{log}");
+    assert!(!fake.merged(20));
+}
+
+/// A refused fetch (the host echoes the credential) stops the merge without showing it: exit 5.
+#[cfg(unix)]
+#[test]
+fn merge_private_repo_failed_fetch_never_shows_the_token() {
+    let (fake, dir) = merge_ready("true");
+    let (url, auth) = git_host(Host::Echo);
+    let (code, v, _) = merge_private(&fake, dir.path(), &url);
+    assert_eq!(code, 5, "{v}");
+    assert!(auth.lock().unwrap()[0].contains(&basic()));
+    assert!(!fake.merged(20));
+}
+
+/// A redirect is not followed, so the credential never reaches another host.
+#[cfg(unix)]
+#[test]
+fn merge_private_repo_never_follows_a_redirect() {
+    let (fake, dir) = merge_ready("true");
+    let (other, other_seen) = git_host(Host::Serve(dir.path().to_path_buf()));
+    let (url, first_seen) = git_host(Host::Redirect(other));
+    let (code, v, _) = merge_private(&fake, dir.path(), &url);
+    assert_eq!(code, 5, "{v}");
+    assert!(first_seen.lock().unwrap()[0].contains(&basic()));
+    assert!(other_seen.lock().unwrap().is_empty());
+    assert!(!fake.merged(20));
+}
+
+/// A public repo stays anonymous: the token is not sent although the host asks for it.
+#[cfg(unix)]
+#[test]
+fn merge_public_repo_never_sends_the_token() {
+    let (fake, dir) = merge_ready("true");
+    let (url, auth) = git_host(Host::Serve(dir.path().to_path_buf()));
+    let env = [("BOSUN_GIT_URL", url.as_str()), ("NO_PROXY", "127.0.0.1")];
+    let (code, v) = merge_with(&fake, dir.path(), &env);
+    assert_eq!(code, 5, "{v}");
+    let auth = auth.lock().unwrap();
+    assert!(!auth.is_empty() && auth.iter().all(String::is_empty));
+}
+
+/// `BOSUN_REQUIRED_CHECKS` can only add checks: naming only `risk-check` does not hide a red
+/// `ci-ok`, on the github path or the local one.
+#[test]
+fn merge_required_checks_env_never_drops_a_default() {
+    for (cfg, want) in [(None, 5), (Some(LOCAL_CI), 1)] {
+        let (fake, dir) = setup(false, cfg);
+        let head = fake.pull_head(20);
+        if cfg.is_some() {
+            verdict(&fake);
+            assert_eq!(ready(&fake, dir.path()).0, 0);
+        } else {
+            for c in ["risk-check", "review-verdict", "main-open"] {
+                fake.status(&head, c, "success", "");
+            }
+        }
+        fake.check_run(&head, "ci-ok", "completed", Some("failure"));
+        let env = [("BOSUN_REQUIRED_CHECKS", "risk-check")];
+        let (code, v) = merge_with(&fake, dir.path(), &env);
+        assert_eq!(code, want, "{v}");
+        let m = v["error"]["message"].as_str().unwrap();
+        assert!(m.contains("ci-ok failure"), "{v}");
+        assert!(!fake.merged(20));
+    }
 }
 
 /// The identity-trusting commands refuse a `BOSUN_SESSION` that is not the session's own id or

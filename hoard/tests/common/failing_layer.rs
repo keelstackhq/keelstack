@@ -227,10 +227,14 @@ impl Service for FailingService {
         self.inner.info()
     }
 
+    fn hints(&self) -> opendal::Hints {
+        self.inner.hints()
+    }
+
     fn capability(&self) -> Capability {
         let mut c = self.inner.capability();
         if self.cfg.unconditional {
-            c.write_with_if_not_exists = false;
+            c = c.with_write_with_if_not_exists(false);
         }
         c
     }

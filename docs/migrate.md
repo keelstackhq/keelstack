@@ -45,7 +45,7 @@ gate App and owner line.
 npx -y @keelstackhq/keel@<version> migrate --pr
 ```
 
-`keel migrate [--to X.Y.Z] [--json] [--dry-run] [--pr] [--base REF] [--mode MODE]` (default target: the release of the keel you run).
+`keel migrate [--to X.Y.Z] [--json] [--dry-run] [--pr] [--base REF] [--mode MODE] [--branch NAME] [--drift seed|take|keep]` (default target: the release of the keel you run).
 It skips every piece the repo does not use and does, in order, one commit each, on the branch `keel/migrate-vX.Y.Z`:
 
 1. **tools**: installs splice, bosun and hoist at the target version (checksum verified, never an unverified tarball).

@@ -2,7 +2,7 @@
 
 HTTP service in the root Cargo workspace; the binary is named like the crate directory.
 
-- Config is env vars read once at boot (`src/config.rs`): `PORT` (8080). Tests pass a lookup
+- Config is env vars read once at boot (`src/config.rs`): `PORT` (8080), `REQUEST_TIMEOUT_SECS` (30; slower requests get 503; only services created since this setting exists, see their `src/config.rs`). Tests pass a lookup
   closure; never set process env (`set_var` is unsafe in edition 2024, the workspace forbids unsafe).
 - `src/app.rs` builds the `Router`; tests call it in-process with `tower::ServiceExt::oneshot`.
 - `GET /healthz` returns 200 `ok`; Fly and load balancers probe it.

@@ -1035,7 +1035,7 @@ pub fn execute(http: &Http, w: &DnsWrite) -> Result<(), HoistError> {
             )?;
         }
         DnsOp::Delete { id } => {
-            http.send_json(Method::Delete, &format!("{base}/{}", seg(id)), None)?;
+            http.delete(&format!("{base}/{}", seg(id)))?;
         }
     }
     Ok(())

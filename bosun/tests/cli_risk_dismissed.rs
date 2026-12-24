@@ -283,3 +283,64 @@ fn sign_key_signs_v2_after_a_dismissal_v1_normally_and_refuses_changes() {
     let want = format!("/bosun approve {HEAD}\nbosun-sig ed25519 k1 {SIG}");
     assert_eq!((code, &v["data"]["body"]), (0, &json!(want)), "{v}");
 }
+
+/// The state of risk-check on [`high_pr`] opened by `user`, after `f`.
+fn on_pr_of(user: Value, f: impl FnOnce(&FakeGithub)) -> i32 {
+    let fake = high_pr();
+    fake.pull_set(1, "user", user);
+    f(&fake);
+    check(&fake).0
+}
+
+fn bot() -> Value {
+    json!({"login": "claude[bot]", "type": "Bot"})
+}
+
+fn owner_comments(fake: &FakeGithub, at: &str) {
+    fake.comment_at(1, "ada", &format!("/bosun approve {HEAD}"), at);
+}
+
+#[test]
+fn an_owner_review_approves_a_humans_pr_but_not_a_bots() {
+    let review = |f: &FakeGithub| f.review(1, "ada", "APPROVED", HEAD);
+    // Agents act as the owner's login, and a review does not say so; a comment does.
+    assert_eq!(on_pr_of(bot(), review), 5);
+    assert_eq!(on_pr_of(json!({"login": "claude[bot]"}), review), 5);
+    assert_eq!(on_pr_of(json!({"login": "app", "type": "Bot"}), review), 5);
+    for user in [
+        json!({"login": "eve", "type": "User"}),
+        json!({"login": "eve"}),
+    ] {
+        assert_eq!(on_pr_of(user.clone(), review), 0, "{user}");
+    }
+}
+
+#[test]
+fn an_owner_comment_approves_a_bots_pr_until_the_owner_withdraws() {
+    assert_eq!(on_pr_of(bot(), |f| owner_comments(f, NEWER)), 0);
+    let by_app = |f: &FakeGithub| {
+        owner_comments(f, NEWER);
+        f.last_comment(|c| c.via_app = Some("claude".into()));
+    };
+    assert_eq!(on_pr_of(bot(), by_app), 5);
+    let changes = |f: &FakeGithub| {
+        owner_comments(f, NEWER);
+        f.review(1, "ada", "CHANGES_REQUESTED", HEAD);
+    };
+    assert_eq!(on_pr_of(bot(), changes), 5);
+    // An approving review is no proof there, so it does not lift the withdrawal either.
+    let lifted = |f: &FakeGithub| {
+        changes(f);
+        f.review(1, "ada", "APPROVED", HEAD);
+    };
+    assert_eq!(on_pr_of(bot(), lifted), 5);
+    assert_eq!(on_pr_of(json!({"login": "eve", "type": "User"}), lifted), 0);
+    // A comment after the dismissal does, as on every PR.
+    for (at, code) in [(BETWEEN, 5), (NEWER, 0)] {
+        let dismissed = |f: &FakeGithub| {
+            dismissed(f, true);
+            owner_comments(f, at);
+        };
+        assert_eq!(on_pr_of(bot(), dismissed), code, "{at}");
+    }
+}

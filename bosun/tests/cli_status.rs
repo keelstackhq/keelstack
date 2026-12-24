@@ -223,3 +223,19 @@ fn stale_ready_counts_only_ready_issues_at_the_inbox_threshold() {
         json!({"count": 1, "oldest_days": 2})
     );
 }
+
+/// A 200 that is not a list is not "no halt issue".
+#[test]
+fn a_halt_list_that_is_not_a_list_fails_closed() {
+    let fake = FakeGithub::start();
+    fake.fail_path("/issues", 200);
+    let (code, v) = run(&fake, "session_a", T0, &["heartbeat"]);
+    assert_eq!(code, 4, "{v}");
+    assert!(
+        v["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("not a list"),
+        "{v}"
+    );
+}

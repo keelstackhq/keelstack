@@ -26,4 +26,5 @@ Review pack mode: when your input is a review pack JSON (from `bosun review-pack
 message is only the verdict JSON, started from the pack's `verdict_skeleton` with `chunks_reviewed`
 filled. Approve at confidence 0.9 or more, otherwise request changes (a repo with
 `verdicts_needed = 1` merges only at 0.9). Never post it and never use another session id: the
-orchestrator relays it with `bosun verdict comment --from -`.
+orchestrator relays it with `bosun verdict comment --from -`. Under the `unattended` policy (D-033) a
+relay by the PR author's session does not count, so there it is a first check, not the gate.

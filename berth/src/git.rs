@@ -24,6 +24,8 @@ pub struct WorktreeInfo {
     pub path: PathBuf,
     pub head: String,
     pub branch: Option<String>,
+    /// The reason of `git worktree lock`, empty when none was given.
+    pub locked: Option<String>,
 }
 
 fn missing_git() -> BerthError {
@@ -383,6 +385,11 @@ pub fn worktree_remove(main: &Path, path: &Path, force: bool) -> Result<(), Bert
     run_os(main, &args).map(drop)
 }
 
+pub fn worktree_unlock(main: &Path, path: &Path) -> Result<(), BerthError> {
+    let args = ["worktree", "unlock", "--end-of-options"].map(OsStr::new);
+    run_os(main, &[&args[..], &[path.as_os_str()]].concat()).map(drop)
+}
+
 pub fn worktree_prune(main: &Path) -> Result<(), BerthError> {
     run(main, &["worktree", "prune"]).map(drop)
 }
@@ -396,21 +403,380 @@ pub fn worktree_list(main: &Path) -> Result<Vec<WorktreeInfo>, BerthError> {
                 path: path_from_git(path)?,
                 head: String::new(),
                 branch: None,
+                locked: None,
             });
         } else if let Some(cur) = list.last_mut() {
             if let Some(head) = field.strip_prefix(b"HEAD ") {
                 cur.head = text(head);
             } else if let Some(branch) = field.strip_prefix(b"branch ") {
                 cur.branch = Some(text(branch));
+            } else if let Some(reason) = field.strip_prefix(b"locked") {
+                cur.locked = Some(text(reason));
             }
         }
     }
     Ok(list)
 }
 
-/// True when `wt` has staged, unstaged or untracked changes; ignored files do not count.
+/// True when `wt` has staged, unstaged or untracked changes; ignored files do not count. The
+/// flags override `status.showUntrackedFiles` and `diff.ignoreSubmodules`, which could hide work.
 pub fn dirty(wt: &Path) -> Result<bool, BerthError> {
-    Ok(!run(wt, &["status", "--porcelain", "-z"])?.is_empty())
+    has_status(wt, "--untracked-files=normal", "--ignore-submodules=none")
+}
+
+/// `dirty` without the untracked files, of `wt` and of its submodules.
+pub fn tracked_changes(wt: &Path) -> Result<bool, BerthError> {
+    has_status(wt, "--untracked-files=no", "--ignore-submodules=untracked")
+}
+
+fn has_status(wt: &Path, untracked: &str, submodules: &str) -> Result<bool, BerthError> {
+    let args = ["status", "--porcelain", "-z", untracked, submodules];
+    Ok(!run(wt, &args)?.is_empty())
+}
+
+/// A tracked file whose edits `git status` does not show, because of an index flag.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HiddenEdit {
+    pub path: String,
+    /// The `git update-index` option that clears the flag.
+    pub clear: &'static str,
+}
+
+/// One entry of `git ls-files -v -s`: its tag (`S` skip-worktree, lower case assume-unchanged),
+/// mode, object id and path relative to the worktree.
+struct IndexEntry {
+    tag: u8,
+    mode: String,
+    oid: String,
+    path: Vec<u8>,
+}
+
+fn index_entries(wt: &Path) -> Result<Vec<IndexEntry>, BerthError> {
+    let raw = run(wt, &["ls-files", "-v", "-s", "-z"])?;
+    let mut out = Vec::new();
+    for line in raw.split(|b| *b == 0).filter(|l| !l.is_empty()) {
+        // `<tag> <mode> <oid> <stage>\t<path>`
+        let parsed = line.iter().position(|b| *b == b'\t').and_then(|tab| {
+            let head = text(&line[..tab]);
+            let mut head = head.split(' ');
+            Some(IndexEntry {
+                tag: *head.next()?.as_bytes().first()?,
+                mode: head.next()?.to_string(),
+                oid: head.next()?.to_string(),
+                path: line[tab + 1..].to_vec(),
+            })
+        });
+        out.push(parsed.ok_or_else(|| BerthError::Git {
+            args: "ls-files -v -s -z".into(),
+            stderr: format!("unexpected output `{}`", text(line)),
+        })?);
+    }
+    Ok(out)
+}
+
+/// The first file marked skip-worktree or assume-unchanged that differs from the index. A missing
+/// one is no edit: a sparse checkout marks every file it leaves out.
+pub fn hidden_edit(wt: &Path) -> Result<Option<HiddenEdit>, BerthError> {
+    let edit = |e: &IndexEntry| HiddenEdit {
+        path: String::from_utf8_lossy(&e.path).into_owned(),
+        clear: if e.tag.eq_ignore_ascii_case(&b'S') {
+            "--no-skip-worktree"
+        } else {
+            "--no-assume-unchanged"
+        },
+    };
+    let mut files = Vec::new();
+    let mut input = Vec::new();
+    for e in index_entries(wt)? {
+        if e.tag != b'S' && !e.tag.is_ascii_lowercase() {
+            continue;
+        }
+        let path = wt.join(path_from_git(&e.path)?);
+        let Ok(meta) = fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if e.mode == "160000" {
+            if path.join(".git").exists()
+                && (text(&run(&path, &["rev-parse", "HEAD"])?) != e.oid || dirty(&path)?)
+            {
+                return Ok(Some(edit(&e)));
+            }
+        } else if meta.is_symlink() {
+            let target = fs::read_link(&path).map_err(|err| io_err(&path, err))?;
+            let args = [OsStr::new("hash-object"), OsStr::new("--stdin")];
+            let target = target.into_os_string().into_encoded_bytes();
+            let out = exec(wt, &args, Some(target))?;
+            if !out.status.success() {
+                return Err(failure(&args, &out));
+            }
+            if e.mode != "120000" || text(&out.stdout) != e.oid {
+                return Ok(Some(edit(&e)));
+            }
+        } else if meta.is_file() {
+            // C-quoted: git unquotes a line that starts with `"`, and a path may hold a newline.
+            input.push(b'"');
+            for b in &e.path {
+                match b {
+                    b'\n' => input.extend_from_slice(b"\\n"),
+                    b'"' | b'\\' => input.extend_from_slice(&[b'\\', *b]),
+                    _ => input.push(*b),
+                }
+            }
+            input.extend_from_slice(b"\"\n");
+            files.push(e);
+        } else {
+            return Ok(Some(edit(&e)));
+        }
+    }
+    if files.is_empty() {
+        return Ok(None);
+    }
+    // Applies the clean filters (line endings, LFS), like `git status` would.
+    let args = [OsStr::new("hash-object"), OsStr::new("--stdin-paths")];
+    let out = exec(wt, &args, Some(input))?;
+    if !out.status.success() {
+        return Err(failure(&args, &out));
+    }
+    let hashes = text(&out.stdout);
+    let mut hashes = hashes.lines();
+    Ok(files
+        .iter()
+        .find(|e| hashes.next() != Some(e.oid.as_str()))
+        .map(edit))
+}
+
+/// Whether `dir` itself is the top of a checkout; false inside another checkout, where git would
+/// answer for that one. An error is git's own reason why it cannot read `dir`.
+pub fn is_toplevel(dir: &Path) -> Result<bool, BerthError> {
+    let args = [OsStr::new("rev-parse"), OsStr::new("--show-prefix")];
+    let out = exec(dir, &args, None)?;
+    if !out.status.success() {
+        return Err(failure(&args, &out));
+    }
+    Ok(text(&out.stdout).is_empty())
+}
+
+/// The git dir of the checkout `wt` (not the common one).
+pub fn git_dir(wt: &Path) -> Result<PathBuf, BerthError> {
+    let mut raw = run(wt, &["rev-parse", "--absolute-git-dir"])?;
+    while raw.ends_with(b"\n") || raw.ends_with(b"\r") {
+        raw.pop();
+    }
+    path_from_git(&raw)
+}
+
+/// The submodules in the index of `wt`, relative to it, initialised or not.
+pub fn submodules(wt: &Path) -> Result<Vec<PathBuf>, BerthError> {
+    index_entries(wt)?
+        .iter()
+        .filter(|e| e.mode == "160000")
+        .map(|e| path_from_git(&e.path))
+        .collect()
+}
+
+/// The git dirs of the submodules cloned for the worktree `wt`, nested ones and those no longer
+/// checked out included. They are deleted with the worktree.
+pub fn module_dirs(wt: &Path) -> Result<Vec<PathBuf>, BerthError> {
+    let mut found = Vec::new();
+    let mut todo = vec![git_dir(wt)?.join("modules")];
+    while let Some(dir) = todo.pop() {
+        let entries = match fs::read_dir(&dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(e) => return Err(io_err(&dir, e)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|e| io_err(&dir, e))?;
+            let path = entry.path();
+            if !entry.file_type().map_err(|e| io_err(&path, e))?.is_dir() {
+                continue;
+            }
+            // A submodule name may contain `/`: a directory without HEAD is only a part of it.
+            if path.join("HEAD").exists() {
+                todo.push(path.join("modules"));
+                found.push(path);
+            } else {
+                todo.push(path);
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Whether `git worktree remove` refuses `wt` without `--force` for its submodules alone.
+pub fn has_submodules(wt: &Path) -> Result<bool, BerthError> {
+    Ok(git_dir(wt)?.join("modules").is_dir()
+        || submodules(wt)?
+            .iter()
+            .any(|s| wt.join(s).join(".git").exists()))
+}
+
+/// Run git on the repository at `git_dir` alone: its `core.worktree` may be gone, and git would
+/// fail to enter it.
+fn run_bare(git_dir: &Path, args: &[&str], stdin: String) -> Result<Vec<u8>, BerthError> {
+    let bare = ["--git-dir=.", "--work-tree=."];
+    let args: Vec<&OsStr> = bare.iter().chain(args).map(OsStr::new).collect();
+    let out = exec(git_dir, &args, Some(stdin.into_bytes()))?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(failure(&args, &out))
+    }
+}
+
+/// Those of `shas` that are commits the repository at `git_dir` has.
+fn present(git_dir: &Path, shas: &BTreeSet<String>) -> Result<Vec<String>, BerthError> {
+    let input = shas.iter().map(|s| format!("{s}^{{commit}}\n")).collect();
+    let raw = run_bare(git_dir, &["cat-file", "--batch-check"], input)?;
+    // `<oid> commit <size>` or `<input> missing`
+    let found = text(&raw);
+    let found = found.lines().filter_map(|l| l.split_once(" commit "));
+    Ok(found.map(|(sha, _)| sha.to_string()).collect())
+}
+
+/// The submodule commits recorded in those of `commits` the repository at `git_dir` has.
+pub fn gitlinks(
+    git_dir: &Path,
+    commits: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, BerthError> {
+    let mut links = BTreeSet::new();
+    for commit in present(git_dir, commits)? {
+        let raw = run_bare(git_dir, &["ls-tree", "-r", "-z", &commit], String::new())?;
+        for entry in raw.split(|b| *b == 0) {
+            // `<mode> <type> <oid>\t<path>`
+            if let Some(rest) = entry.strip_prefix(b"160000 commit ")
+                && let Some(sha) = rest.split(|b| *b == b'\t').next()
+            {
+                links.insert(text(sha));
+            }
+        }
+    }
+    Ok(links)
+}
+
+/// The commits HEAD of the clone at `git_dir` has been on, `None` unless that is known since the
+/// clone was made (reflogs off or expired, the reftable format, linked worktrees with their own).
+fn head_history(git_dir: &Path) -> Result<Option<BTreeSet<String>>, BerthError> {
+    let file = git_dir.join("logs").join("HEAD");
+    let raw = match fs::read(&file) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io_err(&file, e)),
+    };
+    // `<old> <new> <who> <when>\t<why>`, oldest first; each one starts where the last one ended.
+    let log = text(&raw);
+    let mut seen = BTreeSet::new();
+    let mut last: Option<&str> = None;
+    for line in log.lines() {
+        let mut ids = line.split(' ');
+        let (Some(old), Some(new)) = (ids.next(), ids.next()) else {
+            return Ok(None);
+        };
+        if !last.map_or(old.bytes().all(|b| b == b'0'), |last| last == old) {
+            return Ok(None);
+        }
+        seen.insert(new.to_string());
+        last = Some(new);
+    }
+    // An error is a branch without commits: no match below.
+    let head = run_bare(git_dir, &["rev-parse", "HEAD"], String::new());
+    let head = text(&head.unwrap_or_default());
+    let complete = last == Some(head.as_str()) && !git_dir.join("worktrees").exists();
+    Ok(complete.then_some(seen))
+}
+
+/// The tags of the clone at `git_dir` that `git clone` did not write: it packs its own.
+fn loose_tags(git_dir: &Path) -> Result<Vec<String>, BerthError> {
+    let file = git_dir.join("packed-refs");
+    let packed = match fs::read(&file) {
+        Ok(raw) => text(&raw),
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(io_err(&file, e)),
+    };
+    let packed: BTreeSet<&str> = packed.lines().collect();
+    let format = "--format=%(objectname) %(refname)";
+    let raw = run_bare(
+        git_dir,
+        &["for-each-ref", format, "refs/tags"],
+        String::new(),
+    )?;
+    let tags = text(&raw);
+    let loose = tags.lines().filter(|line| !packed.contains(line));
+    Ok(loose
+        .filter_map(|line| line.split_once(' '))
+        .map(|(sha, _)| sha.to_string())
+        .collect())
+}
+
+/// A commit that HEAD or a ref (branch, tag, stash) of the submodule clone at `git_dir` has and
+/// the remote may not: no remote-tracking branch has it, nor one of the `upstream` commits. A tag
+/// counts unless it is as `git clone` wrote it and HEAD never was on such a commit of it.
+pub fn unpushed(git_dir: &Path, upstream: &BTreeSet<String>) -> Result<Option<String>, BerthError> {
+    let known: String = present(git_dir, upstream)?
+        .iter()
+        .map(|sha| format!("^{sha}\n"))
+        .collect();
+    let all = ["--all", "--not", "--remotes"];
+    let list = |options: &[&str], input: String| {
+        let args = [&["rev-list", "--stdin"], options, &all].concat();
+        run_bare(git_dir, &args, input).map(|raw| text(&raw))
+    };
+    let first = |out: String| out.lines().next().map(str::to_string);
+    let Some(history) = head_history(git_dir)? else {
+        return Ok(first(list(&["--max-count=1"], known)?));
+    };
+    let mut input = known.clone();
+    for sha in loose_tags(git_dir)? {
+        input.push_str(&sha);
+        input.push('\n');
+    }
+    let sha = first(list(&["--max-count=1", "--exclude=refs/tags/*"], input)?);
+    if sha.is_some() {
+        return Ok(sha);
+    }
+    let tagged = list(&[], known)?;
+    let local = tagged.lines().find(|sha| history.contains(*sha));
+    Ok(local.map(str::to_string))
+}
+
+/// The multi-step git operation `wt` is in the middle of, if any.
+pub fn operation_in_progress(wt: &Path) -> Result<Option<&'static str>, BerthError> {
+    let git_dir = git_dir(wt)?;
+    for (file, name) in [
+        ("rebase-merge", "rebase"),
+        ("rebase-apply", "rebase"),
+        ("MERGE_HEAD", "merge"),
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+        // Between two picks of a sequence neither *_HEAD exists.
+        ("sequencer", "cherry-pick or revert"),
+        ("BISECT_LOG", "bisect"),
+    ] {
+        if git_dir.join(file).exists() {
+            return Ok(Some(name));
+        }
+    }
+    // The reftable backend keeps these two out of the file system.
+    for (rev, name) in [
+        ("CHERRY_PICK_HEAD", "cherry-pick"),
+        ("REVERT_HEAD", "revert"),
+    ] {
+        if run_bool(wt, &["rev-parse", "--verify", "--quiet", rev])? {
+            return Ok(Some(name));
+        }
+    }
+    Ok(None)
+}
+
+/// Whether a ref that outlives a worktree (branch, tag, remote branch, ...) contains `sha`.
+/// The refs of one worktree only (`refs/bisect`, `refs/worktree`, `refs/rewritten`) do not count.
+pub fn on_a_ref(main: &Path, sha: &str) -> Result<bool, BerthError> {
+    let contains = format!("--contains={sha}");
+    let out = run(main, &["for-each-ref", "--format=%(refname)", &contains])?;
+    let private = ["refs/bisect/", "refs/worktree/", "refs/rewritten/"];
+    Ok(text(&out)
+        .lines()
+        .any(|name| !private.iter().any(|p| name.starts_with(p))))
 }
 
 /// The subset of `paths` (relative to `main`) that git ignores.

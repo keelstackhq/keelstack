@@ -110,7 +110,8 @@ Never edit inside a `<!-- splice:NAME:begin ... -->` block. Flags: reference "Ch
 
 The `keelstackhq/keelstack/splice/action` Action runs `splice update`, opens or refreshes one PR from
 `splice/update` (`[conflicts]` prefix when conflicts were written), and closes it when you are
-current. Owned drift and template errors fail the job. Inputs: [reference](reference.md#update-bot).
+current. Once you commit to that branch, the bot leaves it alone (with a warning) until you delete
+it. Owned drift and template errors fail the job. Inputs: [reference](reference.md#update-bot).
 
 Plain `GITHUB_TOKEN` cannot push changes under `.github/workflows/`, and its PRs trigger no CI.
 Use a GitHub App token (below), or **session mode**: a person or agent runs
@@ -138,7 +139,7 @@ jobs:
     runs-on: ubuntu-latest
     environment: splice-bot
     steps:
-      - uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app-token
         with:
           client-id: ${{ vars.SPLICE_APP_CLIENT_ID }}

@@ -157,3 +157,47 @@ fn ignored_streams_thousands_of_paths_without_deadlock() {
         .unwrap();
     assert_eq!(hits.len(), rels.len());
 }
+
+/// Two processes may want the same new mirror at once: both must succeed, the mirror must be
+/// whole, and no temporary clone may stay behind.
+#[test]
+fn concurrent_first_fetches_of_one_mirror_both_succeed() {
+    let tpl = template_repo(&["v1", "v2"]);
+    let url = tpl.path().to_str().unwrap();
+    for _ in 0..10 {
+        let cache = tempdir().unwrap();
+        let mirror = cache.path().join("git").join("m.git");
+        let start = std::sync::Barrier::new(2);
+        std::thread::scope(|s| {
+            let fetch = || {
+                start.wait();
+                Git::ensure_mirror(url, &mirror)
+            };
+            let (a, b) = (s.spawn(fetch), s.spawn(fetch));
+            a.join().unwrap().unwrap();
+            b.join().unwrap().unwrap();
+        });
+        assert_eq!(
+            Git::ls_remote_tags(mirror.to_str().unwrap()).unwrap().len(),
+            2
+        );
+        assert_eq!(entries(mirror.parent().unwrap()), ["m.git"]);
+    }
+}
+
+#[test]
+fn failed_clone_leaves_nothing_behind() {
+    let cache = tempdir().unwrap();
+    let missing = cache.path().join("no-such-repo");
+    let mirror = cache.path().join("git").join("m.git");
+    let err = Git::ensure_mirror(missing.to_str().unwrap(), &mirror).unwrap_err();
+    assert_eq!(err.exit_code(), 3);
+    assert!(entries(mirror.parent().unwrap()).is_empty());
+}
+
+fn entries(dir: &std::path::Path) -> Vec<String> {
+    std::fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .collect()
+}

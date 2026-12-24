@@ -10,52 +10,53 @@ version = "0.30.0"
 
 # Exact pins. Crates add their own features.
 [workspace.dependencies]
-anyhow = "=1.0.104"
+anyhow = "=1.0.105"
 assert_cmd = "=2.2.2"
-aws-sdk-s3 = { version = "=1.152.0", default-features = false }
+aws-sdk-s3 = { version = "=1.166.0", default-features = false }
 axum = "=0.8.9"
 base64 = "=0.23.1"
-bytes = { version = "=1.12.1", default-features = false }
-chrono = { version = "=0.4.45", default-features = false }
-clap = "=4.6.7"
+bytes = { version = "=1.12.2", default-features = false }
+chrono = { version = "=0.4.46", default-features = false }
+clap = "=4.6.10"
+clap_complete = "=4.6.12"
 crypto_box = { version = "=0.9.1", default-features = false }
-dialoguer = { version = "=0.12.0", default-features = false }
+dialoguer = { version = "=0.12.1", default-features = false }
 diffy = "=0.5.2"
 dirs = "=7.0.0"
 futures = { version = "=0.3.34", default-features = false }
-globset = "=0.4.20"
-indexmap = "=2.14.2"
+globset = "=0.4.22"
+indexmap = "=2.15.0"
 insta = "=1.49.0"
-jsonc-parser = "=0.34.0"
-minijinja = "=2.24.0"
-opendal = { version = "=0.59.4", default-features = false }
+jsonc-parser = "=0.34.2"
+minijinja = "=3.1.0"
+opendal = { version = "=0.60.0", default-features = false }
 predicates = "=3.1.4"
-rand = "=0.10.3"
-regex = "=1.13.1"
+rand = "=0.10.5"
+regex = "=1.13.2"
 reqwest = { version = "=0.13.5", default-features = false }
 ring = { version = "=0.17.14", default-features = false }
-rpassword = "=7.5.4"
+rpassword = "=7.5.5"
 rustix = "=1.1.6"
 semver = "=1.0.28"
 serde = "=1.0.230"
 serde_json = "=1.0.157"
-sha2 = "=0.11.1"
-signal-hook = { version = "=0.4.5", default-features = false }
+sha2 = "=0.11.3"
+signal-hook = { version = "=0.4.6", default-features = false }
 subtle = "=2.6.1"
-tar = { version = "=0.4.46", default-features = false }
+tar = { version = "=0.4.47", default-features = false }
 tempfile = "=3.27.0"
 thiserror = "=2.0.21"
 tiny_http = "=0.12.0"
-tokio = "=1.53.3"
-toml = "=1.1.8"
-toml_edit = "=0.25.17"
-tracing = "=0.1.44"
-tracing-subscriber = "=0.3.23"
-ureq = "=3.4.2"
-walkdir = "=2.5.0"
+tokio = "=1.55.0"
+toml = "=1.2.3"
+toml_edit = "=0.25.22"
+tracing = "=0.1.45"
+tracing-subscriber = "=0.3.24"
+ureq = "=3.6.0"
+walkdir = "=3.1.1"
 yaml_serde = "=0.10.7"
-zeroize = "=1.9.1"
-zstd = "=0.14.4"
+zeroize = "=1.9.2"
+zstd = "=0.14.5"
 
 # Dev builds: line tables are enough for backtraces; dependencies carry no debug info.
 [profile.dev]

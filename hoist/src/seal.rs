@@ -10,8 +10,96 @@ use base64::engine::general_purpose::STANDARD;
 use crypto_box::PublicKey;
 use crypto_box::aead::OsRng;
 use serde_json::{Value, json};
+use std::fmt;
 
 const BAD_KEY: &str = "GitHub returned an invalid repository public key";
+
+/// Where a failed write left a secret's value.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Outcome {
+    /// Stored nowhere: the first write was definitely refused.
+    Refused,
+    /// It may be stored: a write got no clear answer. No name or place is known to hold it.
+    Ambiguous,
+    /// Some names or places hold it, others do not (or may not).
+    Partial,
+    /// Stored, but not live yet (a staged Fly secret whose deploy failed).
+    Staged,
+}
+
+/// A failed secret write. A new credential may be revoked only on [`Outcome::Refused`]: in any
+/// other case something may use it.
+#[derive(Debug)]
+pub struct StoreError {
+    pub error: HoistError,
+    pub outcome: Outcome,
+    /// The names or places that hold the value, in write order.
+    pub written: Vec<String>,
+    /// The name or place whose write failed; it may hold the value too when `unclear`.
+    pub failed: String,
+    pub unclear: bool,
+}
+
+impl StoreError {
+    /// One failed write of `failed`: `ambiguous` says whether it may have landed.
+    pub fn one(error: HoistError, ambiguous: bool, failed: &str) -> StoreError {
+        StoreError {
+            error,
+            outcome: if ambiguous {
+                Outcome::Ambiguous
+            } else {
+                Outcome::Refused
+            },
+            written: Vec::new(),
+            failed: failed.to_string(),
+            unclear: ambiguous,
+        }
+    }
+
+    /// The same failure after `written` already took the value.
+    pub fn after(mut self, written: Vec<String>) -> StoreError {
+        if !written.is_empty() {
+            self.outcome = Outcome::Partial;
+            self.written = written;
+        }
+        self
+    }
+
+    /// Whether the value may be stored somewhere, so its credential must be kept.
+    pub fn may_be_stored(&self) -> bool {
+        self.outcome != Outcome::Refused
+    }
+
+    /// Where the value is or may be, e.g. `is stored in a, b; may be stored in c`.
+    pub fn whereabouts(&self) -> String {
+        let mut out = Vec::new();
+        if !self.written.is_empty() {
+            out.push(format!("is stored in {}", self.written.join(", ")));
+        }
+        if self.unclear {
+            out.push(format!("may be stored in {}", self.failed));
+        } else if self.outcome == Outcome::Staged {
+            out.push(format!("is staged in {}", self.failed));
+        } else {
+            out.push(format!("is not in {}", self.failed));
+        }
+        out.join("; ")
+    }
+}
+
+impl fmt::Display for StoreError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.error.fmt(f)
+    }
+}
+
+impl std::error::Error for StoreError {}
+
+impl From<StoreError> for HoistError {
+    fn from(e: StoreError) -> HoistError {
+        e.error
+    }
+}
 
 /// Seal `value` for the repository public key (standard base64, 32 bytes). Returns the
 /// base64 sealed box.
@@ -61,7 +149,7 @@ fn fetch_key(http: &Http, base: &str, what: &str) -> Result<RepoKey, HoistError>
 pub fn put_secret(http: &Http, d: &Desired, name: &str, value: &Secret) -> Result<(), HoistError> {
     let repo = format!("/repos/{}/{}", seg(&d.repo.owner), seg(&d.repo.name));
     let what = format!("{}/{}", d.repo.owner, d.repo.name);
-    put_at(http, &format!("{repo}/actions"), &what, name, value)
+    put_at(http, &format!("{repo}/actions"), &what, name, value).map_err(HoistError::from)
 }
 
 /// Create or update the repository Actions secret `name` of `owner/name` with `value`, sealed
@@ -71,7 +159,7 @@ pub fn put_repo_secret(
     (owner, name): (&str, &str),
     key: &str,
     value: &Secret,
-) -> Result<(), HoistError> {
+) -> Result<(), StoreError> {
     let base = format!("/repos/{}/{}/actions", seg(owner), seg(name));
     put_at(http, &base, &format!("{owner}/{name}"), key, value)
 }
@@ -79,19 +167,20 @@ pub fn put_repo_secret(
 /// `name` where `secret_scope` keeps it: every environment of the jobs that read it, else
 /// the repository. In environment scope it is never written to the repository.
 pub fn put_home(http: &Http, d: &Desired, name: &str, value: &Secret) -> Result<(), HoistError> {
-    put_home_partial(http, d, name, value).map_err(|(err, _)| err)
+    put_home_partial(http, d, name, value).map_err(HoistError::from)
 }
 
-/// As `put_home`; on failure also the environments already written, so a caller never takes
-/// back a value that one of them now holds.
+/// As `put_home`; the error says which environments hold, or may hold, the value, so a caller
+/// never takes back a value that one of them now holds.
 pub fn put_home_partial(
     http: &Http,
     d: &Desired,
     name: &str,
     value: &Secret,
-) -> Result<(), (HoistError, Vec<String>)> {
+) -> Result<(), StoreError> {
+    let at = (d.repo.owner.as_str(), d.repo.name.as_str());
     if !d.github.env_scope {
-        return put_secret(http, d, name, value).map_err(|e| (e, Vec::new()));
+        return put_repo_secret(http, at, name, value);
     }
     let homes = d.homes(name);
     if homes.is_empty() {
@@ -99,13 +188,13 @@ pub fn put_home_partial(
             "secret_scope = \"environment\": no workflow job with an `environment:` reads {name}, \
              so it has no environment to go to (and is never a repository secret)"
         );
-        return Err((HoistError::Usage(why), Vec::new()));
+        return Err(StoreError::one(HoistError::Usage(why), false, name));
     }
     let mut written = Vec::new();
     for env in homes {
-        match put_env_secret(http, (&d.repo.owner, &d.repo.name), env, name, value) {
-            Ok(()) => written.push(env.clone()),
-            Err(err) => return Err((err, written)),
+        match put_env_secret(http, at, env, name, value) {
+            Ok(()) => written.push(format!("environment {env}")),
+            Err(err) => return Err(err.after(written)),
         }
     }
     Ok(())
@@ -118,7 +207,7 @@ pub fn put_env_secret(
     env: &str,
     secret: &str,
     value: &Secret,
-) -> Result<(), HoistError> {
+) -> Result<(), StoreError> {
     let base = format!(
         "/repos/{}/{}/environments/{}",
         seg(owner),
@@ -140,29 +229,34 @@ fn put_at(
     what: &str,
     name: &str,
     value: &Secret,
-) -> Result<(), HoistError> {
+) -> Result<(), StoreError> {
     let path = format!("{base}/secrets/{}", seg(name));
+    // Set once any attempt may have landed: a later refusal does not undo it.
+    let mut ambiguous = false;
+    let failed = |err: HoistError, ambiguous: bool| StoreError::one(err, ambiguous, what);
     for attempt in 1..=2 {
-        let key = fetch_key(http, base, what)?;
+        let key = fetch_key(http, base, what).map_err(|e| failed(e, ambiguous))?;
         let body = json!({
-            "encrypted_value": seal(&key.key, value)?,
+            "encrypted_value": seal(&key.key, value).map_err(|e| failed(e, ambiguous))?,
             "key_id": key.key_id,
         });
-        match http.send_json(Method::Put, &path, Some(&body)) {
-            Ok(_) => return Ok(()),
-            Err(HttpError::Rejected { status: 422, .. }) if attempt == 1 => continue,
-            Err(HttpError::Rejected {
+        let Err(err) = http.send_json(Method::Put, &path, Some(&body)) else {
+            return Ok(());
+        };
+        ambiguous |= err.is_ambiguous();
+        let err = match err {
+            HttpError::Rejected { status: 422, .. } if attempt == 1 => continue,
+            HttpError::Rejected {
                 status: 422,
                 message,
                 ..
-            }) => {
-                return Err(HoistError::Network(format!(
-                    "GitHub rejected secret {name} twice (422) after re-reading the public key \
-                     of {what}: {message}"
-                )));
-            }
-            Err(err) => return Err(err.into()),
-        }
+            } => HoistError::Network(format!(
+                "GitHub rejected secret {name} twice (422) after re-reading the public key of \
+                 {what}: {message}"
+            )),
+            err => err.into(),
+        };
+        return Err(failed(err, ambiguous));
     }
     unreachable!("the loop returns on both attempts")
 }

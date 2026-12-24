@@ -227,9 +227,7 @@ impl DbCfg {
                 self.env
             ));
         }
-        if self.timeout_secs == 0 {
-            return Err("[db].timeout_secs = 0 would time out at once; use 1 or more".into());
-        }
+        check_timeout("db", self.timeout_secs)?;
         if p == Sqlite {
             if self.template.is_none() {
                 return Err("[db].template is required for provider = \"sqlite\"; \
@@ -256,6 +254,15 @@ impl DbCfg {
                 "[db].template `{t}` must be a database name matching [A-Za-z0-9_]+"
             ));
         }
+        if let Some(project) = &self.project
+            && !project.contains("{task}")
+            && !project.contains("{task_snake}")
+        {
+            return Err(format!(
+                "[db].project `{project}` must contain {{task}}: `berth down` removes the \
+                 project's volumes, so tasks must not share one; for example `{{repo}}-{{task}}`"
+            ));
+        }
         for service in self.services.iter().flatten() {
             check_chars("services", service, true)?;
             if service.starts_with('-') {
@@ -266,6 +273,23 @@ impl DbCfg {
         }
         Ok(())
     }
+}
+
+/// A week: longer is a typo, and a huge value overflows the clock.
+const MAX_TIMEOUT_SECS: u64 = 604_800;
+
+fn check_timeout(section: &str, secs: u64) -> Result<(), String> {
+    if secs == 0 {
+        return Err(format!(
+            "[{section}].timeout_secs = 0 would time out at once; use 1 or more"
+        ));
+    }
+    if secs > MAX_TIMEOUT_SECS {
+        return Err(format!(
+            "[{section}].timeout_secs = {secs} is too large; use {MAX_TIMEOUT_SECS} (a week) or less"
+        ));
+    }
+    Ok(())
 }
 
 fn wrong_provider(key: &str, providers: &[Provider]) -> String {
@@ -464,6 +488,8 @@ impl Config {
                 ));
             }
         }
+        check_timeout("setup", self.setup.timeout_secs)?;
+        check_timeout("teardown", self.teardown.timeout_secs)?;
         if let Some(db) = &self.db {
             db.validate()?;
             if !db.env.is_empty() && self.env.contains_key(&db.env) {
