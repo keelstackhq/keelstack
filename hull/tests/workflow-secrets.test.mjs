@@ -88,7 +88,8 @@ function untrustedViolations(rel, wf, load = () => undefined, seen = new Set()) 
       if (/\bsecrets\b/.test(rest))
         bad.push(`${rel} ${where}: secrets use in ${JSON.stringify(str)}`);
     }
-    if (/keelstackhq\/hoist\/secrets/.test(json)) bad.push(`${rel} ${where}: hoist secrets action`);
+    if (/keelstackhq\/(keelstack\/)?hoist\/secrets/.test(json))
+      bad.push(`${rel} ${where}: hoist secrets action`);
     if (/"environment":/.test(json)) bad.push(`${rel} ${where}: environment`);
     const name = /"([A-Za-z0-9_]*(?:CLOUDFLARE|SOPS_AGE_KEY|SECRETS_READ)[A-Za-z0-9_]*)":/g;
     for (const m of json.matchAll(name)) bad.push(`${rel} ${where}: env ${m[1]}`);
@@ -246,7 +247,8 @@ test("rendered workflows of a deployable combo, and every .jinja with secrets, a
 });
 
 const PIN = /^[0-9a-f]{40} +# (v\d\S*|TODO\(hoist-release\))$/;
-const HOIST_REF = /keelstackhq\/hoist\/(?:secrets|\.github\/workflows\/secrets-run\.yml)@(.*)$/gm;
+const HOIST_REF =
+  /keelstackhq\/(?:keelstack\/)?hoist\/(?:secrets|\.github\/workflows\/secrets-run\.yml)@(.*)$/gm;
 
 function unpinned(text) {
   return [...text.matchAll(HOIST_REF)].filter((m) => !PIN.test(m[1])).map((m) => m[0]);
@@ -258,6 +260,7 @@ test("every hoist secrets action or secrets-run.yml reference is a 40-hex SHA wi
   assert.deepEqual(unpinned(todo), []);
   for (const bad of [
     "keelstackhq/hoist/secrets@v0",
+    "keelstackhq/keelstack/hoist/secrets@v0",
     `keelstackhq/hoist/secrets@${"a".repeat(40)}`,
     `keelstackhq/hoist/secrets@${"a".repeat(39)} # v1`,
     "keelstackhq/hoist/.github/workflows/secrets-run.yml@main # v1",

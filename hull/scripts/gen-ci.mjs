@@ -45,6 +45,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: diff.renames
+      GIT_CONFIG_VALUE_0: false
       TURBO_SCM_BASE: \${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
       TURBO_SCM_HEAD: \${{ github.sha }}
     steps:
@@ -133,6 +136,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: diff.renames
+      GIT_CONFIG_VALUE_0: false
       BASE: \${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
     steps:
 `;

@@ -28,9 +28,9 @@ steps:
   - run:
       name: Anything affected?
       environment:
-        TURBO_VERSION: 2.11.14
-        # sha256 of the registry tarball linux-64-2.11.14.tgz, computed 2026-12-18
-        TURBO_SHA256: cffbfc4120b71cafdb91641584b79593fff78c664865f60f2dfbb1dde592aff1
+        TURBO_VERSION: 2.11.17
+        # sha256 of the registry tarball linux-64-2.11.17.tgz, computed 2026-12-24
+        TURBO_SHA256: 90bd1ecdd11e9eec6bd38bfe904e63f575d119553de42f3009bdefe6793bbbbd
       command: |
         t="$(mktemp -d)"
         curl -fsSL -o "$t/turbo.tgz" "https://registry.npmjs.org/@turbo/linux-64/-/linux-64-$TURBO_VERSION.tgz"
@@ -78,15 +78,15 @@ steps:
           key: pnpm-v1-{{ checksum "pnpm-lock.yaml" }}
           paths: [~/.local/share/pnpm/store]
   # step: turbo-cache
-  # hoard 0.6.1, verified 2026-11-16; sha256 is the linux-x64 musl archive
+  # hoard 0.30.0, verified 2026-12-24; sha256 is the linux-x64 musl archive
   - when:
       condition:
         equal: [main, << pipeline.git.branch >>]
       steps:
       - hoard:
           step: start
-          version: 0.6.1
-          sha256: c7702f33f1167919634bdffe0d61aa9cc82b66b5c7bcb4f500eb70bec240bf75
+          version: 0.30.0
+          sha256: 37577938a0de28459463301f137cb887466afe98a9c91cfe04df91d987e31742
           restore: false
   - when:
       condition:
@@ -95,8 +95,8 @@ steps:
       steps:
       - hoard:
           step: start
-          version: 0.6.1
-          sha256: c7702f33f1167919634bdffe0d61aa9cc82b66b5c7bcb4f500eb70bec240bf75
+          version: 0.30.0
+          sha256: 37577938a0de28459463301f137cb887466afe98a9c91cfe04df91d987e31742
   # step: rust-affected
   - run:
       name: Rust affected?
@@ -186,7 +186,7 @@ steps:
   # step: duration
   - hoard:
       step: stop
-      version: 0.6.1
+      version: 0.30.0
   - run:
       name: Job duration
       when: always

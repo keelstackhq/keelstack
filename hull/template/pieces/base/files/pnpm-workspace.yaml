@@ -6,21 +6,21 @@ packages:
 catalog:
   "@arethetypeswrong/cli": 0.18.6
   "@astrojs/react": 7.1.10
-  "@cascivo/astro": 1.14.0
-  "@cascivo/react": 1.14.0
-  "@cascivo/themes": 1.1.1
-  "@cloudflare/workers-types": 5.20261214.1
+  "@cascivo/astro": 1.15.1
+  "@cascivo/react": 1.15.1
+  "@cascivo/themes": 1.2.0
+  "@cloudflare/workers-types": 5.20261217.1
   "@preact/preset-vite": 2.10.6
   "@preact/signals-react": 3.13.0
-  "@sentry/cloudflare": 11.27.0
-  "@storybook/addon-docs": 11.0.5
-  "@storybook/preact-vite": 11.0.5
+  "@sentry/cloudflare": 11.28.0
+  "@storybook/addon-docs": 11.0.7
+  "@storybook/preact-vite": 11.0.7
   "@tauri-apps/api": 2.13.0
   "@tauri-apps/cli": 2.13.1
   "@types/node": 24.19.5
   "@types/react": 19.3.4
   "@types/react-dom": 19.3.0
-  astro: 7.5.1
+  astro: 7.5.2
   docspack: 1.5.0
   happy-dom: 21.0.4
   hono: 5.0.3
@@ -28,11 +28,11 @@ catalog:
   publint: 0.3.25
   react: 19.3.1
   react-dom: 19.3.1
-  storybook: 11.0.5
-  turbo: 2.11.14
-  typescript: 7.0.2
-  vite-plus: 1.10.0
-  wrangler: 4.173.1
+  storybook: 11.0.7
+  turbo: 2.11.17
+  typescript: 7.1.2
+  vite-plus: 1.11.1
+  wrangler: 4.176.0
 
 # Expo SDK 58 set (expo@58.1.4 bundledNativeModules.json, checked 2026-12-18). The mobile app needs
 # react 19.3.0 exactly (react-native 0.88 bundles that renderer), so it has its own catalog.
@@ -56,7 +56,7 @@ catalogs:
     react-native-screens: 4.31.0
 
 overrides:
-  vite: npm:@voidzero-dev/vite-plus-core@8.4.2000
+  vite: npm:@voidzero-dev/vite-plus-core@8.4.4001
 
 peerDependencyRules:
   allowedVersions:

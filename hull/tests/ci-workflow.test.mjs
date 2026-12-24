@@ -97,8 +97,8 @@ test("install is frozen and prefer-offline; setup-node caches pnpm", () => {
 });
 
 test("hoard is the turbo remote cache: after install, before turbo run, no actions/cache", () => {
-  const i = steps.findIndex((s) => s.uses?.startsWith("keelstackhq/hoard@"));
-  assert.ok(i >= 0, "uses keelstackhq/hoard (v0.6.1, SHA-pinned)");
+  const i = steps.findIndex((s) => s.uses?.startsWith("keelstackhq/keelstack/hoard@"));
+  assert.ok(i >= 0, "uses keelstack/hoard (SHA-pinned)");
   assert.match(steps[i].if, /steps\.affected\.outputs\.skip != 'true'/);
   const install = steps.findIndex((s) => s.run?.startsWith("pnpm install"));
   const turbo = steps.findIndex((s) => s.run?.startsWith("pnpm turbo run"));

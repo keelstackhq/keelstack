@@ -43,6 +43,11 @@
     {
       "matchUpdateTypes": ["minor", "patch", "digest"],
       "automerge": true
+    },
+    {
+      "description": "An action update runs with the workflow's token and secrets: a human merges it",
+      "matchManagers": ["github-actions"],
+      "automerge": false
     }
   ]
 }

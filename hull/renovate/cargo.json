@@ -52,6 +52,7 @@
         "tokio-rustls",
         "webpki-roots",
         "tower",
+        "tower-http",
         "sha2",
         "hmac"
       ],

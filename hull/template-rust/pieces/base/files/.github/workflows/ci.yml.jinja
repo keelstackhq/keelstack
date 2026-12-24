@@ -23,6 +23,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
+      GIT_CONFIG_COUNT: 1
+      GIT_CONFIG_KEY_0: diff.renames
+      GIT_CONFIG_VALUE_0: false
       BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
     steps:
       # step: timer
@@ -33,6 +36,7 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
+          persist-credentials: false
       # step: agents-index
       # The runner's preinstalled node runs both scripts (Node built-ins only); no setup step.
       - name: Agents index current?
@@ -66,7 +70,7 @@ jobs:
           key: ${{ hashFiles('rust-toolchain.toml') }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # step: rust-tools
-      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
+      - uses: taiki-e/install-action@8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112 # v2.91.5
         if: steps.affected.outputs.skip != 'true'
         with:
           tool: cargo-nextest@${{ steps.pins.outputs.nextest }},cargo-deny@${{ steps.pins.outputs.cargo_deny }}

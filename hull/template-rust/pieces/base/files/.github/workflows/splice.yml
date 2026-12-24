@@ -25,7 +25,7 @@ jobs:
       # Optional GitHub App (vars.SPLICE_APP_CLIENT_ID, secret SPLICE_APP_KEY in this environment):
       # its token, scoped to this repo, makes the PR run CI. Else SPLICE_BOT_TOKEN, else
       # github.token.
-      - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+      - uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         id: app
         if: vars.SPLICE_APP_CLIENT_ID != ''
         with:
@@ -34,7 +34,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write
-      - uses: keelstackhq/keelstack/splice/action@5816246c9d0166474424c9a877c7762ba15b7f4b # v0.25.0
+      - uses: keelstackhq/keelstack/splice/action@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4 # v0.30.0
         with:
           scope: all
           token: ${{ steps.app.outputs.token || secrets.SPLICE_BOT_TOKEN || github.token }}

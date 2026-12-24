@@ -61,7 +61,7 @@ docs/                          # this spec, plans, template-format.md, pieces.md
 CLAUDE.md  .claude/            # for building hull
 ```
 
-hull's own toolchain: Node 24, pnpm 12.11.2, `node:test`, `vite-plus` for `vp lint` and `vp fmt`
+hull's own toolchain: Node 24, pnpm 12.30.1, `node:test`, `vite-plus` for `vp lint` and `vp fmt`
 on `scripts/` and `tests/`. Runtime deps of the dev renderer: `nunjucks` 3.2.4, `smol-toml` 1.9.1,
 `yaml` 2.9.1 (tests). Nothing else without asking. Globs (contract §9.1) use a built-in matcher in
 `scripts/lib/ownership.mjs`; `picomatch` was dropped (2026-11-18: ReDoS advisory GHSA-fc5q-39xc-vjpf,
@@ -184,7 +184,7 @@ Every JS package has the scripts the CI runs: `lint`, `format:check`, `typecheck
 Root files (class in brackets):
 
 - `package.json.jinja` [shared, json]: `"name": "{{ scope }}"`, `private`, `packageManager:
-  "pnpm@12.11.2"`, scripts `ci` = `turbo run lint format:check typecheck test build --affected`,
+  "pnpm@12.30.1"`, scripts `ci` = `turbo run lint format:check typecheck test build --affected`,
   `check` = `turbo run lint format:check typecheck test`, `build`, `test`, `lint`, `format` (`vp fmt`),
   `format:check`, `typecheck`; devDependencies `turbo`, `vite-plus`, `typescript` (all `catalog:`),
   plus `docspack` when `"docs" in pieces`.
@@ -295,7 +295,8 @@ present, so turbo sees the ui → app edge; dev: `@preact/preset-vite`, `vite-pl
 `wrangler`. `vite.config.ts` [owned] with `@preact/preset-vite`; `tsconfig.json` [owned] extends
 `../../tsconfig.base.json`; `wrangler.jsonc` [shared, text]: static assets from `./dist`,
 `not_found_handling: "single-page-application"`, `observability.enabled: true`;
-`index.html`, `src/main.tsx`, `src/app.tsx`, `src/app.test.tsx` [seed]; `AGENTS.md` [owned] and `CLAUDE.md` [seed] (`@AGENTS.md`).
+`index.html`, `src/main.tsx`, `src/app.tsx`, `src/app.test.tsx`, `public/_headers` [seed: nosniff,
+referrer policy, starter CSP with `frame-ancestors 'none'`; `astro-site` seeds one too]; `AGENTS.md` [owned] and `CLAUDE.md` [seed] (`@AGENTS.md`).
 
 cascivo (decided 2026-10-14; the default UI layer since D-030, 2026-11-27): the app uses the
 prebuilt components `@cascivo/react` 1.11.0 and `@cascivo/themes` 1.0.3 through `preact/compat`, following cascivo's "Using cascivo with Preact"
@@ -364,7 +365,8 @@ SENTRY_DSN: "" }`, and commented lines showing OTel export destinations (Axiom),
 `format:check`, `deploy`.
 
 Files: `src/index.ts` [seed] (the app; imports hull glue), `src/hull/logging.ts` [owned],
-`src/hull/sentry.ts` [owned], `src/index.test.ts` [seed], `src/hull/logging.test.ts` [owned].
+`src/hull/sentry.ts` [owned], `src/index.test.ts` [seed], `src/hull/logging.test.ts` [owned]. The app uses Hono's
+`secureHeaders()`.
 
 Logging contract (`src/hull/logging.ts`):
 
@@ -702,23 +704,23 @@ Checked with `npm view` on 2026-10-14; refreshed 2026-12-18 (`scripts/check-pins
 
 | Package                                                        | Pin                                                                                                                             | Note                                                                                                                                                                                                   |
 | -------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `vite-plus`                                                    | 1.10.0                                                                                                                          | security release, published 2026-11-09 (checked 2026-11-12); 1.6.0 (2026-11-11) waits for `minimumReleaseAge`                                                                                          |
-| `@voidzero-dev/vite-plus-core`                                 | 8.4.2000 (the build vite-plus depends on)                                                                                       | via the `vite` override; always the same version as vite-plus                                                                                                                                          |
-| `turbo`                                                        | 2.11.14                                                                                                                         |                                                                                                                                                                                                        |
-| `typescript`                                                   | 7.0.2                                                                                                                           | native compiler, binary `tsc`                                                                                                                                                                          |
+| `vite-plus`                                                    | 1.11.1                                                                                                                          | security release, published 2026-11-09 (checked 2026-11-12); 1.6.0 (2026-11-11) waits for `minimumReleaseAge`                                                                                          |
+| `@voidzero-dev/vite-plus-core`                                 | 8.4.4001 (the build vite-plus depends on)                                                                                       | via the `vite` override; always the same version as vite-plus                                                                                                                                          |
+| `turbo`                                                        | 2.11.17                                                                                                                         |                                                                                                                                                                                                        |
+| `typescript`                                                   | 7.1.2                                                                                                                           | native compiler, binary `tsc`                                                                                                                                                                          |
 | `@types/node`                                                  | 24.19.5                                                                                                                         | published 2026-10-09 (checked 2026-10-22); npm-cli `typecheck` (§6.11); Node 24 line                                                                                                                   |
 | `preact`                                                       | 11.3.0                                                                                                                          | 11.2.0 published 2026-11-06; preact-app and ui-storybook (CSR); before D-030 `@astrojs/preact` 6.1.2 peered `^10.6.5                                                                                                                                    |     | ^11.0.0` |
 | `@preact/preset-vite`                                          | 2.10.6                                                                                                                          |                                                                                                                                                                                                        |
-| `astro`                                                        | 7.5.1                                                                                                                           | depends on `vite ^8.3.1`                                                                                                                                                                               |
+| `astro`                                                        | 7.5.2                                                                                                                           | depends on `vite ^8.3.1`                                                                                                                                                                               |
 | `@astrojs/react`                                               | 7.1.10                                                                                                                          | published 2026-11-13 (checked 2026-11-27); astro-site React islands (§6.4); replaces `@astrojs/preact` (D-030)                                                                                         |
-| `storybook`, `@storybook/preact-vite`, `@storybook/addon-docs` | 11.0.5                                                                                                                          |                                                                                                                                                                                                        |
+| `storybook`, `@storybook/preact-vite`, `@storybook/addon-docs` | 11.0.7                                                                                                                          |                                                                                                                                                                                                        |
 | `hono`                                                         | 5.0.3                                                                                                                           |                                                                                                                                                                                                        |
-| `wrangler`                                                     | 4.173.1                                                                                                                         |                                                                                                                                                                                                        |
-| `@cloudflare/workers-types`                                    | 5.20261214.1                                                                                                                    |                                                                                                                                                                                                        |
-| `@sentry/cloudflare`                                           | 11.27.0                                                                                                                         |                                                                                                                                                                                                        |
+| `wrangler`                                                     | 4.176.0                                                                                                                         |                                                                                                                                                                                                        |
+| `@cloudflare/workers-types`                                    | 5.20261217.1                                                                                                                    |                                                                                                                                                                                                        |
+| `@sentry/cloudflare`                                           | 11.28.0                                                                                                                         |                                                                                                                                                                                                        |
 | `@tauri-apps/cli`                                              | 2.13.1                                                                                                                          | `@tauri-apps/api` 2.12.4; crates `tauri` 2.12.4, `tauri-build` 2.7.3 (§6.7)                                                                                                                            |
-| `@cascivo/react` / `@cascivo/themes`                           | 1.14.0 / 1.1.1                                                                                                                  | 1.11.0 published 2026-11-22 (checked 2026-11-27); Preact path via `preact/compat` (§6.2), React islands in astro-site (§6.4)                                                                           |
-| `@cascivo/astro`                                               | 1.14.0                                                                                                                          | published 2026-11-22; peers `astro >=7.0.0`, `@cascivo/themes >=1.0.0` (§6.4)                                                                                                                          |
+| `@cascivo/react` / `@cascivo/themes`                           | 1.15.1 / 1.2.0                                                                                                                  | 1.11.0 published 2026-11-22 (checked 2026-11-27); Preact path via `preact/compat` (§6.2), React islands in astro-site (§6.4)                                                                           |
+| `@cascivo/astro`                                               | 1.15.1                                                                                                                          | published 2026-11-22; peers `astro >=7.0.0`, `@cascivo/themes >=1.0.0` (§6.4)                                                                                                                          |
 | `@preact/signals-react`                                        | 3.13.0                                                                                                                          | cascivo peer                                                                                                                                                                                           |
 | `react`, `react-dom`                                           | 19.3.1                                                                                                                          | cascivo peers: dev-only and aliased to `preact/compat` in Preact pieces, real deps in astro-site; 19.3.1 published 2026-10-14                                                                                                                        |
 | `@types/react`, `@types/react-dom`                             | 19.3.4 / 19.3.0                                                                                                                         | astro-site only; `@types/react` / `@types/react-dom` (latest of each on 2026-12-18)                                                                                                            |
@@ -726,7 +728,7 @@ Checked with `npm view` on 2026-10-14; refreshed 2026-12-18 (`scripts/check-pins
 | `docspack`                                                     | 1.5.0                                                                                                                           |                                                                                                                                                                                                        |
 | `publint`                                                      | 0.3.25                                                                                                                          | ts-lib `build`; checked with `npm view` 2026-10-17                                                                                                                                                     |
 | `@arethetypeswrong/cli`                                        | 0.18.6                                                                                                                          | ts-lib `build`; bundles TypeScript 5.6.1-rc; checked with `npm view` 2026-10-17                                                                                                                        |
-| pnpm / Node                                                    | 12.29.0 / 24                                                                                                                    | Node 24 is the active LTS                                                                                                                                                                              |
+| pnpm / Node                                                    | 12.30.1 / 24                                                                                                                    | Node 24 is the active LTS                                                                                                                                                                              |
 | crates `clap` / `clap_complete` / `clap_mangen`                | 4.6.10 / 4.6.12 / 0.3.4                                                                                                         | rust-cli `Cargo.toml` (not in the pnpm catalog); crates.io publish dates 2026-09-14 / 2026-09-15 / 2026-08-12                                                                                          |
 | crates `thiserror` / `serde` / `serde_json`                    | 2.0.21 / 1.0.229 / 1.0.154                                                                                                      | rust-cli; 2026-09-23 / 2026-07-18 / 2026-10-11                                                                                                                                                         |
 | crates `tracing` / `tracing-subscriber`                        | 0.1.45 / 0.3.24                                                                                                                 | rust-cli; 2025-12-18 / 2026-03-13                                                                                                                                                                      |
@@ -785,7 +787,7 @@ upstream.
   4. `pnpm/action-setup` (version from `packageManager`), `actions/setup-node` with
      `node-version-file: .node-version`, `cache: pnpm`.
   5. `pnpm install --frozen-lockfile --prefer-offline`.
-  6. Turbo cache: `uses: keelstackhq/hoard` (v0.6.1, SHA-pinned; since 2026-10-22, hoard 0.1.0): a Turborepo
+  6. Turbo cache: `uses: keelstackhq/keelstack/hoard` (v0.30.0, SHA-pinned): a Turborepo
      remote cache in the GitHub Actions cache; it exports `TURBO_API`/`TURBO_TOKEN`/`TURBO_TEAM`
      for the `turbo run` step. No `actions/cache` step.
   7. Rust (present in the plain `ci.yml`, guarded at runtime by
@@ -868,7 +870,7 @@ which must move together), `storybook`, `astro` (`astro` + `@astrojs/*`, so `@as
 `turbo`, `react` (react, react-dom, `@types/react`, `@types/react-dom`), `cascivo` (`@cascivo/*`), `sentry` (`@sentry/*`), `preact`
 (preact + `@preact/*`), `clap` (`clap`, `clap_*`), `tracing` (`tracing`, `tracing-*`); a regex custom manager
 tracks `cargo-deny@x.y.z` in `.github/workflows/*.yml` (datasource `crate`); the native `rust-toolchain`
-manager bumps `rust-toolchain.toml`, so the toolchain needs no regex; automerge for minor/patch and digests with `platformAutomerge`; weekly
+manager bumps `rust-toolchain.toml`, so the toolchain needs no regex; automerge for minor/patch and digests with `platformAutomerge`, never for github-actions (they run with the workflow's token); weekly
 `lockFileMaintenance`. Open question: once `splice update` runs as a bot, template-managed catalog
 entries move to `ignoreDeps` so Renovate and the template do not both bump them.
 
@@ -1374,7 +1376,8 @@ Fly.io, in `template-rust/`. They share one piece var `service` (crate and binar
 (Fly app name, default `app`).
 
 - `rust-service` (`crates/{{ service }}`, requires `base`): tokio + axum, env config read once at
-  boot (`PORT`, default 8080), `GET /healthz`, graceful shutdown on SIGTERM/SIGINT, Fly-Client-IP
+  boot (`PORT`, default 8080; `REQUEST_TIMEOUT_SECS`, default 30, slower requests get 503; same in
+  `template/`), `GET /healthz`, graceful shutdown on SIGTERM/SIGINT, Fly-Client-IP
   read only through `client_ip::fly_client_ip`. `Cargo.toml` shared (toml merge), `src/**` and
   `CLAUDE.md` seed, per-crate `AGENTS.md` owned. rustls only; `deny.toml` bans openssl/native-tls.
 - `sqlite` (same crate, requires `rust-service`): sqlx without default features; one writer
