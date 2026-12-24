@@ -58,7 +58,7 @@ it("locks down everything else", () => {
 });
 
 it("sends HSTS, Permissions-Policy and the referrer policy", () => {
-  expect(everywhere.get("Strict-Transport-Security")).toBe("max-age=31536000; includeSubDomains");
+  expect(everywhere.get("Strict-Transport-Security")).toBe("max-age=31536000");
   expect(everywhere.get("Permissions-Policy")).toBe(
     "camera=(), geolocation=(), microphone=(), payment=(), usb=()",
   );

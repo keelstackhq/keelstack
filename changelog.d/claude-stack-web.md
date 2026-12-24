@@ -2,4 +2,4 @@
 - site: sitemap.xml, robots.txt and a social card image (og:image, twitter:card) on keelstack.dev.
 - site: the deployed build is the production one again (it shipped React's development bundle).
 - hull: generated release workflows publish from a job that runs no repo code, refuse tags off the default branch, keep no checkout token, pin keelstack actions at v0.30.0 and never automerge action updates.
-- hull: generated apps send security headers, rust-service has a request timeout (`REQUEST_TIMEOUT_SECS`), base images are pinned by digest, template pins updated (vite-plus 1.11.1).
+- hull: generated Workers and static sites send security headers (not a SPA served by rust-service), rust-service has a request timeout (`REQUEST_TIMEOUT_SECS`), base images are pinned by digest, template pins updated (vite-plus 1.11.1).
