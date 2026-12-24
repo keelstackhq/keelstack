@@ -32,6 +32,7 @@ wave = "dedicated"
 driver = "command"
 health_url = "https://acme.example.com/healthz"
 health_timeout_secs = 600
+command_timeout_secs = 1800   # per deploy/rollback/current command (default 900)
 [cell.command]
 deploy = ["deploy/aws/roll.sh", "{cell}", "{image}"]
 rollback = ["deploy/aws/roll.sh", "{cell}", "{previous}"]   # {image} is the previous image here too

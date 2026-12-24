@@ -2224,10 +2224,12 @@ wave, a duplicate name, or an unknown placeholder exit 3 naming the file and key
   `waves` (order; default `staging, trial, shared, dedicated`).
 - `[[cell]]`: `name`, `wave`, `driver` (`fly|command`), `health_url` (http/https),
   optional `health_contains` (body must contain it; `{digest}`, `{cell}` replaced; absent: any
-  2xx), `health_timeout_secs` (300), `health_interval_secs` (5).
+  2xx), `health_timeout_secs` (300), `health_interval_secs` (5), `command_timeout_secs` (900, not 0).
 - `driver = "fly"`, `[cell.fly]` `app`, `config`: deploys with `fly deploy --image <image> --app APP
   [-c CONFIG]` (`HOIST_FLY` overrides the program; the config's `release_command` runs the
-  migrations). Previous image: `ImageRef` of the newest entry of `fly releases --app APP --image --json`.
+  migrations). Previous image: `ImageRef` of the newest successful release (`Status` `complete` or
+  `succeeded`, highest `Version`) in `fly releases --app APP --image --json`. An empty list is a first
+  deploy (nothing to roll back to); a list with no successful release is an unknown previous image.
 - `driver = "command"`, `[cell.command]` `deploy`, `rollback`, optional `current`: argument lists
   (never a shell string; use `["sh","-c",...]` on purpose). Placeholders `{image}`, `{digest}`,
   `{cell}`; in `rollback` `{image}` and `{previous}` are the previous image. `current` prints the
@@ -2242,5 +2244,10 @@ wave, a duplicate name, or an unknown placeholder exit 3 naming the file and key
   the timeout. Anonymous GET, body read up to 64 KiB, never printed.
 - First failure (deploy exit != 0, gate timeout, or previous image unknown, which deploys
   nothing): stop, roll the failed cell back to its previous image and gate it for 2xx, skip the rest.
+- Command deadline: each `deploy`, `rollback` and `current`/`fly releases` command runs in its own
+  process group for at most `command_timeout_secs`. On expiry hoist kills the group (non-unix: the
+  command only) and counts it as failed, with a message naming the deadline; so a hung deploy is
+  rolled back. Output is read for at most 1s after the command ends, even if a child keeps the pipe
+  open. SIGINT and SIGTERM are passed on to the group; hoist kills what is left, then ends.
 - Secrets: never in `cells.toml`, never printed. Subprocesses inherit the caller's environment
   (locally through `sops exec-env`, D-032); no GitHub environment secrets are used.
