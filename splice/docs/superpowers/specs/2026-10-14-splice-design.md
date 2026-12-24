@@ -430,7 +430,9 @@ between them (it runs after both).
   still parses as the format, use it verbatim (layout, indentation and YAML comments survive).
   Only otherwise run the structured merge. On the structured path JSON is re-serialised with
   ours' indent (tabs or N spaces) and final newline; YAML is re-serialised by yaml_serde (two
-  spaces), sequences re-indented to ours' style, and **comments may be lost** there.
+  spaces), sequences re-indented to ours' style, and **comments may be lost** there. Block scalar
+  bodies (`|`, `>`) are content: the re-indent neither reads them as structure nor edits their text
+  (they only move with the sequence that holds them).
 - An empty or whitespace-only base counts as `{}` (json) or an empty mapping (yaml).
 - YAML mapping keys must be strings: `1: a` is not coerced to `"1"`; such a file, like a
   multi-document one, is a parse error and falls back to text.
@@ -896,8 +898,16 @@ Steps: install via `npm i -g @keelstackhq/splice@<version>` (unless `none`), run
 | 1 | clean | `drift` | fail with splice's messages (owned or section drift); no push |
 | 2, 3 | — | — | fail with splice's messages |
 
-The push fetches the remote bot branch first, then `git push --force-with-lease`; it
-always authenticates with `token` (`gh auth setup-git`; the push resets `http.https://github.com/.extraheader`, so credentials left by checkout are ignored). `token` is also passed as `GH_TOKEN` to the update step, so it authenticates the template fetches of `splice update` (private `gh:` templates) too. The PR body
+`action/pr.sh` does the push and the close, and never drops a commit the bot did not make. If the
+remote bot branch exists (`git ls-remote --exit-code`; any error but "absent" fails the job), it
+fetches that branch and the default branch, with full history when the checkout is shallow, and
+looks at every commit on the bot branch that is not on the default branch (for a push, nor below
+the checked-out `HEAD`, which the push keeps). A commit is the bot's only when author and committer
+email are both `41898282+github-actions[bot]@users.noreply.github.com`. Any other commit: a
+`::warning::` that says how to resume, branch and PR untouched, exit 0, empty `pr-url`. Push and
+delete carry `--force-with-lease=refs/heads/<branch>:<inspected sha>` (empty sha when absent); a
+refused lease is the same warning, any other push error fails. `branch` = default branch is an
+error. The push always authenticates with `token` (`gh auth setup-git`; the push resets `http.https://github.com/.extraheader`, so credentials left by checkout are ignored). `token` is also passed as `GH_TOKEN` to the update step, so it authenticates the template fetches of `splice update` (private `gh:` templates) too. The PR body
 is a summary table from the JSON. For `scope: all` it has one table per source under a heading
 (`main`, then each channel): rows carry no source, so a `HOST#NAME` section row belongs to channel
 `NAME` and any other path to the source whose lock (current or at `HEAD`) lists it, else `main`.
