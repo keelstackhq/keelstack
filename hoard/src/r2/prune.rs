@@ -98,6 +98,7 @@ pub async fn prune(
     // list the whole bucket and `cache//` would no longer match `{prefix}_hoard/`.
     let normal = prefix.ends_with('/')
         && normalize_path(prefix) == prefix
+        && prefix.trim() == prefix
         && !prefix.split('/').any(|seg| seg == "." || seg == "..");
     if !normal || prefix == "/" {
         return Err(StoreError::BadPrefix(prefix.to_string()));

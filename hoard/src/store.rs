@@ -229,8 +229,7 @@ pub struct Store {
     is_fs: bool,
     /// Writer chunk size (S3 and GitHub cache).
     chunk: Option<usize>,
-    /// Abort a failed write. Not on the GitHub cache: its abort is a no-op that first creates
-    /// the cache entry if the failed write had not, one more request against the rate limit.
+    /// Abort a failed write. Not on the GitHub cache: it has no upload to discard.
     abort_failed: bool,
 }
 
@@ -378,7 +377,7 @@ impl Store {
         header: &Header,
         body: impl Stream<Item = Result<Bytes, std::io::Error>> + Send,
     ) -> Result<PutOutcome, StoreError> {
-        let conditional = self.op.info().capability().write_with_if_not_exists;
+        let conditional = self.op.info().capability().write_with_if_not_exists();
         if !conditional {
             match self.op.stat(key).await {
                 Ok(_) => return Ok(PutOutcome::AlreadyExists),
@@ -570,7 +569,7 @@ mod tests {
         assert!(name == "hoard-v7" || name == hashed, "{name}");
         assert!(!format!("{op:?}").contains("secret-runtime-token"));
         // Keys are immutable on GitHub: no conditional writes, so `put` stats first.
-        assert!(!op.info().capability().write_with_if_not_exists);
+        assert!(!op.info().capability().write_with_if_not_exists());
     }
 
     #[test]

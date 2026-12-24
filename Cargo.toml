@@ -29,7 +29,7 @@ indexmap = "=2.15.0"
 insta = "=1.49.0"
 jsonc-parser = "=0.34.2"
 minijinja = "=2.24.0"
-opendal = { version = "=0.59.4", default-features = false }
+opendal = { version = "=0.60.0", default-features = false }
 predicates = "=3.1.4"
 rand = "=0.10.5"
 regex = "=1.13.2"

@@ -86,7 +86,7 @@ fn s3_reports_and_honours_conditional_write() {
     rt().block_on(async {
         let Some(s) = s3_store().await else { return };
         let op = &s.store.op;
-        assert!(op.info().capability().write_with_if_not_exists);
+        assert!(op.info().capability().write_with_if_not_exists());
         op.write_with("c/aa", b"one".to_vec())
             .if_not_exists(true)
             .await

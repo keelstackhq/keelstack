@@ -352,7 +352,7 @@ fn from_write_error(e: opendal::Error) -> PackError {
 }
 
 async fn upload_to_store(op: &Operator, key: &str, path: &Path) -> Result<u64, PackError> {
-    let conditional = op.info().capability().write_with_if_not_exists;
+    let conditional = op.info().capability().write_with_if_not_exists();
     if !conditional {
         match op.stat(key).await {
             Ok(_) => return Err(PackError::Exists),
