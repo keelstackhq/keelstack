@@ -334,9 +334,11 @@ On failure after step 5, berth rolls back (teardown, database drop if this run c
 (postgres: `createdb` succeeded; compose: `up` was attempted; `dropdb --force`, errors only warn),
 worktree remove, branch delete if berth made it and it has no commits, ports freed) and exits 3 with the failed step and the last 20 hook-output
 lines; `--keep-on-failure` keeps it as `failed` (database included, `created` as recorded) for `down`
-later. Files setup left are removed with the worktree, but when setup left a HEAD no ref has or a
-git operation in progress, the task is kept as `failed` as if `--keep-on-failure` was given. Steps
-6-7 run unlocked.
+later. Untracked files setup left are removed with the worktree, but the task is kept as `failed`, as
+if `--keep-on-failure` was given, when tracked files changed (edits hidden by index flags included,
+§11), when there is a HEAD no ref has or a git operation in progress, or when git cannot check
+that. This is checked before the teardown and again right before the worktree is removed; in the
+second case the database is already dropped, which `down` accepts. Steps 6-7 run unlocked.
 
 Atomic writes: temp file in the same directory, `fsync`, `rename`. Locks: `std::fs::File::lock`
 (advisory; confirm the stable MSRV at plan time), waiting up to 30 s, then exit 3 naming the lock

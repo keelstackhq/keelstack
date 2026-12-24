@@ -15,7 +15,7 @@ use crate::git::{self, Repo};
 use crate::hooks::run_hooks;
 use crate::lock::{self, LockGuard};
 use crate::manifest::{DbEntry, Entry, Manifest, Owner, PortBlock, SetupStatus, State};
-use crate::ops::down::{Mode, find_worktree, lost_head};
+use crate::ops::down::{Mode, rollback_risk};
 use crate::ports::{self, BindProber};
 use crate::registry::{self, Block, Registry};
 use crate::report::{Action, Item, Report};
@@ -771,25 +771,20 @@ struct Job<'a> {
 
 impl Job<'_> {
     /// Roll back, or with `--keep-on-failure` mark the entry `failed` and keep everything. A
-    /// worktree whose setup left commits no ref has, or an unfinished git operation, is kept too.
+    /// worktree with work in it (`rollback_risk`) is kept too, also when only the teardown hook of
+    /// the rollback made it.
     /// Cleanup errors are reported on stderr; the caller returns the original failure.
     fn fail(&self, keep: bool, copied: &[String], setup: SetupStatus) {
-        if keep || self.has_commits_at_risk() {
+        if keep || self.has_work_at_risk() || !self.rollback() {
             cleanup("mark the entry failed", self.mark_failed(copied, setup));
-        } else {
-            self.rollback();
         }
     }
 
-    /// Files setup left behind are not work (a failed install leaves plenty); commits are.
-    fn has_commits_at_risk(&self) -> bool {
-        let main = &self.repo.main;
-        let why = match find_worktree(main, self.path) {
-            Ok(Some(wt)) => match git::operation_in_progress(&wt.path) {
-                Ok(Some(name)) => Some(format!("{name} in progress")),
-                _ => lost_head(main, &wt).ok().flatten().map(|risk| risk.what),
-            },
-            _ => None,
+    /// A check that fails counts as work: nobody knows what is there.
+    fn has_work_at_risk(&self) -> bool {
+        let why = match rollback_risk(&self.repo.main, self.path) {
+            Ok(risk) => risk.map(|risk| risk.what),
+            Err(err) => Some(format!("cannot check for work ({})", err.reason())),
         };
         if let Some(why) = &why {
             eprintln!(
@@ -835,8 +830,9 @@ impl Job<'_> {
 
     /// Teardown (errors ignored), drop the database this run created (errors are warnings),
     /// remove the worktree, delete the branch if berth made it and it
-    /// has no commits, free the ports, drop the entry. One lock at a time.
-    fn rollback(&self) {
+    /// has no commits, free the ports, drop the entry. One lock at a time. Returns false, with
+    /// the worktree, branch, ports and entry left, when there is work at risk after the hooks.
+    fn rollback(&self) -> bool {
         let main = &self.repo.main;
         if !self.cfg.teardown.run.is_empty() && self.path.is_dir() {
             let timeout = Duration::from_secs(self.cfg.teardown.timeout_secs);
@@ -849,6 +845,10 @@ impl Job<'_> {
             );
         }
         self.drop_db();
+        // Looked up again: the hook, or an agent beside it, may have worked since `fail` looked.
+        if self.has_work_at_risk() {
+            return false;
+        }
         cleanup(
             "remove the worktree",
             git::worktree_remove(main, self.path, true),
@@ -872,5 +872,6 @@ impl Job<'_> {
             "remove the entry",
             repo_lock(self.repo).and_then(|_guard| remove_entry(main, self.task)),
         );
+        true
     }
 }

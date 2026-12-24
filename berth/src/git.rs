@@ -411,13 +411,16 @@ pub fn worktree_list(main: &Path) -> Result<Vec<WorktreeInfo>, BerthError> {
 /// True when `wt` has staged, unstaged or untracked changes; ignored files do not count. The
 /// flags override `status.showUntrackedFiles` and `diff.ignoreSubmodules`, which could hide work.
 pub fn dirty(wt: &Path) -> Result<bool, BerthError> {
-    let args = [
-        "status",
-        "--porcelain",
-        "-z",
-        "--untracked-files=normal",
-        "--ignore-submodules=none",
-    ];
+    has_status(wt, "--untracked-files=normal", "--ignore-submodules=none")
+}
+
+/// `dirty` without the untracked files, of `wt` and of its submodules.
+pub fn tracked_changes(wt: &Path) -> Result<bool, BerthError> {
+    has_status(wt, "--untracked-files=no", "--ignore-submodules=untracked")
+}
+
+fn has_status(wt: &Path, untracked: &str, submodules: &str) -> Result<bool, BerthError> {
+    let args = ["status", "--porcelain", "-z", untracked, submodules];
     Ok(!run(wt, &args)?.is_empty())
 }
 

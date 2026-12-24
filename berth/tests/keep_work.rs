@@ -477,3 +477,74 @@ fn an_unreadable_git_file_shows_the_error_of_git() {
     let out = berth(&fx, &["down", "a"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 }
+
+/// `berth up a` whose setup runs `setup` and fails, with `teardown` as the teardown hook.
+fn failed_up(setup: &str, teardown: &str) -> (Fixture, String) {
+    let fx = Fixture::new();
+    let hooks = format!("[setup]\nrun = '''{setup}; exit 1'''\n[teardown]\nrun = '''{teardown}'''");
+    fx.config(&fx.repo, "", &hooks);
+    let out = berth(&fx, &["up", "a"]);
+    assert_eq!(out.status.code(), Some(3), "{}", stderr(&out));
+    let err = stderr(&out);
+    (fx, err)
+}
+
+fn assert_kept_as_failed(fx: &Fixture, err: &str, why: &str) {
+    assert!(wt(fx, "a").exists(), "{err}");
+    let v = json(&berth(fx, &["ls", "--json"]));
+    assert_eq!(v["worktrees"][0]["state"], "failed", "{v}");
+    assert!(
+        err.contains("not rolled back") && err.contains(why),
+        "{err}"
+    );
+}
+
+/// The teardown hook of a rollback may commit as well.
+#[test]
+fn rollback_keeps_commits_its_teardown_made() {
+    let (fx, err) = failed_up(
+        "true",
+        "git checkout -q --detach && git commit -q --allow-empty -m late",
+    );
+    assert_kept_as_failed(&fx, &err, "on no branch or tag");
+}
+
+/// Setup's own files go; edits to tracked files may be someone's work.
+#[test]
+fn rollback_keeps_edits_to_tracked_files() {
+    let (fx, err) = failed_up("echo mine >> .gitignore", "true");
+    assert_kept_as_failed(&fx, &err, "changes to tracked files");
+    let (fx, err) = failed_up(
+        "git update-index --skip-worktree .gitignore; echo mine >> .gitignore",
+        "true",
+    );
+    assert_kept_as_failed(&fx, &err, "git status hides");
+    let (fx, _) = failed_up("echo x > untracked.txt", "echo y > late.txt");
+    assert!(!wt(&fx, "a").exists());
+}
+
+/// What git cannot check is not known to be safe.
+#[test]
+fn rollback_keeps_what_it_cannot_check() {
+    let (fx, err) = failed_up("echo 'gitdir: /nowhere' > .git", "true");
+    assert_kept_as_failed(&fx, &err, "/nowhere");
+    // Every step of the check fails when git cannot list the worktrees.
+    let (fx, err) = failed_up(
+        "echo [ > \"$(git rev-parse --git-common-dir)/config\"",
+        "true",
+    );
+    assert!(
+        wt(&fx, "a").exists() && err.contains("not rolled back"),
+        "{err}"
+    );
+    let m = fs::read_to_string(fx.repo.join(".agents/worktrees.json")).unwrap();
+    assert!(m.contains("\"failed\""), "{m}");
+}
+
+/// A setup that deleted its own worktree left nothing to keep.
+#[test]
+fn rollback_without_a_directory_still_cleans_up() {
+    let (fx, err) = failed_up("d=$PWD; cd ..; rm -rf \"$d\"", "true");
+    let v = json(&berth(&fx, &["ls", "--json"]));
+    assert_eq!(v["worktrees"].as_array().unwrap().len(), 0, "{v} {err}");
+}

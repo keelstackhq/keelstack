@@ -84,6 +84,19 @@ impl Risk {
 /// What removing the registered worktree `wt` would lose: a git operation in progress,
 /// uncommitted changes, or a HEAD no ref has. Of a missing directory git still knows the HEAD.
 pub(crate) fn work_at_risk(main: &Path, wt: &WorktreeInfo) -> Result<Option<Risk>, BerthError> {
+    at_risk(main, wt, false)
+}
+
+/// `work_at_risk` for the rollback of a failed `up`: the untracked files are setup's output (a
+/// failed install leaves plenty), not work.
+pub(crate) fn rollback_risk(main: &Path, path: &Path) -> Result<Option<Risk>, BerthError> {
+    match find_worktree(main, path)? {
+        Some(wt) => at_risk(main, &wt, true),
+        None => Ok(None),
+    }
+}
+
+fn at_risk(main: &Path, wt: &WorktreeInfo, rollback: bool) -> Result<Option<Risk>, BerthError> {
     if wt.path.exists() {
         if let Some(risk) = unreadable(&wt.path) {
             return Ok(Some(risk));
@@ -94,7 +107,11 @@ pub(crate) fn work_at_risk(main: &Path, wt: &WorktreeInfo) -> Result<Option<Risk
                 "finish or abort it",
             )));
         }
-        if git::dirty(&wt.path)? {
+        if rollback {
+            if git::tracked_changes(&wt.path)? {
+                return Ok(Some(Risk::new("changes to tracked files", "commit them")));
+            }
+        } else if git::dirty(&wt.path)? {
             return Ok(Some(Risk::new("uncommitted changes", "commit them")));
         }
         if let Some(edit) = git::hidden_edit(&wt.path)? {
