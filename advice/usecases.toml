@@ -1,0 +1,186 @@
+# Shared use cases for every advice topic. Contract: docs/superpowers/specs/2026-12-24-agent-advice-design.md
+# Topic order is the precedence order.
+topics = ["security", "performance"]
+
+[[usecase]]
+id = "any"
+when = "You change anything in a repo."
+pieces = []
+paths = []
+always = true
+
+[[usecase]]
+id = "agent-work"
+when = "You are an AI agent that reads fetched content, runs commands or edits config."
+pieces = []
+paths = []
+always = true
+
+[[usecase]]
+id = "deps"
+when = "You add, update or install a dependency."
+pieces = []
+paths = ["**/Cargo.toml", "Cargo.lock", "**/package.json", "**/pnpm-lock.yaml", "**/pnpm-workspace.yaml", "**/deny.toml", "**/renovate.json"]
+
+[[usecase]]
+id = "ci"
+when = "You write or change a CI workflow or an action."
+pieces = ["circleci", "circleci-only"]
+paths = [".github/**", ".circleci/**", "**/action.yml"]
+
+[[usecase]]
+id = "release"
+when = "You publish a package, a binary, an image or a release."
+pieces = []
+paths = [".github/workflows/release*.yml", ".github/workflows/publish*.yml"]
+
+[[usecase]]
+id = "secrets"
+when = "You handle secrets, tokens, keys or environment config."
+pieces = ["secrets"]
+paths = ["**/.sops.yaml", "**/*.sops.*", "**/.env*", "**/wrangler.jsonc", "**/wrangler.toml", "**/fly.toml"]
+
+[[usecase]]
+id = "public-http"
+when = "You serve HTTP routes that the internet can reach."
+pieces = ["hono-worker", "rust-service"]
+paths = []
+
+[[usecase]]
+id = "auth"
+when = "You build login, sessions, tokens or access control."
+pieces = []
+paths = []
+
+[[usecase]]
+id = "sql"
+when = "You read or write a SQL database."
+pieces = ["postgres", "sqlite"]
+paths = ["**/*.sql", "**/migrations/**"]
+
+[[usecase]]
+id = "files-proc"
+when = "You handle file paths, archives, subprocesses or untrusted input in a tool."
+pieces = ["rust-cli", "rust-tool", "npm-cli"]
+paths = []
+
+[[usecase]]
+id = "web-ui"
+when = "You render UI in a browser."
+pieces = ["preact-app", "astro-site", "ui-storybook"]
+paths = []
+
+[[usecase]]
+id = "desktop-app"
+when = "You build a desktop app with a webview."
+pieces = ["tauri-app"]
+paths = ["**/tauri.conf.json", "**/src-tauri/**"]
+
+[[usecase]]
+id = "mobile-app"
+when = "You build a mobile app."
+pieces = ["expo-app"]
+paths = ["**/app.json", "**/app.config.*", "**/eas.json"]
+
+[[usecase]]
+id = "deploy"
+when = "You deploy or configure hosting."
+pieces = ["fly"]
+paths = ["**/fly.toml", "**/Dockerfile", "**/wrangler.jsonc", "**/wrangler.toml"]
+
+[[usecase]]
+id = "llm-feature"
+when = "You build a feature that calls an LLM or runs an agent."
+pieces = []
+paths = []
+
+[[usecase]]
+id = "rust"
+when = "You write Rust."
+pieces = ["rust-cli", "rust-service", "rust-tool", "tauri-app"]
+paths = ["**/*.rs"]
+
+[[usecase]]
+id = "ts"
+when = "You write TypeScript or JavaScript."
+pieces = ["hono-worker", "npm-cli", "ts-lib", "preact-app", "astro-site", "expo-app"]
+paths = ["**/*.ts", "**/*.tsx", "**/*.mts", "**/*.mjs", "**/*.js"]
+
+# Piece-level use cases: the hull piece is the natural unit.
+[[usecase]]
+id = "hono-worker"
+when = "You build a Cloudflare Worker with Hono."
+pieces = ["hono-worker"]
+paths = []
+
+[[usecase]]
+id = "rust-service"
+when = "You build a Rust HTTP service."
+pieces = ["rust-service"]
+paths = []
+
+[[usecase]]
+id = "rust-cli"
+when = "You build a Rust command line tool."
+pieces = ["rust-cli"]
+paths = []
+
+[[usecase]]
+id = "rust-tool"
+when = "You build an internal Rust tool."
+pieces = ["rust-tool"]
+paths = []
+
+[[usecase]]
+id = "npm-cli"
+when = "You build a Node command line tool."
+pieces = ["npm-cli"]
+paths = []
+
+[[usecase]]
+id = "ts-lib"
+when = "You build a TypeScript library."
+pieces = ["ts-lib"]
+paths = []
+
+[[usecase]]
+id = "preact-app"
+when = "You build a Preact app."
+pieces = ["preact-app"]
+paths = []
+
+[[usecase]]
+id = "astro-site"
+when = "You build an Astro site."
+pieces = ["astro-site"]
+paths = ["**/astro.config.*", "**/*.astro"]
+
+[[usecase]]
+id = "expo-app"
+when = "You build an Expo app."
+pieces = ["expo-app"]
+paths = []
+
+[[usecase]]
+id = "tauri-app"
+when = "You build a Tauri app."
+pieces = ["tauri-app"]
+paths = []
+
+[[usecase]]
+id = "postgres"
+when = "You use PostgreSQL."
+pieces = ["postgres"]
+paths = []
+
+[[usecase]]
+id = "sqlite"
+when = "You use SQLite or D1."
+pieces = ["sqlite"]
+paths = []
+
+[[usecase]]
+id = "fly"
+when = "You deploy to Fly.io."
+pieces = ["fly"]
+paths = ["**/fly.toml"]
