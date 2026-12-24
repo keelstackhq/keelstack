@@ -280,6 +280,26 @@ impl fmt::Display for HttpError {
 
 impl std::error::Error for HttpError {}
 
+impl HttpError {
+    /// Whether the write this error ends may have taken effect all the same: a transport error, a
+    /// 2xx with an unreadable body, or any status that is not a 4xx. A 4xx is a definite refusal.
+    /// A failed read writes nothing.
+    pub fn is_ambiguous(&self) -> bool {
+        match self {
+            HttpError::Transport { method, .. } | HttpError::InvalidJson { method, .. } => {
+                *method != "GET"
+            }
+            HttpError::Rejected { status, .. } => !(400..500).contains(status),
+            HttpError::Unauthorized { .. }
+            | HttpError::Status { .. }
+            | HttpError::PageLimit { .. }
+            | HttpError::BadPage { .. }
+            | HttpError::BadLink { .. }
+            | HttpError::Refused { .. } => false,
+        }
+    }
+}
+
 impl From<HttpError> for HoistError {
     fn from(err: HttpError) -> Self {
         HoistError::Network(err.to_string())

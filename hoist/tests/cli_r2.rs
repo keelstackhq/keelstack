@@ -508,11 +508,19 @@ fn fly_stub(dir: &Path, exit: i32) -> std::path::PathBuf {
     let script = format!(
         "#!/bin/sh\n\
          if [ \"$1\" = version ]; then echo 'fly v0.0.0'; exit 0; fi\n\
-         echo \"$@\" > '{d}/fly.argv'\n\
-         cat > '{d}/fly.stdin'\n\
+         echo \"$@\" >> '{d}/fly.argv'\n\
+         if [ \"$2\" = import ]; then cat > '{d}/fly.stdin'; fi\n\
          exit {exit}\n",
         d = dir.display()
     );
+    write_script(&path, script.as_bytes(), 0o755);
+    path
+}
+
+/// A `fly` that passes the preflight's `version` probe and is gone afterwards.
+fn vanishing_fly(dir: &Path) -> std::path::PathBuf {
+    let path = dir.join("fly");
+    let script = format!("#!/bin/sh\nrm '{}'\n", path.display());
     write_script(&path, script.as_bytes(), 0o755);
     path
 }
@@ -612,17 +620,20 @@ fn fly_sink_gets_the_lines_on_stdin_not_argv() {
     assert_eq!(item(&report, "r2_token")["action"], "ok");
     assert_full_writes(&api);
     let argv = std::fs::read_to_string(tools.path().join("fly.argv")).unwrap();
-    assert_eq!(argv.trim(), "secrets import -a my-app");
+    assert_eq!(
+        argv,
+        "secrets import --stage -a my-app\nsecrets deploy -a my-app\n"
+    );
     assert!(!argv.contains(&secret_key_hex()) && !argv.contains(MINTED));
     let stdin = std::fs::read_to_string(tools.path().join("fly.stdin")).unwrap();
     assert_credentials(&lines_of(&stdin));
 }
 
 #[test]
-fn a_failed_fly_delivery_revokes_the_token_and_exits_1() {
+fn a_fly_that_cannot_start_revokes_the_token_and_exits_1() {
     let dir = repo(R2_TOML);
     let tools = tempfile::tempdir().unwrap();
-    let fly = fly_stub(tools.path(), 1);
+    let fly = vanishing_fly(tools.path());
     let api = fresh().start();
     let mut c = cmd(&api, dir.path());
     c.env("HOIST_FLY", &fly);
@@ -664,7 +675,7 @@ fn fly_sinks_run_in_the_repo_dir_not_the_process_cwd() {
     let tools = tempfile::tempdir().unwrap();
     let fly = fly_stub(tools.path(), 0);
     // The stub records its working directory on `secrets import` (the `version` probe exits
-    // first), so patch the script to log `pwd` for both calls.
+    // first), so patch the script to log `pwd` for every call.
     let script = std::fs::read_to_string(&fly).unwrap().replacen(
         "if [ \"$1\" = version ]",
         &format!(
@@ -694,7 +705,7 @@ fn fly_sinks_run_in_the_repo_dir_not_the_process_cwd() {
     let want = dir.path().canonicalize().unwrap();
     let seen = std::fs::read_to_string(tools.path().join("fly.pwd")).unwrap();
     let lines: Vec<&str> = seen.lines().collect();
-    assert_eq!(lines.len(), 2, "{seen}");
+    assert_eq!(lines.len(), 3, "{seen}");
     for l in lines {
         assert_eq!(Path::new(l).canonicalize().unwrap(), want, "{seen}");
     }
@@ -704,7 +715,7 @@ fn fly_sinks_run_in_the_repo_dir_not_the_process_cwd() {
 fn a_failed_delivery_with_a_failed_revoke_leaves_a_human_step() {
     let dir = repo(R2_TOML);
     let tools = tempfile::tempdir().unwrap();
-    let fly = fly_stub(tools.path(), 1);
+    let fly = vanishing_fly(tools.path());
     let mut routes = fresh();
     routes.0.retain(|(k, _, _)| k != REVOKE);
     let api = routes.on(REVOKE, 500, FORBIDDEN).start();
@@ -882,4 +893,118 @@ fn auth_check_of_an_r2_only_repo_probes_buckets_and_tokens() {
     assert_eq!(by_key("cloudflare:r2:read")["action"], "ok");
     assert_eq!(by_key("cloudflare:tokens:read")["action"], "ok");
     api.assert_only_get();
+}
+
+// ---- apply: a delivery that may have landed never revokes the token ----
+
+const R2_NAMES: [&str; 4] = [
+    "R2_ACCESS_KEY_ID",
+    "R2_SECRET_ACCESS_KEY",
+    "R2_BUCKET",
+    "R2_ENDPOINT",
+];
+
+/// `apply --secrets-to <sink>` exiting 1: the writes and the report.
+fn failed_delivery(routes: Routes, sink: &str, fly: Option<&Path>) -> (Vec<String>, Value) {
+    let dir = repo(R2_TOML);
+    let api = routes.start();
+    let mut c = cmd(&api, dir.path());
+    c.env("GITHUB_TOKEN", "gh-test-token");
+    if let Some(fly) = fly {
+        c.env("HOIST_FLY", fly);
+    }
+    let args = [
+        "apply",
+        "--yes",
+        "--area",
+        "cloudflare",
+        "--secrets-to",
+        sink,
+        "--json",
+    ];
+    let out = run(&mut c, &args, 1);
+    assert_no_leak(&out);
+    assert!(!out.stdout.contains("new-id"), "{}", out.stdout);
+    (writes(&api), json(&out))
+}
+
+/// `gh-env:backups` with the PUT of secret number `at` answering `status`.
+fn gh_env_routes(at: usize, status: u16) -> Routes {
+    let sk = SecretKey::generate(&mut OsRng);
+    let key = format!(
+        r#"{{"key_id":"kid-1","key":"{}"}}"#,
+        STANDARD.encode(sk.public_key().as_bytes())
+    );
+    let env = "/repos/acme/x/environments/backups";
+    let mut routes = fresh()
+        .on(&format!("GET {env}"), 200, r#"{"name":"backups"}"#)
+        .on(&format!("GET {env}/secrets/public-key"), 200, &key);
+    for (n, name) in R2_NAMES.iter().enumerate() {
+        let s = if n == at { status } else { 201 };
+        routes = routes.on(&format!("PUT {env}/secrets/{name}"), s, "{}");
+    }
+    routes
+}
+
+fn kept_step(report: &Value) -> String {
+    report["human_steps"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["id"] == "cloudflare:r2-token-kept")
+        .unwrap_or_else(|| panic!("no kept step in {report}"))["title"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+#[test]
+fn an_unanswered_first_env_secret_keeps_the_token() {
+    for status in [500, 0] {
+        let (w, report) = failed_delivery(gh_env_routes(0, status), "gh-env:backups", None);
+        assert!(!w.contains(&REVOKE.to_string()), "{w:?}");
+        let title = kept_step(&report);
+        assert!(title.contains("may be stored in"), "{title}");
+        assert!(title.contains("hoist:acme/x:r2:app-backups"), "{title}");
+        assert!(
+            title.contains("hoist apply --secrets-to gh-env:backups"),
+            "{title}"
+        );
+    }
+}
+
+#[test]
+fn a_refused_first_env_secret_revokes_the_token() {
+    let (w, _) = failed_delivery(gh_env_routes(0, 422), "gh-env:backups", None);
+    assert_eq!(w.last().map(String::as_str), Some(REVOKE), "{w:?}");
+}
+
+#[test]
+fn a_refused_second_env_secret_keeps_the_token() {
+    let (w, report) = failed_delivery(gh_env_routes(1, 422), "gh-env:backups", None);
+    assert!(!w.contains(&REVOKE.to_string()), "{w:?}");
+    let title = kept_step(&report);
+    assert!(title.contains("R2_ACCESS_KEY_ID"), "{title}");
+}
+
+#[test]
+fn a_failed_fly_import_keeps_the_token() {
+    let tools = tempfile::tempdir().unwrap();
+    let fly = fly_stub(tools.path(), 1);
+    let (w, report) = failed_delivery(fresh(), "fly:my-app", Some(&fly));
+    assert_eq!(w, [POST_BUCKET, PUT_LIFECYCLE, POST_TOKEN]);
+    assert!(kept_step(&report).contains("may be stored in"));
+}
+
+#[test]
+fn a_failed_fly_deploy_keeps_the_token_and_names_the_deploy() {
+    let tools = tempfile::tempdir().unwrap();
+    let fly = tools.path().join("fly");
+    let script = "#!/bin/sh\ncase \"$2\" in import) cat > /dev/null;; deploy) exit 1;; esac\n";
+    write_script(&fly, script.as_bytes(), 0o755);
+    let (w, report) = failed_delivery(fresh(), "fly:my-app", Some(&fly));
+    assert_eq!(w, [POST_BUCKET, PUT_LIFECYCLE, POST_TOKEN]);
+    let title = kept_step(&report);
+    assert!(title.contains("fly secrets deploy -a my-app"), "{title}");
+    assert!(!title.contains("delete the token"), "{title}");
 }

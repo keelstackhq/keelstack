@@ -146,7 +146,7 @@ pub fn mint_scoped(
     }
     let written = match http.send_json(Method::Post, "/user/tokens", Some(&body)) {
         Ok(w) => w,
-        Err(e @ HttpError::Transport { .. }) => {
+        Err(e) if e.is_ambiguous() => {
             let next = scope.next;
             return Err(HoistError::Network(format!(
                 "{e}. A token named `{name}` may have been created; {next}, or revoke it in the \
@@ -191,8 +191,8 @@ pub fn revoke_token(http: &Http, id: &str) -> Result<(), HoistError> {
     }
 }
 
-/// Mint, seal into `CLOUDFLARE_API_TOKEN`, then revoke the replaced tokens. A failed seal
-/// revokes the new token first. `groups`: permission group ids resolved in apply's preflight,
+/// Mint, seal into `CLOUDFLARE_API_TOKEN`, then revoke the replaced tokens. A refused seal
+/// revokes the new token first; one that may have stored it revokes nothing. `groups`: permission group ids resolved in apply's preflight,
 /// else resolved here.
 fn deploy_token(
     cf: &Http,
@@ -206,17 +206,18 @@ fn deploy_token(
         Some(groups) => mint_with_groups(cf, d, name, groups, false)?,
         None => mint_deploy_token(cf, d, name)?,
     };
-    if let Err((err, written)) = put_home_partial(gh, d, API_TOKEN_SECRET, &value) {
-        if !written.is_empty() {
-            // Some environments hold the new token now: keep it, and the old ones too.
+    if let Err(err) = put_home_partial(gh, d, API_TOKEN_SECRET, &value) {
+        if err.may_be_stored() {
+            // Something holds the new token now, or may: keep it, and the old ones too.
             return Err(HoistError::Network(format!(
-                "{err}. The new deploy token {id} is sealed into environment(s) {} but not the \
-                 rest; run `hoist apply` again to finish (no token was revoked)",
-                written.join(", ")
+                "{err}. The new deploy token {id} {}; no token was revoked: run `hoist secrets \
+                 rotate` to finish (it stores a fresh token everywhere, then revokes {id} and \
+                 the older ones)",
+                err.whereabouts()
             )));
         }
         return Err(match revoke_token(cf, &id) {
-            Ok(()) => err,
+            Ok(()) => err.into(),
             Err(_) => HoistError::Network(format!(
                 "{err}. The new Cloudflare token {id} ({name}) could not be revoked; revoke it \
                  by hand in the Cloudflare dashboard (My Profile, API Tokens)"

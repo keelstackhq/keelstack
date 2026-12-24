@@ -500,7 +500,8 @@ fn deploy_keys_policy_step(d: &Desired) -> HumanStep {
 /// `tags_bypass = "deploy_key"`: a new ed25519 key (in memory only), added as the write
 /// deploy key `hoist: release tags`, its private key sealed into secret `RELEASE_TAG_KEY` of
 /// environment `env`. The environment's public key is read first, so a missing environment
-/// writes nothing; a failed seal deletes the key just added (by the id the POST returned).
+/// writes nothing; a refused seal deletes the key just added (by the id the POST returned), one
+/// that may have stored the private key keeps it.
 fn write_tag_key(
     http: &Http,
     d: &Desired,
@@ -589,6 +590,29 @@ fn write_tag_key(
         }
         return Ok(None);
     };
+    if err.may_be_stored() {
+        let new = id.map_or("(id unknown)".to_string(), |id| id.to_string());
+        let old = replace
+            .iter()
+            .filter(|o| Some(**o) != id)
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        // With an older key of the same title hoist cannot tell which one the secret holds.
+        let next = if old.is_empty() {
+            "run `hoist apply` again: it re-keys if the secret is missing".to_string()
+        } else {
+            format!(
+                "look for secret {TAG_KEY_SECRET} in environment `{env}`: if it is there, delete \
+                 the old deploy key {old}, else delete deploy key {new} (Settings → Deploy \
+                 keys); then run `hoist apply` again"
+            )
+        };
+        return Err(HoistError::Network(format!(
+            "sealing {TAG_KEY_SECRET} into environment `{env}` failed: {err}; its value may be \
+             stored, so the new deploy key {new} is kept; {next}"
+        )));
+    }
     // A key whose private half is lost is useless (and drift): take it back.
     let undone = match id {
         Some(id) => http

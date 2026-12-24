@@ -1,17 +1,17 @@
 //! Delivery of the R2 token's credentials (spec §6.2): `--secrets-to gh-env:<env>`,
 //! `--secrets-to fly:<app>` or `--emit-secrets`. The credentials are four `NAME=value` lines;
 //! they go to one sink and nowhere else (never a file, argv, log or report). If delivery fails
-//! after the mint, the new token is revoked.
+//! after the mint, the new token is revoked, unless the sink may hold some of them.
 
 use crate::auth::Secret;
 use crate::cloudflare_write::revoke_token;
 use crate::desired::Desired;
 use crate::error::HoistError;
-use crate::fly::{fly_command, valid_app};
+use crate::fly::{fly_command, store_secrets, valid_app};
 use crate::http::{Fetched, Http, seg};
 use crate::r2::{self, R2Change};
 use crate::report::HumanStep;
-use crate::seal::put_env_secret;
+use crate::seal::{Outcome, StoreError, put_env_secret};
 use std::cell::RefCell;
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -160,6 +160,7 @@ impl R2Run<'_> {
                 drop(value);
                 match self.deliver(d, &creds) {
                     Ok(()) => Ok(()),
+                    Err(err) if err.may_be_stored() => Err(self.kept(name, &err)),
                     Err(err) => Err(match revoke_token(cf, &id) {
                         Ok(()) => HoistError::Network(format!(
                             "{err}. The new token {name} was revoked; apply again once the \
@@ -186,67 +187,69 @@ impl R2Run<'_> {
         }
     }
 
-    fn deliver(&self, d: &Desired, creds: &[(&'static str, Secret)]) -> Result<(), HoistError> {
+    /// The sink holds the new credentials, or may: the token stays, and a human step says how to
+    /// finish. The token is named, never its id (that is the access key id).
+    fn kept(&self, name: &str, err: &StoreError) -> HoistError {
+        let next = match (err.outcome, self.sink.as_ref()) {
+            (Outcome::Staged, Some(Sink::Fly(app))) => format!(
+                "the credentials of the new token {name} are stored: run `fly secrets deploy -a \
+                 {app}` so the machines use them"
+            ),
+            (_, sink) => {
+                let flag = match sink {
+                    Some(Sink::Fly(app)) => format!("--secrets-to fly:{app}"),
+                    Some(Sink::GhEnv(env)) => format!("--secrets-to gh-env:{env}"),
+                    Some(Sink::Emit) | None => "--emit-secrets".into(),
+                };
+                format!(
+                    "the new token {name} {}: check the destination; if a value is missing, \
+                     delete the token with that name in the Cloudflare dashboard (My Profile, API \
+                     Tokens) and run `hoist apply {flag}` again, which mints a new one (while the \
+                     token exists, apply delivers nothing)",
+                    err.whereabouts()
+                )
+            }
+        };
+        self.left_over.borrow_mut().push(HumanStep {
+            id: "cloudflare:r2-token-kept".into(),
+            title: next.clone(),
+            url: "https://dash.cloudflare.com/profile/api-tokens".into(),
+            status: "pending".into(),
+        });
+        HoistError::Network(format!("{err}. The new token was not revoked: {next}"))
+    }
+
+    fn deliver(&self, d: &Desired, creds: &[(&'static str, Secret)]) -> Result<(), StoreError> {
         match self.sink.as_ref().expect("checked before the mint") {
             Sink::Emit => {
                 let mut out = std::io::stdout().lock();
-                for (name, value) in creds {
-                    writeln!(out, "{name}={}", value.expose())
-                        .map_err(|e| HoistError::Io(format!("cannot write to stdout: {e}")))?;
+                // Once a line went out, the reader may have stored it.
+                let failed = |e: std::io::Error, sent: bool| {
+                    let why = HoistError::Io(format!("cannot write to stdout: {e}"));
+                    StoreError::one(why, sent, "what reads stdout")
+                };
+                for (n, (name, value)) in creds.iter().enumerate() {
+                    writeln!(out, "{name}={}", value.expose()).map_err(|e| failed(e, n > 0))?;
                 }
-                out.flush()
-                    .map_err(|e| HoistError::Io(format!("cannot write to stdout: {e}")))
+                out.flush().map_err(|e| failed(e, true))
             }
             Sink::Fly(app) => {
-                let mut child = fly_command(&["secrets", "import", "-a", app], &self.dir)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::null())
-                    .spawn()
-                    .map_err(|e| {
-                        HoistError::Io(format!("could not run `fly secrets import`: {e}"))
-                    })?;
-                let mut stdin = child.stdin.take().expect("piped stdin");
-                let mut sent = Ok(());
-                for (name, value) in creds {
-                    sent = writeln!(stdin, "{name}={}", value.expose());
-                    if sent.is_err() {
-                        break;
-                    }
-                }
-                drop(stdin);
-                let status = child.wait().map_err(|e| {
-                    HoistError::Io(format!("`fly secrets import` did not finish: {e}"))
-                })?;
-                match (sent, status.success()) {
-                    (Ok(()), true) => Ok(()),
-                    (_, false) => Err(HoistError::Io(format!(
-                        "`fly secrets import -a {app}` failed ({status})"
-                    ))),
-                    (Err(e), true) => Err(HoistError::Io(format!(
-                        "cannot send the credentials to `fly secrets import`: {e}"
-                    ))),
-                }
+                let pairs: Vec<(&str, &Secret)> = creds.iter().map(|(n, v)| (*n, v)).collect();
+                store_secrets(app, &self.dir, &pairs)
             }
             Sink::GhEnv(env) => {
                 let gh = self.gh.ok_or_else(|| {
-                    HoistError::Usage("--secrets-to gh-env needs a GitHub client".into())
+                    let why = "--secrets-to gh-env needs a GitHub client";
+                    StoreError::one(HoistError::Usage(why.into()), false, env)
                 })?;
-                let mut written: Vec<&str> = Vec::new();
+                let mut written: Vec<String> = Vec::new();
                 for (name, value) in creds {
-                    put_env_secret(gh, (&d.repo.owner, &d.repo.name), env, name, value).map_err(
-                        |e| {
-                            let done = match written.is_empty() {
-                                true => String::new(),
-                                false => format!(
-                                    " (already written to environment `{env}`: {})",
-                                    written.join(", ")
-                                ),
-                            };
-                            HoistError::Network(format!("{e}{done}"))
-                        },
-                    )?;
-                    written.push(name);
+                    let at = (d.repo.owner.as_str(), d.repo.name.as_str());
+                    if let Err(e) = put_env_secret(gh, at, env, name, value) {
+                        let failed = format!("{name} (environment `{env}`)");
+                        return Err(StoreError { failed, ..e }.after(written));
+                    }
+                    written.push(format!("{name} (environment `{env}`)"));
                 }
                 Ok(())
             }

@@ -44,6 +44,8 @@ impl FakeApi {
     /// Routes are `("GET /path[?query]", status, fixture file under tests/fixtures/api/,
     /// headers)`. A route key with a query matches it exactly; one without ignores the query.
     /// A fixture value starting with `{` or `[` is used as the JSON body itself. An exact match wins. Several routes with one key answer in order; the last repeats.
+    /// Status 0 answers with bytes that are not HTTP: the client sees a transport error, as when
+    /// the connection drops or times out after the request was sent.
     /// `{base}` in a header value becomes the server URL. Unmatched requests get a JSON 404.
     pub fn start(routes: &[RouteSpec]) -> FakeApi {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/api");
@@ -162,6 +164,12 @@ fn serve(
                 let hit = hits.entry(key).or_insert(0);
                 let route = matching[(*hit).min(matching.len() - 1)];
                 *hit += 1;
+                if route.status == 0 {
+                    use std::io::Write;
+                    let mut raw = request.into_writer();
+                    let _ = raw.write_all(b"gone\r\n\r\n").and_then(|()| raw.flush());
+                    continue;
+                }
                 let mut response = tiny_http::Response::from_data(route.body.clone())
                     .with_status_code(route.status);
                 response.add_header(header("Content-Type", "application/json"));

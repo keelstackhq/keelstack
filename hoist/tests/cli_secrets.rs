@@ -438,7 +438,7 @@ fn verify_failure_revokes_new_token() {
 fn put_failure_revokes_new_token() {
     let dir = fixture_repo("site", SITE);
     let (_, key_json) = keypair();
-    let api = rotate_api(&key_json, &[(PUT_CF, 500, "empty.json")], &[]);
+    let api = rotate_api(&key_json, &[(PUT_CF, 422, "empty.json")], &[]);
     let (report, _) = rotate(&api, dir.path(), &["secrets", "rotate", "--json"], 1);
     let reason = item(&report, "secret", "CLOUDFLARE_API_TOKEN")["reason"]
         .as_str()
@@ -796,4 +796,21 @@ fn a_missing_from_file_exits_3_naming_the_path() {
     .code(3)
     .stderr(predicates::str::contains("nope.pem"));
     assert!(writes(&api).is_empty());
+}
+
+#[test]
+fn an_unanswered_seal_keeps_both_tokens_and_names_the_rerun() {
+    let dir = fixture_repo("site", SITE);
+    let (_, key_json) = keypair();
+    for status in [500, 0] {
+        let api = rotate_api(&key_json, &[(PUT_CF, status, "{}")], &[]);
+        let (report, _) = rotate(&api, dir.path(), &["secrets", "rotate", "--json"], 1);
+        let w = writes(&api);
+        assert!(!w.iter().any(|x| x.starts_with("DELETE")), "{w:?}");
+        let step = &report["human_steps"][0];
+        assert_eq!(step["id"], "partial:CLOUDFLARE_API_TOKEN");
+        let title = step["title"].as_str().unwrap();
+        assert!(title.contains("new-id may be stored in"), "{title}");
+        assert!(title.contains("`hoist secrets rotate`"), "{title}");
+    }
 }

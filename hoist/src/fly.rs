@@ -1,9 +1,13 @@
-//! Running `fly` (the Fly.io CLI) for hoist: shared by the DNS address lookup and the R2
-//! credential sink.
+//! Running `fly` (the Fly.io CLI) for hoist: shared by the DNS address lookup, the R2
+//! credential sink and the credential rotation.
 
+use crate::auth::Secret;
+use crate::error::HoistError;
+use crate::seal::{Outcome, StoreError};
 use std::ffi::OsString;
+use std::io::Write;
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
 
 /// A Fly app name: letters, digits, `.`, `_` and `-`, starting with a letter or digit (so it
 /// can never be read as a flag).
@@ -92,6 +96,77 @@ pub const PASSED: [&str; 27] = [
     "windir",
     "ProgramData",
 ];
+
+/// Store `pairs` as secrets of `app` and make its machines use them: `fly secrets import
+/// --stage` (values on stdin, never argv), then `fly secrets deploy`. Two steps, so a failed
+/// deploy is never taken for a value that was not stored.
+pub fn store_secrets(app: &str, dir: &Path, pairs: &[(&str, &Secret)]) -> Result<(), StoreError> {
+    let place = format!("Fly app {app}");
+    let failed =
+        |why: String, ambiguous: bool| StoreError::one(HoistError::Io(why), ambiguous, &place);
+    let mut child = fly_command(&["secrets", "import", "--stage", "-a", app], dir)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| failed(format!("could not run `fly secrets import`: {e}"), false))?;
+    // From here on fly may have stored the values, whatever it answers.
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    let sent = pairs
+        .iter()
+        .try_for_each(|(name, value)| writeln!(stdin, "{name}={}", value.expose()));
+    drop(stdin);
+    let status = child
+        .wait()
+        .map_err(|e| failed(format!("`fly secrets import` did not finish: {e}"), true))?;
+    if !status.success() {
+        let why = format!("`fly secrets import --stage -a {app}` failed ({status})");
+        return Err(failed(why, true));
+    }
+    if let Err(e) = sent {
+        let why = format!("cannot send the values to `fly secrets import`: {e}");
+        return Err(failed(why, true));
+    }
+    deploy_secrets(app, dir).map_err(|why| StoreError {
+        outcome: Outcome::Staged,
+        unclear: false,
+        ..failed(
+            format!(
+                "the value is stored in Fly app {app}, but {why}; its machines may still run the \
+                 old value"
+            ),
+            false,
+        )
+    })
+}
+
+fn deploy_secrets(app: &str, dir: &Path) -> Result<(), String> {
+    let cmd = format!("`fly secrets deploy -a {app}`");
+    let out = fly_command(&["secrets", "deploy", "-a", app], dir)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .output()
+        .map_err(|e| format!("could not run {cmd}: {e}"))?;
+    // An app that was never deployed has nothing to update: its first deploy takes the staged
+    // secrets. `fly` says the same when it only finds machines it does not manage, and those
+    // still run the old value, so the machine list decides.
+    let none = String::from_utf8_lossy(&out.stderr).contains("no machines available to deploy");
+    if out.status.success() || (none && has_no_machines(app, dir)) {
+        return Ok(());
+    }
+    Err(format!("{cmd} failed ({})", out.status))
+}
+
+fn has_no_machines(app: &str, dir: &Path) -> bool {
+    fly_command(&["machine", "list", "-a", app, "--json"], dir)
+        .stdin(Stdio::null())
+        .stderr(Stdio::null())
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| serde_json::from_slice::<serde_json::Value>(&o.stdout).ok())
+        .is_some_and(|v| v.is_null() || v.as_array().is_some_and(Vec::is_empty))
+}
 
 #[cfg(test)]
 mod tests {

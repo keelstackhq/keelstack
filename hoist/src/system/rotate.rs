@@ -4,7 +4,8 @@
 //! `auto` (Cloudflare API tokens, Fly deploy tokens) is dual-phase: create the new token, test
 //! it, write it to every storage, and only then revoke the old one. Every check that can fail
 //! cheaply runs before the first write and exits 3; after it, failures are report items with
-//! exit 1 and the old token is never revoked unless the new value is stored everywhere.
+//! exit 1 and the old token is never revoked unless the new value is stored everywhere. The new
+//! token is revoked only when no storage can hold it.
 //! A token value lives only in a `Secret`: never argv, stdout, stderr, JSON or a log.
 
 use super::stamp::set_keys;
@@ -15,14 +16,13 @@ use super::{
 };
 use crate::auth::{Secret, cloudflare_token, fly_token, github_token};
 use crate::error::HoistError;
-use crate::fly::{fly_command, valid_app};
+use crate::fly::{fly_command, store_secrets, valid_app};
 use crate::http::{Fetched, Http, HttpError, Method, Service, seg};
 use crate::report::{Action, HumanStep, Item, Report};
-use crate::seal::{put_env_secret, put_repo_secret};
+use crate::seal::{Outcome, StoreError, put_env_secret, put_repo_secret};
 use crate::timeutil::{civil_from_days, format_rfc3339, now_secs};
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
-use std::io::Write;
 use std::path::Path;
 use std::process::Stdio;
 
@@ -438,35 +438,37 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
     }
     // Set it everywhere.
     let mut written: Vec<String> = Vec::new();
-    for s in &c.storage {
+    for (n, s) in c.storage.iter().enumerate() {
         if let Err(why) = set_storage(ctx, gh.as_ref(), s, &new.value) {
-            let rest: Vec<String> = c
-                .storage
-                .iter()
-                .map(Storage::label)
-                .filter(|l| !written.contains(l))
-                .collect();
-            if written.is_empty() {
+            if written.is_empty() && !why.may_be_stored() {
                 let note = prov.revoke_new(ctx, &new, &mut out);
                 return Ok(out.fail(&format!(
                     "writing {}: {why}; nothing was written, the old token is untouched{note}",
                     s.label()
                 )));
             }
-            let note = partial(
-                ctx,
-                &mut out,
-                &new,
-                &pending,
-                pin.as_deref(),
-                (&written, &rest),
-            );
+            // Something holds the new value, or may: keep both tokens.
+            let mut place = Vec::new();
+            let mut rest: Vec<String> = c.storage[n + 1..].iter().map(Storage::label).collect();
+            match why.outcome {
+                Outcome::Refused => rest.insert(0, s.label()),
+                Outcome::Staged => written.push(s.label()),
+                Outcome::Ambiguous | Outcome::Partial => {
+                    place.push(format!("may be stored in {}", s.label()));
+                }
+            }
+            if !written.is_empty() {
+                place.insert(0, format!("is stored in {}", written.join(", ")));
+            }
+            if !rest.is_empty() {
+                place.push(format!("is not in {}", rest.join(", ")));
+            }
+            let place = place.join("; ");
+            let note = partial(ctx, &mut out, &new, &pending, pin.as_deref(), &place);
             return Ok(out.fail(&format!(
-                "writing {}: {why}; the new value is stored in {} but not in {}; both tokens \
-                 are kept (new token {}){note}",
+                "writing {}: {why}; the new value {place}; both tokens are kept (new token \
+                 {}){note}",
                 s.label(),
-                written.join(", "),
-                rest.join(", "),
                 new.id.as_deref().unwrap_or("id unknown"),
             )));
         }
@@ -639,9 +641,9 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
     Ok(out.r)
 }
 
-/// A partial set: the new token stays live in `written`. Record its id in
-/// `rotation.pending_ref` (so the next rotation revokes it instead of leaving it behind) and add
-/// a human step naming it and the storages; the returned note says what happened to the record.
+/// The new token is stored, or may be, in some storages (`place` says where): it stays
+/// live. Record its id in `rotation.pending_ref` (so the next rotation revokes it instead of
+/// leaving it behind) and add a human step naming it and the storages; the returned note says what happened to the record.
 /// `pin` (`token id OLD`) replaces a name `provider_ref`, which the new token now shares.
 fn partial(
     ctx: &Ctx,
@@ -649,7 +651,7 @@ fn partial(
     new: &New,
     pending: &[String],
     pin: Option<&str>,
-    (written, rest): (&[String], &[String]),
+    place: &str,
 ) -> String {
     let c = ctx.cred;
     let rerun = format!("hoist secrets rotate {}", c.id);
@@ -707,9 +709,7 @@ fn partial(
     out.r.human_steps.push(HumanStep {
         id: format!("partial:{}", c.id),
         title: format!(
-            "{who} is stored in {} but not in {}: fix those storages, then run `{rerun}`",
-            written.join(", "),
-            rest.join(", ")
+            "{who} {place}: fix those storages, then run `{rerun}` (it stores a fresh token)"
         ),
         url: String::new(),
         status: "pending".into(),
@@ -766,39 +766,29 @@ fn set_pending(text: &str, file: &str, id: &str, ids: Option<&str>) -> Result<St
 }
 
 /// Write `value` into one storage. The value goes to GitHub sealed, to Fly over stdin.
-fn set_storage(ctx: &Ctx, gh: Option<&Http>, s: &Storage, value: &Secret) -> Result<(), String> {
+fn set_storage(
+    ctx: &Ctx,
+    gh: Option<&Http>,
+    s: &Storage,
+    value: &Secret,
+) -> Result<(), StoreError> {
+    let unsent = |e: HoistError| StoreError::one(e, false, &s.label());
+    let client = || gh.ok_or_else(|| unsent(usage("no GitHub client")));
     match s.kind {
         StorageKind::GhSecret => {
-            let (o, n) = repo_of(s).map_err(|e| e.to_string())?;
-            let gh = gh.ok_or("no GitHub client")?;
-            put_repo_secret(gh, (o, n), &s.key, value).map_err(|e| e.to_string())
+            let at = repo_of(s).map_err(unsent)?;
+            put_repo_secret(client()?, at, &s.key, value)
         }
         StorageKind::GhEnvSecret => {
-            let (o, n) = repo_of(s).map_err(|e| e.to_string())?;
+            let at = repo_of(s).map_err(unsent)?;
             let env = s.env.as_deref().unwrap_or_default();
-            let gh = gh.ok_or("no GitHub client")?;
-            put_env_secret(gh, (o, n), env, &s.key, value).map_err(|e| e.to_string())
+            put_env_secret(client()?, at, env, &s.key, value)
         }
         StorageKind::FlySecret => {
             let app = s.app.as_deref().unwrap_or_default();
-            let mut child = fly_command(&["secrets", "import", "-a", app], ctx.dir)
-                .stdin(Stdio::piped())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn()
-                .map_err(|e| format!("could not run `fly secrets import`: {e}"))?;
-            let mut stdin = child.stdin.take().expect("piped stdin");
-            let sent = writeln!(stdin, "{}={}", s.key, value.expose());
-            drop(stdin);
-            let status = child
-                .wait()
-                .map_err(|e| format!("`fly secrets import`: {e}"))?;
-            if sent.is_err() || !status.success() {
-                return Err(format!("`fly secrets import` failed ({status})"));
-            }
-            Ok(())
+            store_secrets(app, ctx.dir, &[(s.key.as_str(), value)])
         }
-        _ => Err("this storage cannot be written by hoist".into()),
+        _ => Err(unsent(usage("this storage cannot be written by hoist"))),
     }
 }
 
@@ -988,9 +978,15 @@ impl Prov {
                         body[key] = v.clone();
                     }
                 }
-                let written = http
-                    .send_json(Method::Post, base, Some(&body))
-                    .map_err(|e| e.to_string())?;
+                let written =
+                    http.send_json(Method::Post, base, Some(&body))
+                        .map_err(|e| match e.is_ambiguous() {
+                            true => format!(
+                                "{e}. A second token named `{name}` may have been created, unused: \
+                             delete the newer one in the dashboard"
+                            ),
+                            false => e.to_string(),
+                        })?;
                 let mut resp = written.body.unwrap_or(Value::Null);
                 let id = resp
                     .pointer("/result/id")

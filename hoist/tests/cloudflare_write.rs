@@ -547,3 +547,34 @@ fn deploy_token_without_github_client_is_usage_before_any_request() {
     assert!(matches!(e, hoist::HoistError::Usage(_)), "{e}");
     assert!(cf.requests().is_empty());
 }
+
+#[test]
+fn an_unanswered_secret_write_keeps_the_new_token() {
+    for status in [500, 503, 0] {
+        let (_dir, d) = desired();
+        let (_sk, key_json) = keypair();
+        let cf = cf_api(&[("DELETE /user/tokens/new-id", 200, OK, &[])]);
+        let gh = FakeApi::start(&[
+            (KEY_PATH, 200, &key_json, &[]),
+            (PUT_PATH, status, "{}", &[]),
+        ]);
+        let e = execute_cloudflare(&http(&cf), Some(&gh_http(&gh)), &d, &deploy(&["old-1"]))
+            .unwrap_err()
+            .to_string();
+        assert!(cf.requests().iter().all(|r| r.method != "DELETE"), "{e}");
+        assert!(
+            e.contains("new-id may be stored in") && e.contains("hoist secrets rotate"),
+            "{e}"
+        );
+        assert!(!e.contains(MINTED));
+    }
+}
+
+#[test]
+fn an_unreachable_public_key_means_nothing_was_stored() {
+    let (_dir, d) = desired();
+    let cf = cf_api(&[("DELETE /user/tokens/new-id", 200, OK, &[])]);
+    let gh = FakeApi::start(&[(KEY_PATH, 500, "{}", &[])]);
+    execute_cloudflare(&http(&cf), Some(&gh_http(&gh)), &d, &deploy(&[])).unwrap_err();
+    assert!(cf.requests().iter().any(|r| r.method == "DELETE"));
+}

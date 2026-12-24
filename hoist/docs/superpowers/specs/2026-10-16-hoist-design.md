@@ -300,7 +300,7 @@ A fixed set of typed resources. Each has a natural key, a read, a diff, a write 
 | github | repo settings | owner/repo | PATCH repo | settings read back |
 | github | branch ruleset | name `hoist: default branch` | create/update ruleset (only this one: other rulesets, such as `hoist: secrets repo`, are never touched): target `~DEFAULT_BRANCH`, enforcement `active`, rules `deletion`, `non_fast_forward`, `required_status_checks` (and `merge_queue` when on; `merge_queue = false` writes no queue rule, and a live queue rule is then `update`), `bypass_actors` = `[]`, or with `[github] admin_bypass = true` `[{actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "pull_request"}]` (the repository admin role may merge a PR past the rules, e.g. a mainfix while `main-open` fails; it never pushes directly). An update is a read-merge-write like the tag ruleset's: `apply` `GET`s the ruleset by id and `PUT`s it with the live rules (with their parameters), conditions (includes, excludes) and bypass actors kept; hoist's parts change: enforcement `active`, target `branch`, `~DEFAULT_BRANCH` added to the includes when missing, `deletion` and `non_fast_forward` added when missing, the required checks set (a live strict policy and each kept check's pinned source stay), the merge queue rule added with hoist's settings or removed as wanted (a live one keeps its settings), and the admin role added when `admin_bypass` wants it (never under `--adopt`). hoist never removes a bypass actor; a ruleset gone (404) is created, an unreadable one (403) is a usage error and nothing is written | required check is a job name in a workflow on the default branch |
 | github | tag ruleset | name `hoist: tags` (`[github.tag_ruleset]`, §5) | create (`POST .../rulesets`) or update (`PUT .../rulesets/<id>`) a ruleset with target `tag`, enforcement `active`, `conditions.ref_name.include` = `refs/tags/<pattern>` per pattern, rules `creation`, `update`, `deletion` and `bypass_actors` = `[{actor_id: 15368, actor_type: "Integration", bypass_mode: "always"}]` (the GitHub Actions app, github-actions[bot]), or with `tags_bypass = "deploy_key"` `[{actor_id: null, actor_type: "DeployKey", bypass_mode: "always"}]` (GitHub's `DeployKey` actor takes no id and stands for every write deploy key of the repo; OpenAPI `repository-ruleset-bypass-actor`: "If `actor_type` is `DeployKey`, this should be null"). In `deploy_key` mode the Actions app is hoist's own earlier actor (told apart by `actor_type` `Integration` and `actor_id` 15368): a live one is `update` ("the GitHub Actions app is still listed") and the merge drops it; every other actor is the owner's and stays. In `actions` mode an app listed twice is `update` and the merge writes it once; read from the rulesets list hoist already reads (details by id, GET-only). hoist models only these parts: enforcement not `active`, a target other than `tag`, a wanted tag include missing, any exclude (it can unprotect a release tag), a missing `creation`/`update`/`deletion` rule, or the Actions app missing or not `always` are `update`. Owner-added includes, rules and bypass actors are no drift: the `ok` reason lists them ("owner-added, kept: tags …; rules …; bypass actors …", and "only by github-actions and the bypass actors the owner added" when there are extra actors). An update is a read-merge-write: `apply` `GET`s the ruleset by id, then `PUT`s it with the live includes, rules (with their parameters) and bypass actors kept, the missing wanted ones appended, the Actions app's mode set to `always`, `exclude` emptied and enforcement `active`; a ruleset gone (404) is created with `POST`; an unreadable one (403) is a usage error and nothing is written. Under `--adopt` an update that would clear live excludes is `drift` ("…; not written: an update would drop excludes `<x>` (--adopt never loosens)"). GitHub Free's 403 is `pending` with the human step `plan-limit:rulesets` like the default-branch ruleset (§6); no `[github.tag_ruleset]`: not managed; other rulesets are never touched | read back |
-| github | tag deploy key | title `hoist: release tags` (only `tags_bypass = "deploy_key"`) | `apply` reads the key environment's (`tags_key_environment`, else `[release] environment`) secrets public key (a 404 or 403 is a usage error, nothing written), makes an ed25519 keypair in memory (ring; OpenSSH public line `ssh-ed25519 <base64>`, unencrypted `openssh-key-v1` private key, never printed, logged or written to disk), `POST /repos/{o}/{r}/keys` `{title: "hoist: release tags", key, read_only: false}`, then seals the private key into the environment secret `RELEASE_TAG_KEY` (written before the tag ruleset); a failed seal `DELETE`s the key just added (id from the POST answer). A rejected write names GitHub's `message` plus each `errors[]` entry (resource, field, code, message; never the request body). A 422 whose message names a deploy key ("Deploy keys are disabled for this repository", an organization policy) is no failure: the human step `deploy-keys-policy` (`allow deploy keys for <o>/<r> (organization settings), then re-run keel up`, url `https://github.com/organizations/<o>/settings`) leaves the key and the `hoist: tags` ruleset write skipped and both items `pending` (exit 2), the other writes still apply; any other 422 stops the run (exit 1). Read GET-only: `GET /repos/{o}/{r}/keys` and `GET .../environments/<env>/secrets` (404: no environment, no secret). Key and secret both present: `ok` (no rotation; `drift` when `tags_key_environment` differs from the release environment and the release environment still holds a `RELEASE_TAG_KEY`, read with one more GET); neither: `create`; the key without its secret in the key environment (a lost secret, or `tags_key_environment` moved): `update`, a re-key: a new key is added and sealed into the key environment, then the old key and a leftover `RELEASE_TAG_KEY` of the `[release] environment` are deleted; only the secret, a read-only key or two keys of that title: `drift` naming the fix (delete the key and the secret, run `hoist apply` again), never a guess. Another write deploy key can bypass the tags too: `drift` naming it ("delete them or make them read-only"). A workflow's `secrets.RELEASE_TAG_KEY` is this item, not a user secret | key and secret listed |
+| github | tag deploy key | title `hoist: release tags` (only `tags_bypass = "deploy_key"`) | `apply` reads the key environment's (`tags_key_environment`, else `[release] environment`) secrets public key (a 404 or 403 is a usage error, nothing written), makes an ed25519 keypair in memory (ring; OpenSSH public line `ssh-ed25519 <base64>`, unencrypted `openssh-key-v1` private key, never printed, logged or written to disk), `POST /repos/{o}/{r}/keys` `{title: "hoist: release tags", key, read_only: false}`, then seals the private key into the environment secret `RELEASE_TAG_KEY` (written before the tag ruleset); a definitely refused seal (§8.3) `DELETE`s the key just added (id from the POST answer). A rejected write names GitHub's `message` plus each `errors[]` entry (resource, field, code, message; never the request body). A 422 whose message names a deploy key ("Deploy keys are disabled for this repository", an organization policy) is no failure: the human step `deploy-keys-policy` (`allow deploy keys for <o>/<r> (organization settings), then re-run keel up`, url `https://github.com/organizations/<o>/settings`) leaves the key and the `hoist: tags` ruleset write skipped and both items `pending` (exit 2), the other writes still apply; any other 422 stops the run (exit 1). Read GET-only: `GET /repos/{o}/{r}/keys` and `GET .../environments/<env>/secrets` (404: no environment, no secret). Key and secret both present: `ok` (no rotation; `drift` when `tags_key_environment` differs from the release environment and the release environment still holds a `RELEASE_TAG_KEY`, read with one more GET); neither: `create`; the key without its secret in the key environment (a lost secret, or `tags_key_environment` moved): `update`, a re-key: a new key is added and sealed into the key environment, then the old key and a leftover `RELEASE_TAG_KEY` of the `[release] environment` are deleted; only the secret, a read-only key or two keys of that title: `drift` naming the fix (delete the key and the secret, run `hoist apply` again), never a guess. Another write deploy key can bypass the tags too: `drift` naming it ("delete them or make them read-only"). A workflow's `secrets.RELEASE_TAG_KEY` is this item, not a user secret | key and secret listed |
 | github | Actions permissions | repo | PUT default workflow permissions | read back |
 | github | environment | name | create the environment with its deployment branch policies (default: the default branch; `[github.environments.<name>] branches`, §5; `[]` = none). An existing one is read GET-only: the list entry's `deployment_branch_policy` (absent: not judged; `null`: any branch; `protected_branches`; `custom_branch_policies`: then `GET .../environments/<name>/deployment-branch-policies`, unreadable: `unknown`). A wanted branch the environment lacks is `update` (reason names the missing and the extra live policies); `apply` POSTs the missing policies only when custom policies are already on (no PUT: reviewers stay), else, for an existing environment, first `GET`s it and PUTs it (`deployment_branch_policy` custom or `null`) with its `wait_timer`, `prevent_self_review` and `reviewers` carried back (a PUT resets what it omits; the release environment's resolved reviewers win; an unreadable existing environment is a usage error, nothing written), then POSTs; extra policies are never deleted. `[github.environments.<name>] tags = ["v*"]` (also for the `release` environment, so a tag-triggered publish job may use it) adds one policy `{"name": pattern, "type": "tag"}` per pattern (`custom_branch_policies` true, even with `branches = []`); the read side keeps each live policy's `type` (absent: branch), so a branch policy never satisfies a wanted tag and the reason says "tag `<p>`" for a missing one. The `release` environment is read for its policies only when it has `tags`: an existing one that lacks a wanted tag is `update` in the `release` area ("present, but tag `<p>` cannot deploy; would add the tag deployment policy"; `drift` under `managed = "external"`; any branch may deploy: no gap; unreadable: `unknown`); `apply` POSTs only the missing tag policies when custom policies are on (no PUT: its reviewers stay), else (protected branches, or a reviewer change too) PUTs it as above, then POSTs | read back |
 | github | secret | name | PUT sealed secret (presence only) | listed with recent `updated_at` |
@@ -502,17 +502,21 @@ Delivery. The credentials are four `NAME=value` lines: `R2_ACCESS_KEY_ID`,
 When `apply` would mint the token it needs exactly one of:
 - `--secrets-to gh-env:<env>`: seal the four into GitHub environment `<env>` as secrets (the
   environment must exist; checked in the preflight).
-- `--secrets-to fly:<app>`: run `fly secrets import -a <app>` (program: `HOIST_FLY`, default
-  `fly` on PATH) with the lines on stdin, never argv; `fly version` must run in the preflight.
+- `--secrets-to fly:<app>`: run `fly secrets import --stage -a <app>` (program: `HOIST_FLY`, default
+  `fly` on PATH) with the lines on stdin, never argv, then `fly secrets deploy -a <app>` (§17.8); `fly version` must run in the preflight.
 - `--emit-secrets`: print the lines on stdout. Only when stdout is a pipe (on non-Unix builds a file cannot be told from a pipe, so `--emit-secrets` is always refused there: use `--secrets-to`) (a FIFO: a terminal and
   a redirect to a regular file are both refused, so the lines reach neither scrollback nor disk),
   never with `--json`; the report then goes to stderr so stdout holds only the lines.
 Neither given (when minting), both given, a bad sink or `--emit-secrets` to a terminal or a file, or with
 `--json`: exit 3 before any write; both, a bad sink and the two `--emit-secrets` refusals are
 refused even when no token is minted. (`HOIST_ASSUME_TTY=1`, for tests only, makes stdout count as
-a terminal.) `fly` always runs in the repo directory (`-C`), never the process's working directory. A `gh-env` sink with `--area cloudflare` still reads its own GitHub token. The lines are never written to a file. If delivery fails after the mint, hoist
-revokes the new token and the run fails (exit 1); the message names the token by its name
-(`hoist:<owner>/<repo>:r2:<bucket>`), never its id. If the revoke fails too, the report carries the
+a terminal.) `fly` always runs in the repo directory (`-C`), never the process's working directory. A `gh-env` sink with `--area cloudflare` still reads its own GitHub token. The lines are never written to a file. If delivery fails after the mint, the run
+fails (exit 1). When nothing can hold the credentials (the first write was definitely refused, §8.3, or
+`fly` did not start) hoist revokes the new token. Otherwise it keeps the token and adds the human step
+`cloudflare:r2-token-kept`: after a failed `fly secrets deploy`, run that command; else check the
+destination and, if a value is missing, delete the token and apply again with the same sink (while the
+token exists, `apply` delivers nothing). The message names the token by its name
+(`hoist:<owner>/<repo>:r2:<bucket>`), never its id (it is the access key id). If the revoke fails too, the report carries the
 human step `cloudflare:revoke` (url `https://dash.cloudflare.com/profile/api-tokens`): delete the
 token with that name in the dashboard. This is the one place a secret value may reach
 stdout (§8.5), and only with `--emit-secrets`.
@@ -807,14 +811,25 @@ Cloudflare permission groups are resolved (a GET) before the mint, so a 403 ther
 nothing written. Order: mint, verify the new value (`GET /user/tokens/verify` with the new token),
 seal it into the secret, revoke the old ids. Verification tries up to 3 times about 1 s apart
 (capped by `HOIST_MAX_SLEEP_MS`) while the new token is not active or answers 401. After the first
-write failures exit 1: a failed mint writes nothing else; a failed verify or seal revokes the new
-token and leaves the old secret untouched; a failed revocation (old token, or the new one during
+write failures exit 1: a failed mint writes nothing else; a failed verify or a refused seal revokes the new
+token and leaves the old secret untouched (an unclear or partial seal: below); a failed revocation (old token, or the new one during
 cleanup) is an item naming the token id, never a value, plus the human step "revoke Cloudflare token
 <id> in the dashboard". Items: `github/secret/CLOUDFLARE_API_TOKEN` (`ok`, "rotated"; `update`, "failed: ..." when
 not rotated) and one `cloudflare/api_token/hoist:<owner>/<repo>:deploy` item per revoked or
 failed token, keyed by name like `plan`'s item, with the id in the reason (`ok`, "revoked token
 <id>", or `update`, "failed: revoking token <id>: ..."). A transport error on the mint says the
 token may exist and that the secret still holds the previous token; run rotate again.
+
+**A credential that may be in use is never revoked.** This holds for every sink (this rotation, the
+deploy token of `apply`, §6.2, §17.8, the tag deploy key). A write is *definitely refused* only on a 4xx; a
+transport error or timeout, a 5xx, any other status, or a 2xx with an unreadable body is *ambiguous*: the
+value may be stored. The new credential is taken back only when its first write was definitely refused and
+nothing was written before it. After an ambiguous write, or when some of several environments took the
+value, the new credential and the old ones stay, and the message (here also the human step
+`partial:CLOUDFLARE_API_TOKEN`) names the new id, where it is or may be stored, and the rerun: `hoist secrets
+rotate`, which mints a fresh token and, once that is stored everywhere, revokes the kept one and the older
+ones. A tag deploy key kept this way is named by id: `hoist apply` re-keys if the secret is missing; with an
+older key of the same title the message says which key to delete by hand.
 
 ### 8.4 Drift check in CI
 
@@ -2149,7 +2164,7 @@ breaks the legacy name, any other name then reports the parse error, exit 3) fol
 - `auto` (Cloudflare, Fly): four steps, dual-phase — **create** a new credential, **test** it at
   the provider (before any storage holds it, so a dead value never replaces a live one), **set**
   it into every storage (`gh-secret`, `gh-env-secret` sealed; `fly-secret` via
-  `fly secrets import` on stdin), then **revoke** the old one, only after the test and every
+  `fly secrets import --stage -a APP` on stdin, then `fly secrets deploy -a APP`), then **revoke** the old one, only after the test and every
   write passed. Cloudflare: find the old token by `provider_ref`, `POST /user/tokens` (or the
   account endpoint) with its name, policies, `condition` (request.ip) and `not_before` (never
   widened) and `expires_on` = today + `max_ttl` (else
@@ -2160,9 +2175,11 @@ breaks the legacy name, any other name then reports the parse error, exit 3) fol
   test `GET /apps/APP` with it, `fly tokens revoke OLD_ID`. Preflight errors (no token, no
   `provider_ref`, a storage hoist cannot write such as `sops` or `worker-secret`, another
   provider) exit 3 before any write; after the first write failures are items with exit 1 (a
-  failed test, or a first write that fails with nothing written, revokes the new credential; a
-  partial set keeps both, adds human step `partial:ID` naming the new token id and the storages
-  written and not written, and records the new id in `rotation.pending_ref` (space-separated ids,
+  failed test, or a first write that is definitely refused (§8.3; also a `fly` that does not start),
+  revokes the new credential; a partial set, an ambiguous write (§8.3; also any failure of a started
+  `fly secrets import`) or a failed `fly secrets deploy` (the value is stored, the machines may still
+  run the old one) keeps both, adds human step `partial:ID` naming the new token id and the storages
+  where it is, may be and is not stored, and records the new id in `rotation.pending_ref` (space-separated ids,
   appended to any already there; never a value); a `provider_ref` that is a name is then set to
 `token id OLD_ID` in the same write, since the new token reuses the old one's name). Cloudflare
 lookup skips every id in `pending_ref`; an id match wins, else exactly one name match must
@@ -2188,6 +2205,11 @@ the next `hoist secrets rotate ID` revokes them; revoke them by hand and remove 
 re-validates the file and writes `system.toml` (or `--file PATH`, relative to `-C`) (no HTTP, never commits). Item
 `system/stamp/ID` (`update`, or `ok` when nothing changed); exit 0; unknown id or bad date exit 3
 with nothing written.
+
+`fly secrets deploy` fails on an app without machines ("no machines available to deploy"). When
+`fly machine list -a APP --json` is then empty, the staged secret is what the first deploy takes: the
+write counts as done. Machines that `fly secrets deploy` does not manage (`fly machine run`) still run the
+old value, so they make it a failure: update or remove them, then rotate again.
 
 ## 18. Fleet rollout (`cells.toml`, `hoist fleet`)
 
