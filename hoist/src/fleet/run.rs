@@ -14,6 +14,9 @@ use std::time::{Duration, Instant};
 const POLL: Duration = Duration::from_millis(20);
 /// How long output is still read after the command ended: a child of it may keep the pipe open.
 const DRAIN: Duration = Duration::from_secs(1);
+/// How long a signalled command has to clean up (flyctl releases its machine leases).
+#[cfg(unix)]
+const GRACE: Duration = Duration::from_secs(5);
 
 /// One pipe, read on its own thread so hoist never blocks on it.
 struct Pipe {
@@ -59,8 +62,25 @@ fn kill_group(child: &mut Child) {
     // An error means the group is already gone.
     let _ = kill_process_group(Pid::from_child(child), Signal::KILL);
 }
+
+/// Sends `signal` to the group, gives the command [`GRACE`] to end, then kills what is left.
+#[cfg(unix)]
+fn end_group(child: &mut Child, signal: rustix::process::Signal) {
+    use rustix::process::{Pid, kill_process_group};
+    let _ = kill_process_group(Pid::from_child(child), signal);
+    let sent = Instant::now();
+    while matches!(child.try_wait(), Ok(None)) && sent.elapsed() < GRACE {
+        std::thread::sleep(POLL);
+    }
+    kill_group(child);
+}
+
+#[cfg(unix)]
+fn expire(child: &mut Child) {
+    end_group(child, rustix::process::Signal::TERM);
+}
 #[cfg(not(unix))]
-fn kill_group(child: &mut Child) {
+fn expire(child: &mut Child) {
     let _ = child.kill();
 }
 
@@ -68,13 +88,11 @@ fn kill_group(child: &mut Child) {
 /// hoist passes SIGINT and SIGTERM on, kills what is left and then ends as the signal would.
 #[cfg(unix)]
 mod signals {
-    use super::{Child, Duration, Instant, POLL, kill_group};
-    use rustix::process::{Pid, Signal, kill_process_group};
+    use super::{Child, end_group};
+    use rustix::process::Signal;
     use signal_hook::consts::{SIGINT, SIGTERM};
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, LazyLock};
-
-    const GRACE: Duration = Duration::from_secs(5);
 
     struct Flags {
         /// No command runs: a signal ends hoist at once.
@@ -93,12 +111,23 @@ mod signals {
         Flags { idle, got }
     });
 
-    pub fn watch() {
-        FLAGS.idle.store(false, Ordering::SeqCst);
+    /// While it lives, a signal is recorded for the running command; dropping it (also on an
+    /// early return) lets signals end hoist at once again.
+    pub struct Watch;
+
+    impl Drop for Watch {
+        fn drop(&mut self) {
+            FLAGS.idle.store(true, Ordering::SeqCst);
+        }
     }
 
-    pub fn unwatch(child: &mut Child) {
-        FLAGS.idle.store(true, Ordering::SeqCst);
+    pub fn watch() -> Watch {
+        FLAGS.idle.store(false, Ordering::SeqCst);
+        Watch
+    }
+
+    pub fn unwatch(watch: Watch, child: &mut Child) {
+        drop(watch);
         pass_on(child);
     }
 
@@ -110,20 +139,18 @@ mod signals {
             SIGTERM => Signal::TERM,
             _ => return,
         };
-        let _ = kill_process_group(Pid::from_child(child), signal);
-        let sent = Instant::now();
-        while matches!(child.try_wait(), Ok(None)) && sent.elapsed() < GRACE {
-            std::thread::sleep(POLL);
-        }
-        kill_group(child);
+        end_group(child, signal);
         let _ = signal_hook::low_level::emulate_default_handler(sig);
         std::process::exit(128 + sig);
     }
 }
 #[cfg(not(unix))]
 mod signals {
-    pub fn watch() {}
-    pub fn unwatch(_: &mut super::Child) {}
+    pub struct Watch;
+    pub fn watch() -> Watch {
+        Watch
+    }
+    pub fn unwatch(_: Watch, _: &mut super::Child) {}
     pub fn pass_on(_: &mut super::Child) {}
 }
 
@@ -141,7 +168,7 @@ impl Host for SystemHost {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         own_group(&mut cmd);
-        signals::watch();
+        let watch = signals::watch();
         let mut child = cmd.spawn().map_err(failed)?;
         let stdout = Pipe::read(child.stdout.take());
         let stderr = Pipe::read(child.stderr.take());
@@ -154,12 +181,12 @@ impl Host for SystemHost {
             signals::pass_on(&mut child);
             if started.elapsed() >= deadline {
                 timed_out = Some(deadline);
-                kill_group(&mut child);
+                expire(&mut child);
                 break child.wait().map_err(failed)?;
             }
             std::thread::sleep(POLL);
         };
-        signals::unwatch(&mut child);
+        signals::unwatch(watch, &mut child);
         let until = Instant::now() + DRAIN;
         Ok(Output {
             code: status.code().unwrap_or(-1),
@@ -355,5 +382,56 @@ mod tests {
         assert_eq!(out.timed_out, None);
         assert_eq!((out.code, out.stdout.as_str()), (0, "hi\n"));
         assert!(started.elapsed() < Duration::from_secs(3));
+    }
+
+    #[test]
+    fn the_deadline_sends_sigterm_first_so_the_command_can_clean_up() {
+        let d = tempfile::tempdir().unwrap();
+        let out = sh(
+            "trap 'echo released; exit 0' TERM; sleep 30 & wait",
+            d.path(),
+            Duration::from_millis(200),
+        );
+        assert_eq!(out.timed_out, Some(Duration::from_millis(200)));
+        assert_eq!(out.stdout, "released\n");
+    }
+
+    #[test]
+    fn a_command_ignoring_sigterm_is_killed_after_the_grace() {
+        let started = Instant::now();
+        let out = sh(
+            "trap '' TERM; sleep 30",
+            Path::new("."),
+            Duration::from_millis(200),
+        );
+        assert_eq!(out.timed_out, Some(Duration::from_millis(200)));
+        assert_ne!(out.code, 0);
+        assert!(started.elapsed() < Duration::from_secs(15));
+    }
+
+    /// Signal handlers are process wide, so the check runs in a copy of this test binary.
+    #[test]
+    fn a_failed_spawn_leaves_sigterm_working() {
+        use std::os::unix::process::ExitStatusExt;
+        const CHILD: &str = "HOIST_TEST_FAILED_SPAWN";
+        if std::env::var_os(CHILD).is_some() {
+            let argv = ["/nonexistent/command".to_string()];
+            let run = SystemHost.run(&argv, Path::new("."), Duration::from_secs(1));
+            assert!(run.is_err());
+            let me = rustix::process::getpid();
+            rustix::process::kill_process(me, rustix::process::Signal::TERM).unwrap();
+            std::thread::sleep(Duration::from_secs(2));
+            return;
+        }
+        let status = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "fleet::run::tests::a_failed_spawn_leaves_sigterm_working",
+            ])
+            .env(CHILD, "1")
+            .stdout(Stdio::null())
+            .status()
+            .unwrap();
+        assert_eq!(status.signal(), Some(15), "SIGTERM was ignored: {status}");
     }
 }
