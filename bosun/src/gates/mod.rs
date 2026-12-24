@@ -469,6 +469,20 @@ fn execute(
         "skipped": false,
     });
     if report {
+        let failed = if status == 0 {
+            Vec::new()
+        } else {
+            non_advisory_failures(&captured)
+        };
+        if !failed.is_empty() {
+            // Report mode covers advisories only: the gate keeps its exit status.
+            run["warnings"] = json!([format!(
+                "deps gate in report mode: `{}` exited {status} and failed on {}, which report mode does not cover",
+                argv.join(" "),
+                failed.join(", ")
+            )]);
+            return Ok(run);
+        }
         let count = if status == 0 {
             0
         } else {
@@ -613,6 +627,38 @@ fn advisory_count(out: &str) -> u64 {
     }
     let n = out.lines().filter(|l| l.starts_with("error[")).count() as u64;
     n.max(1)
+}
+
+/// What a failed audit failed on besides advisories: the cargo-deny checks its summary line
+/// (`advisories ok, bans FAILED, ...`) names, or `crash` when the output shows neither such a
+/// check nor an advisory finding (the tool did not get as far as judging). Empty: advisories only.
+fn non_advisory_failures(out: &str) -> Vec<&'static str> {
+    let text = strip_ansi(out);
+    let failed: Vec<&str> = ["bans", "licenses", "sources"]
+        .into_iter()
+        .filter(|c| text.contains(&format!("{c} FAILED")))
+        .collect();
+    if !failed.is_empty() {
+        return failed;
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let found =
+        (words.windows(2)).any(|w| w[0].parse::<u64>().is_ok() && w[1].starts_with("vulnerabilit"));
+    if found || text.contains("advisories FAILED") {
+        Vec::new()
+    } else {
+        vec!["crash"]
+    }
+}
+
+/// `out` without ANSI colour codes (`CARGO_TERM_COLOR=always` colours cargo-deny's output).
+fn strip_ansi(out: &str) -> String {
+    let mut parts = out.split('\u{1b}');
+    let mut text = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        text.push_str(p.split_once('m').map_or(p, |(_, rest)| rest));
+    }
+    text
 }
 
 /// The highest severity word in the output (the `Severity:` summary line when there is one).

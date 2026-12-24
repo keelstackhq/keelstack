@@ -65,7 +65,7 @@ fn repo(stack_extra: &str) -> Repo {
     git(&root, &["commit", "-q", "-m", "change"]);
     let bin = tmp.path().join("bin");
     fs::create_dir_all(&bin).unwrap();
-    let script = "#!/bin/sh\necho '3 vulnerabilities found'\necho 'Severity: 1 low | 2 high'\nexit ${FAKE_EXIT:-0}\n";
+    let script = "#!/bin/sh\n[ -n \"$FAKE_OUT\" ] && { echo \"$FAKE_OUT\"; exit ${FAKE_EXIT:-0}; }\necho '3 vulnerabilities found'\necho 'Severity: 1 low | 2 high'\nexit ${FAKE_EXIT:-0}\n";
     let path = bin.join("pnpm");
     fs::write(&path, script).unwrap();
     fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
@@ -78,6 +78,11 @@ fn repo(stack_extra: &str) -> Repo {
 
 impl Repo {
     fn deps(&self, exit: &str) -> (i32, Value) {
+        self.deps_out(exit, "")
+    }
+
+    /// `out`, when not empty, is all the fake audit prints.
+    fn deps_out(&self, exit: &str, out: &str) -> (i32, Value) {
         let path = format!(
             "{}:{}",
             self.bin.display(),
@@ -86,6 +91,7 @@ impl Repo {
         let out = bosun()
             .env("PATH", path)
             .env("FAKE_EXIT", exit)
+            .env("FAKE_OUT", out)
             .env_remove("GITHUB_BASE_REF")
             .env_remove("CI")
             .env_remove("GITHUB_ACTIONS")
@@ -146,4 +152,30 @@ fn an_unknown_value_is_a_config_error_with_the_pin_hint() {
     let msg = v["error"]["message"].as_str().unwrap();
     assert!(msg.contains("unknown deps mode `warn`"), "{msg}");
     assert!(msg.contains(".bosun/version"), "{msg}");
+}
+
+/// Report mode covers advisories only: a crashed tool, bans and licences still fail.
+#[test]
+fn report_fails_on_anything_but_advisories() {
+    let r = repo("deps = \"report\"\n");
+    for (out, failed) in [
+        ("error: failed to fetch advisory database", "crash"),
+        (
+            "advisories FAILED, bans FAILED, licenses ok, sources ok",
+            "bans",
+        ),
+        (
+            "advisories ok, bans ok, licenses \u{1b}[31mFAILED\u{1b}[0m, sources ok",
+            "licenses",
+        ),
+    ] {
+        let (code, v) = r.deps_out("1", out);
+        assert_eq!(code, 1, "{out}: {v}");
+        assert!(
+            v.to_string().contains(&format!("failed on {failed}")),
+            "{v}"
+        );
+    }
+    let (code, v) = r.deps_out("1", "advisories FAILED, bans ok, licenses ok, sources ok");
+    assert_eq!(code, 0, "{v}");
 }
