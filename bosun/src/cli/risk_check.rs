@@ -30,6 +30,7 @@ use crate::core::risk::{
     unseen_diff,
 };
 use crate::core::touch::{Changed, outside, plan_tick_file};
+use crate::core::trailers::author_sessions;
 use crate::core::verdict::{Verdict, bot_verdict_json, comment_json, effective};
 use crate::core::weaken;
 use crate::ctx::{Ctx, RepoId};
@@ -2105,6 +2106,98 @@ pub fn verdict_inputs(gh: &dyn Github, n: u64, ls: &[u64]) -> Result<(Vec<Commen
         excluded.extend(lease_sessions(notes.iter().map(|c| c.body.as_str())));
     }
     Ok((comments, excluded))
+}
+
+/// [`verdict_inputs`] with every author session the PR shows: the lease holders of the issues its
+/// body, title and commits close, and the sessions its commit trailers name.
+pub(crate) fn independent_inputs(
+    gh: &dyn Github,
+    pull: &Pull,
+) -> Result<(Vec<Comment>, Vec<String>)> {
+    let repo = format!("{}/{}", gh.repo_owner(), gh.repo_name());
+    let messages = gh.pull_commit_messages(pull.number)?;
+    let mut linked = linked_issues_in(&pull.body, &repo);
+    for text in std::iter::once(&pull.title).chain(&messages) {
+        linked.extend(closing_issues_in(text, Some(&repo)));
+    }
+    linked.sort_unstable();
+    linked.dedup();
+    let (comments, mut excluded) = verdict_inputs(gh, pull.number, &linked)?;
+    excluded.extend(messages.iter().flat_map(|m| author_sessions(m)));
+    Ok((comments, excluded))
+}
+
+/// The review flow of a PR under the unattended policy (D-033), `None` under any other. Read at
+/// the PR's base and, for a PR into another branch, on the default branch too (a status belongs
+/// to the head, so a weaker branch must not mint a green one for main); the stricter flow wins.
+pub(crate) fn unattended_flow(gh: &dyn Github, pull: &Pull) -> Result<Option<risk::Flow>> {
+    let mut refs = vec![pull.base_sha.clone()];
+    if pull.base_ref != default_branch(gh)? {
+        refs.push(default_ref(gh)?);
+    }
+    let mut out: Option<risk::Flow> = None;
+    for r in &refs {
+        if unattended_at(gh, r)? {
+            let f = flow_at(gh, r)?;
+            out = Some(out.map_or(f, |o| risk::Flow {
+                verdicts_needed: o.verdicts_needed.max(f.verdicts_needed),
+                block_on_blocker: o.block_on_blocker && f.block_on_blocker,
+            }));
+        }
+    }
+    Ok(out)
+}
+
+/// Why `review-verdict` may not go green under the unattended policy, where it is the only review
+/// gate: the bound verdict records on the head plus `record` (the one being written) hold too few
+/// clean verdicts of independent sessions. `None`: enough of them, or another policy. What cannot
+/// be read is a reason too (fail closed).
+pub(crate) fn unattended_hold(gh: &dyn Github, n: u64, record: &Record) -> Option<String> {
+    let Record::Verdict {
+        session,
+        head_sha,
+        confidence,
+        relayed_by,
+        ..
+    } = record
+    else {
+        return None;
+    };
+    let judge = || -> Result<Option<String>> {
+        // Read again: review-ci hands `record` a pull without its body.
+        let pull = gh.get_pull(n)?.ok_or_else(|| {
+            BosunError::error(format!("PR #{n} does not exist"), "check the PR number")
+        })?;
+        let Some(flow) = unattended_flow(gh, &pull)? else {
+            return Ok(None);
+        };
+        let (comments, excluded) = independent_inputs(gh, &pull)?;
+        let models = review_models(gh, &pull.base_sha)?;
+        let own = format!("Review verdict: this one.\n\n{}", record.to_line());
+        let all = (comments.iter().map(|c| (c.user.as_str(), c.body.as_str())))
+            .chain([(risk::VERDICT_AUTHOR, own.as_str())]);
+        let clean = clean_verdicts_in(all, head_sha, &excluded, models.as_deref(), flow);
+        let clean = risk::distinct_roots(clean).len();
+        if clean >= flow.verdicts_needed {
+            return Ok(None);
+        }
+        let mine = |s: &str| excluded.iter().any(|e| risk::same_session(e, s));
+        let why = if mine(session) || relayed_by.as_deref().is_some_and(mine) {
+            "own session of the PR's author; ".to_string()
+        } else if let Some(c) = confidence.filter(|c| *c < risk::VERDICT_MIN_CONFIDENCE) {
+            format!(
+                "confidence {c:.2} is below {:.2}; ",
+                risk::VERDICT_MIN_CONFIDENCE
+            )
+        } else {
+            String::new()
+        };
+        Ok(Some(format!(
+            "{why}{clean}/{} independent clean verdicts (unattended, D-033)",
+            flow.verdicts_needed
+        )))
+    };
+    judge().unwrap_or_else(|e| Some(format!("cannot check independence: {}", e.message)))
 }
 
 /// D-017: the PR's comments and the sessions that cannot review it, only when the PR closes an

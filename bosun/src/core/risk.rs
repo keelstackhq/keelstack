@@ -1756,7 +1756,7 @@ pub(crate) fn relayer_excluded(relayer: Option<&str>, excluded: &[String]) -> bo
 }
 
 /// Whether two session ids share a root (`S` and `S/task` are one session, spec §4).
-fn same_session(a: &str, b: &str) -> bool {
+pub(crate) fn same_session(a: &str, b: &str) -> bool {
     a.split('/').next() == b.split('/').next()
 }
 

@@ -84,6 +84,27 @@ pub fn stamp(msg: &str, want: &[(&str, String)]) -> String {
     s
 }
 
+/// The sessions a commit message names as its author: `Bosun-Session: <id>`, and the id at the end
+/// of a `Claude-Session: <url>` (as the agent's own tooling writes it). Anyone writes a message, so
+/// a name here can only exclude a reviewer, never prove one.
+pub fn author_sessions(msg: &str) -> Vec<String> {
+    msg.lines()
+        .filter_map(|l| l.trim().split_once(':'))
+        .filter_map(|(key, value)| {
+            let value = value.trim();
+            if key.eq_ignore_ascii_case(SESSION) {
+                Some(value)
+            } else if key.eq_ignore_ascii_case("Claude-Session") {
+                value.trim_end_matches('/').rsplit('/').next()
+            } else {
+                None
+            }
+        })
+        .filter(|s| !s.is_empty())
+        .map(String::from)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

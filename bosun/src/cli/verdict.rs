@@ -556,14 +556,35 @@ pub(crate) fn record(
         session,
     )?;
     let blocks_self = blocks(verdict);
-    let aggregate = (eff.approve || others.approve) && !blocks_self && others.blocks.is_empty();
+    let agreed = (eff.approve || others.approve) && !blocks_self && others.blocks.is_empty();
+    // Only the escalation keeps this one from approving: the owner can clear it (risk-check).
+    let clearable = verdict.escalate_risk && eff.reasons.len() == 1 && others.blocks.is_empty();
+    let mut record = Record::Verdict {
+        session: session.to_string(),
+        head_sha: verdict.head_sha.clone(),
+        approved: eff.approve || clearable,
+        confidence: Some(verdict.confidence),
+        major: Some(verdict.count("major") as u32),
+        model: model.map(str::to_string),
+        relayed_by: relayed_by.map(str::to_string),
+    };
+    // D-033: the unattended policy also wants enough clean independent verdicts.
+    let hold = (agreed || clearable)
+        .then(|| super::risk_check::unattended_hold(gh, n, &record))
+        .flatten();
+    if let Record::Verdict { approved, .. } = &mut record {
+        *approved = eff.approve;
+    }
+    let aggregate = agreed && hold.is_none();
     let state = if aggregate { "success" } else { "failure" };
     // Only an otherwise approving escalation reads [`APPROVABLE`]: the owner can
     // clear that one (risk-check); a failing one stays red.
-    let description = if verdict.escalate_risk && eff.reasons.len() == 1 {
+    let description = if clearable && hold.is_none() {
         format!("{APPROVABLE}{}", verdict.summary())
     } else if verdict.escalate_risk {
         format!("{ESCALATED} (not approving): {}", verdict.summary())
+    } else if let Some(why) = &hold {
+        format!("{why}: {}", verdict.summary())
     } else if aggregate && !eff.approve {
         format!(
             "approved by another session; this one: {}",
@@ -580,25 +601,17 @@ pub(crate) fn record(
     };
     let w = GateWriter::for_ctx(gh, &app.ctx);
     w.post(&verdict.head_sha, CONTEXT, state, &description)?;
-    let record = Record::Verdict {
-        session: session.to_string(),
-        head_sha: verdict.head_sha.clone(),
-        approved: eff.approve,
-        confidence: Some(verdict.confidence),
-        major: Some(verdict.count("major") as u32),
-        model: model.map(str::to_string),
-        relayed_by: relayed_by.map(str::to_string),
-    };
     let human = format!("Review verdict: {}.", verdict.summary());
     w.add_record(n, &format!("{human}\n\n{}", bound_line(&record, applied)))?;
 
     let target = if verdict.escalate_risk {
         Some(State::NeedsHuman)
-    } else if !aggregate {
+    } else if !agreed {
         Some(State::Fixing)
     } else {
         None
     };
+    eff.reasons.extend(hold);
     // A bundle: every linked task moves with the PR, not only the first.
     let mut task_state = None;
     let mut moved = Vec::new();
