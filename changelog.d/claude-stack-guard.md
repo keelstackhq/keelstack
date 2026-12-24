@@ -11,3 +11,4 @@
 - bosun channel and `bosun adopt --policy`: `unattended` (D-033) is allowed; it needs a pin of 0.28.0 or later.
 - bosun: the guard reads variables, arrays and URLs in code from the same command's assignments, covers contents writes, GraphQL and reviews in interpreter code, needs the exact `branch` key, allows `localhost` servers and webhooks beside API mentions, and starts `signer.yml` only in the session's own repo.
 - bosun: `deps = "report"` counts npm's `1 high severity vulnerability` as an advisory, not a crash.
+- bosun: the guard spends at most 64 KB of expanded text on one command and refuses a GitHub API or HTTP call it has no room to read; a reused name in straight-line code has its last value; JS `{method}` is read; `localhost` is not exempt beside `api.github.com`.

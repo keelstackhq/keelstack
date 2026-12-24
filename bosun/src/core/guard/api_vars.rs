@@ -6,12 +6,12 @@ use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 
 use super::api::{API, DYN, Parsed, Span, Word, commands, norm};
+use super::room::{self, HOLE, WORD};
 use super::{WRAPPERS, assigned, base, split_heredocs};
 
-/// Nested values and substitutions followed, values tried per variable, and holes filled per text.
+/// Nested values and substitutions followed, and values kept per variable.
 const DEPTH: usize = 8;
 const ROUNDS: usize = 32;
-const FUEL: usize = 100_000;
 /// Longest value `+=` builds.
 const LONG: usize = 8192;
 
@@ -24,6 +24,8 @@ const FILL: &[&str] = &["read", "mapfile", "readarray", "getopts", "printf"];
 struct Value {
     words: Vec<Word>,
     array: bool,
+    /// Its text names the GitHub API.
+    api: bool,
 }
 
 pub(super) struct Vars {
@@ -36,7 +38,10 @@ pub(super) struct Vars {
     named: bool,
     /// The text sets a `*_proxy` variable.
     pub(super) proxy: bool,
-    fuel: Cell<usize>,
+    /// Of the command being read: the most values a variable in it has, and whether the room of
+    /// the judgement ran out.
+    most: Cell<usize>,
+    short: Cell<bool>,
 }
 
 /// Whether a text names the GitHub API host or the variable Actions keeps its URL in.
@@ -90,7 +95,8 @@ impl Vars {
             api: HashSet::from(["GITHUB_API_URL".to_string()]),
             named: names_api(text),
             proxy: false,
-            fuel: Cell::new(FUEL),
+            most: Cell::new(1),
+            short: Cell::new(false),
         };
         let mut url = Word::default();
         GITHUB.chars().for_each(|c| url.push(c));
@@ -101,8 +107,8 @@ impl Vars {
             let new: Vec<String> = (v.values.iter())
                 .filter(|(n, _)| !v.api.contains(*n))
                 .filter(|(_, vals)| {
-                    let mut words = vals.iter().flat_map(|x| &x.words);
-                    words.any(|w| names_api(&w.text) || w.spans.iter().any(|s| v.span_api(s)))
+                    let mut spans = vals.iter().flat_map(|x| &x.words).flat_map(|w| &w.spans);
+                    vals.iter().any(|x| x.api) || spans.any(|s| v.span_api(s))
                 })
                 .map(|(n, _)| n.clone())
                 .collect();
@@ -117,9 +123,21 @@ impl Vars {
     fn set(&mut self, name: &str, words: Vec<Word>, array: bool, append: bool) {
         self.proxy |= name.to_ascii_lowercase().ends_with("_proxy");
         let vals = self.values.entry(name.to_string()).or_default();
-        let mut value = Value { words, array };
-        if append && let Some(last) = vals.last() {
-            let new = std::mem::replace(&mut value, last.clone());
+        let api = words.iter().any(|w| names_api(&w.text));
+        let mut value = Value { words, array, api };
+        // The last place is used again when all are taken.
+        let last = if vals.len() < ROUNDS {
+            append.then(|| vals.last().cloned()).flatten()
+        } else {
+            vals.pop()
+        };
+        if let Some(last) = last.as_ref().filter(|_| !append)
+            && (last.api || last.words.iter().any(|w| !w.spans.is_empty()))
+        {
+            self.filled.insert(name.to_string());
+        }
+        if append && let Some(last) = last {
+            let new = std::mem::replace(&mut value, last);
             let size: usize = value.words.iter().map(|w| w.text.len() + 1).sum();
             if size > LONG {
                 self.filled.insert(name.to_string());
@@ -129,6 +147,8 @@ impl Vars {
             } else if let (Some(w), Some(n)) = (value.words.first_mut(), new.words.first()) {
                 w.append(n);
             }
+            // `api.git` and `hub.com` name it only when joined.
+            value.api |= new.api || value.words.iter().any(|w| names_api(&w.text));
         }
         vals.push(value);
     }
@@ -196,12 +216,12 @@ impl Vars {
                 let outside = n.starts_with(['@', '*']) || n.bytes().all(|b| b.is_ascii_digit());
                 self.api.contains(n) || self.named && (outside || self.filled.contains(n))
             }
-            None => {
-                let has = |n: &str| {
-                    s.src.contains(&format!("${n}")) || s.src.contains(&format!("${{{n}"))
-                };
-                self.api.iter().any(|n| has(n))
-            }
+            // A name used anywhere in a substitution.
+            None => s.src.split('$').skip(1).any(|r| {
+                let r = r.strip_prefix('{').unwrap_or(r);
+                let end = r.find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'));
+                self.api.contains(&r[..end.unwrap_or(r.len())])
+            }),
         }
     }
 
@@ -230,14 +250,39 @@ impl Vars {
         words.iter().map(one).collect()
     }
 
-    /// How many readings a command has: the most values one variable gets.
-    pub(super) fn rounds(&self) -> usize {
-        let most = self.values.values().map(Vec::len).max();
-        most.unwrap_or(1).min(ROUNDS)
+    /// What `judge` says of the first reading of `words` it refuses: one for each value of the
+    /// variable in them that has the most. `None` when the room for them ran out before.
+    pub(super) fn readings(
+        &self,
+        words: &[Word],
+        judge: &dyn Fn(&[Word]) -> Option<String>,
+    ) -> Option<Option<String>> {
+        self.most.set(1);
+        self.short.set(false);
+        let mut round = 0;
+        while round < self.most.get() {
+            let read = self.expand(words, round);
+            // What was read before the room ran out may be refused for its own reason.
+            if let Some(why) = read.and_then(|w| judge(&w)) {
+                return Some(Some(why));
+            }
+            if self.short.get() {
+                return None;
+            }
+            round += 1;
+        }
+        Some(None)
+    }
+
+    /// Takes room for `n` units of expanded text.
+    fn spend(&self, n: usize) -> bool {
+        let ok = room::spend(n);
+        self.short.set(self.short.get() || !ok);
+        ok
     }
 
     /// The words with the values of reading `round` put in; `None` when nothing was.
-    pub(super) fn expand(&self, words: &[Word], round: usize) -> Option<Vec<Word>> {
+    fn expand(&self, words: &[Word], round: usize) -> Option<Vec<Word>> {
         let mut out = Vec::new();
         let mut any = false;
         for w in words {
@@ -276,34 +321,48 @@ impl Vars {
 
     /// The words a hole becomes, or `None` when the text does not say.
     fn pieces(&self, s: &Span, round: usize, depth: usize) -> Option<Vec<Word>> {
-        self.fuel.set(self.fuel.get().checked_sub(1)?);
         let depth = depth.checked_sub(1)?;
         let (name, rest) = variable(&s.src)?;
         let vals = self.values.get(name).filter(|v| !v.is_empty());
         let default = [":-", ":=", "-", "="]
             .iter()
             .find_map(|p| rest.strip_prefix(p));
+        let made;
         let value = match (vals, default) {
             (Some(v), _) if default.is_some() || matches!(rest, "" | "[@]" | "[*]") => {
-                v[round.min(v.len() - 1)].clone()
+                self.most.set(self.most.get().max(v.len()));
+                &v[round.min(v.len() - 1)]
             }
-            (None, Some(d)) => Value {
-                words: commands(d).into_iter().flat_map(|c| c.words).collect(),
-                array: false,
-            },
+            (None, Some(d)) if self.spend(d.len()) => {
+                made = Value {
+                    words: commands(d).into_iter().flat_map(|c| c.words).collect(),
+                    ..Value::default()
+                };
+                &made
+            }
             _ => return None,
         };
+        if !self.spend(HOLE) {
+            return None;
+        }
         let whole = rest.starts_with('[') || matches!(name, "@" | "*");
         let take = if value.array && !whole { 1 } else { usize::MAX };
         let mut out = Vec::new();
         for w in value.words.iter().take(take) {
+            if !self.spend(w.text.len() + WORD) {
+                return None;
+            }
             let mut filled = Vec::new();
             self.fill(w, round, depth, &mut filled);
             for f in filled {
                 if s.quoted {
                     out.push(f);
                 } else {
+                    let had = out.len();
                     f.split(&mut out);
+                    if !self.spend(WORD * (out.len() - had).saturating_sub(1)) {
+                        return None;
+                    }
                 }
             }
         }

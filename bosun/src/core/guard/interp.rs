@@ -4,7 +4,7 @@
 
 use super::{
     BranchAt, MAX_DEPTH, MERGE_FIX, RUNNERS, SEP, Sinks, Target, WRAPPERS, api, api_code, base,
-    check, gh_rule, git_rule, heredoc_at, http_rule, literal_path, nested, shell_words,
+    check, gh_rule, git_rule, heredoc_at, http_rule, literal_path, nested, room, shell_words,
     shell_words_seps, split_heredocs, strip_comments, unwrap_runners,
 };
 use regex::Regex;
@@ -2051,6 +2051,7 @@ pub fn script_rules(
     branch_at: BranchAt,
     default_branch: &str,
 ) -> Option<String> {
+    room::begin(command);
     script_walk(command, read, branch_at, default_branch, None)
 }
 
@@ -2217,6 +2218,7 @@ fn walk(
         if let Some(why) = super::identity_tamper(&code, "") {
             return Some(format!("in the script `{path}`: {why}"));
         }
+        room::see(&code);
         let line = code.lines().next().unwrap_or("");
         let shell =
             shell || path.ends_with(".sh") || path.ends_with(".bash") || shell_shebang(line);

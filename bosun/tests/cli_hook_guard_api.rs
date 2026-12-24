@@ -666,3 +666,210 @@ fn long_programs_stay_fast() {
     }
     assert!(start.elapsed() < std::time::Duration::from_secs(20));
 }
+
+/// Judges a command and fails when that takes long (debug build, busy machine).
+fn quick(cmd: &str) -> Option<String> {
+    let start = std::time::Instant::now();
+    let why = judge("Bash", json!({ "command": cmd }));
+    let took = start.elapsed();
+    let head: String = cmd.chars().take(60).collect();
+    assert!(took.as_secs() < 10, "{took:?}: {head}");
+    why
+}
+
+/// `n` values, each a list of `m` uses of the one before it, then `last`.
+fn nested(first: &str, unit: &str, m: usize, last: &str) -> String {
+    let mut out = format!("a='{first}'; ");
+    for (from, to) in ["ab", "bc", "cd", "de"].iter().map(|p| p.split_at(1)) {
+        out += &format!("{to}=\"{}\"; ", unit.replace('N', from).repeat(m));
+    }
+    out + last
+}
+
+#[test]
+fn many_operands_are_judged_in_linear_time() {
+    for n in [190, 500, 5000] {
+        let (words, uses) = ("x ".repeat(n), "$a ".repeat(n));
+        quick(&format!("a='{words}'; gh api {uses}"));
+        let cmd = format!("a='{words}'; gh api {uses}; gh api -X POST repos/o/r/dispatches");
+        assert!(quick(&cmd).is_some());
+        let cmd = format!("gh api {uses} repos/o/r/dispatches");
+        assert!(quick(&cmd).is_some());
+        assert!(quick(&format!("gh api {}", "x ".repeat(n))).is_none());
+    }
+}
+
+#[test]
+fn values_that_grow_are_cut_and_the_calls_refused() {
+    let big = "x".repeat(30_000);
+    let post = "gh api -X POST repos/o/r/dispatches";
+    let echo = format!("echo \"$e\"; {post}");
+    assert!(quick(&nested(&big, "$N", 30, &echo)).is_some());
+    // A call the guard has no room to read says what to do.
+    for call in [
+        "gh api -X POST repos/o/r/issues/5/comments -f body=\"$e\"",
+        "curl -X POST https://example.com/x -d \"$e\"",
+        "timeout 5 curl https://example.com/ \"$e\"",
+        "echo ok; echo $(gh api repos/o/r/pulls -f q=\"$e\")",
+    ] {
+        for unit in ["$N", "${N}", "$N,${x:-$N}"] {
+            let why = quick(&nested(&big, unit, 30, call)).unwrap_or_else(|| panic!("{call}"));
+            assert!(why.contains("split"), "{why}");
+        }
+    }
+    // The room is one for the whole command, not one per call.
+    let calls = "gh api repos/o/r/pulls -f q=\"$b\"; ".repeat(200);
+    assert!(quick(&format!("a='{big}'; b=\"$a\"; {calls}")).is_some());
+    // No call, no effect.
+    assert_eq!(quick(&nested(&big, "$N", 30, "echo \"$e\" $e")), None);
+    assert_eq!(quick(&nested(&big, "$N", 30, "echo \"$e\"; ls -l")), None);
+    // Values that only repeat what they hold.
+    quick(&format!("b=x; {} gh api $a", "a+=$b;".repeat(5000)));
+    quick(&format!("{} gh api $a", "a+=($a x);".repeat(2000)));
+    quick(&format!("gh api repos/o/r/%{}41", "25".repeat(15_000)));
+}
+
+#[test]
+fn plain_use_of_variables_has_room() {
+    let body = "word ".repeat(1500);
+    let mut cmd = format!("B='{body}'; R=o/r; ");
+    for n in 0..5 {
+        cmd += &format!("gh api -X POST repos/o/r/issues/{n}/comments -f body=\"$B\"; ");
+    }
+    for n in 0..20 {
+        cmd += &format!("N={n}; gh api \"repos/$R/pulls/$N\" --jq .title; ");
+    }
+    assert_eq!(quick(&cmd), None);
+}
+
+#[test]
+fn code_values_that_grow_are_cut_and_the_calls_refused() {
+    let big = "x".repeat(30_000);
+    let py = |body: &str| format!("python3 - <<'EOF'\nimport requests as r\n{body}\nEOF");
+    let mut grow = format!("a = \"{big}\"\n");
+    for (from, to) in ["ab", "bc", "cd", "de"].iter().map(|p| p.split_at(1)) {
+        grow += &format!("{to} = {}\"\"\n", format!("{from} + ").repeat(30));
+    }
+    let call = "r.post(e + \"https://api.github.com/repos/o/r/issues/5/comments\")";
+    let why = quick(&py(&format!("{grow}{call}"))).unwrap();
+    assert!(why.contains("split"), "{why}");
+    let owner = "r.post(\"https://api.github.com/repos/o/r/dispatches\")";
+    assert!(quick(&py(&format!("{grow}r.post(e)\n{owner}"))).is_some());
+    let calls = "r.post(a)\n".repeat(300);
+    assert!(quick(&py(&format!("a = \"{big}\"\n{calls}{owner}"))).is_some());
+    for unit in [
+        "a=(",
+        "a=a=",
+        "fetch(",
+        "a+=a;",
+        "fetch(a,{a});",
+        "r.post(q);/repos/ ",
+    ] {
+        let code = unit.repeat(20_000 / unit.len());
+        quick(&format!("node -e '\"api.github.com\"; {code}'"));
+    }
+    // Many plain calls have room.
+    let many = "u = \"https://api.github.com/repos/o/r/issues/5/comments\"\nr.post(u)\n";
+    assert_eq!(quick(&py(&many.repeat(100))), None);
+}
+
+#[test]
+fn a_reused_name_in_straight_code_has_its_last_value() {
+    const API: &str = "https://api.github.com/repos/o/r";
+    let py = |b: &str| {
+        format!(
+            "python3 - <<'EOF'\nimport requests\n{}\nEOF",
+            b.replace("API", API)
+        )
+    };
+    let allowed = [
+        "url='API/contents/a'; requests.get(url); url='API/issues/5/comments'; requests.post(url, json={\"body\":\"x\"})",
+        "url='API/environments'\nrequests.get(url)\nurl='https://hooks.example.com/x'\nrequests.post(url, json={})",
+        "url='API/environments'\nr = requests.get(url)\nfor x in r.json():\n    print(x)\nurl='https://hooks.example.com/x'\nprint(requests.post(url, json={}).text)",
+        "b='API'\nurl=b+'/rulesets'\nrequests.get(url)\nurl=f'{b}/issues/5/comments'\nrequests.post(\n    url,\n    json={\"body\": \"x\"},\n)",
+        "u='API'\nu+='/rulesets'\nrequests.get(u)\nu='API'\nu+='/issues'\nrequests.post(u)",
+    ];
+    for b in allowed {
+        allow(&[&py(b)]);
+    }
+    let one = allowed[0].replace("API", API);
+    allow(&[
+        &format!(
+            "python3 -c \"import requests; {}\"",
+            one.replace("{\"body\":\"x\"}", "d")
+        ),
+        &format!("python3 -c '{}'", one.replace('\'', "\"")),
+        &format!(
+            "python3 -c \"{}\"",
+            one.replace('\'', "\\\"").replace("{\"body\":\"x\"}", "d")
+        ),
+        &format!(
+            "node -e 'let u=\"{API}/rulesets\"; await fetch(u); u=\"{API}/issues\"; fetch(u,{{method:\"POST\"}})'"
+        ),
+    ]);
+    for b in [
+        // The last value is the owner's endpoint, also through other names.
+        "url='https://x.example'\nurl='API/dispatches'\nrequests.post(url)",
+        "url='https://x.example'\nrequests.get(url)\nurl='API/dispatches'\nrequests.post(url)\nurl='https://x.example'",
+        "b='API/dispatches'\nurl=b\nb='https://x.example'\nrequests.post(url)",
+        "u='API'\nb='/dispatches'\nu+=b\nb='/x'\nrequests.post(u)",
+        // Loops, branches and functions: any value counts.
+        "url='API/dispatches'\nif x:\n    url='https://x.example'\nrequests.post(url)",
+        "url='API/dispatches'\nif x: url='https://x.example'\nrequests.post(url)",
+        "url='https://x.example'\nfor i in y:\n    requests.post(url)\n    url='API/dispatches'",
+        "url='API/dispatches'\ndef f():\n    requests.post(url)\nf()\nurl='https://x.example'",
+        "url='API/dispatches'\ndef f():\n    url='https://x.example'\nrequests.post(url)",
+        "url='API/dispatches'\nf = lambda: requests.post(url)\nurl='https://x.example'\nurl='API/dispatches'\nf()",
+        // Text and comments assign nothing, and attributes are names of their own.
+        "url='API/dispatches'\n# url='https://x.example'\nrequests.post(url)",
+        "url='API/dispatches'\ns=\"\"\"\nurl='https://x.example'\n\"\"\"\nrequests.post(url)",
+        "url='API/dispatches'\nprint(url='https://x.example')\nrequests.post(url)",
+        "a.url='API/dispatches'\nb.url='https://x.example'\nrequests.post(a.url)",
+        "a.url='API/dispatches'\nurl='https://x.example'\nrequests.post(a.url)",
+        "o={}\no['url']='API/dispatches'\no['x']='y'\nrequests.post(**o, url=o['url'])\nurl='API/dispatches'\nrequests.post(url)",
+    ] {
+        deny(&[&py(b)]);
+    }
+    let js = |b: &str| format!("node - <<'EOF'\n{}\nEOF", b.replace("API", API));
+    for b in [
+        "let u='API/dispatches';\nif (x)\nu='https://x.example';\nfetch(u,{method:'POST'});",
+        "let u='API/dispatches';\nif (x) {\nu='https://x.example';\n}\nfetch(u,{method:'POST'});",
+        "let u='API/dispatches';\n/*\nu='https://x.example';\n*/\nfetch(u,{method:'POST'});",
+        "let u='API/dispatches';\nconst f=()=>fetch(u,{method:'POST'});\nf();\nu='https://x.example';",
+        "let u='API/dispatches', m='POST', o={method:m};\nm='GET';\nfetch(u,o);",
+        "let u='API/dispatches';\nlet m='POST';\nlet o={method:m};\nm='GET';\nfetch(u,o);",
+    ] {
+        deny(&[&js(b)]);
+    }
+}
+
+#[test]
+fn a_shorthand_method_is_read() {
+    let js = |rest: &str| {
+        format!("node -e 'const u=\"https://api.github.com/repos/o/r/dispatches\"; {rest}'")
+    };
+    deny(&[
+        &js("const method=\"POST\"; fetch(u,{method})"),
+        &js("const method=\"POST\"; fetch(u,{method, headers})"),
+        &js("const method=\"POST\"; fetch(u,{headers,method})"),
+        &js("const method=\"POST\"; const o={ method }; fetch(u,o)"),
+        &js("const f=(method)=>fetch(u,{method}); f(\"POST\")"),
+    ]);
+    allow(&[
+        &js("const method=\"GET\"; fetch(u,{method})"),
+        &js("const method=\"GET\"; fetch(u,{headers,method,})"),
+        &js("fetch(u,{headers})"),
+    ]);
+}
+
+#[test]
+fn localhost_beside_the_api_host_may_be_a_tunnel() {
+    deny(&[
+        "ssh -L 8080:api.github.com:443 h & curl -X POST https://localhost:8080/repos/o/r/dispatches",
+        "ssh -L 8080:api.git\"\"hub.com:443 h & curl -X POST https://localhost:8080/repos/o/r/dispatches",
+        "ssh -L 8080:api.github.com:443 h & bash -c 'curl -X POST https://localhost:8080/repos/o/r/dispatches'",
+        "ssh -L 8080:api.github.com:443 h & python3 -c 'import requests as r; r.post(\"https://localhost:8080/repos/o/r/dispatches\")'",
+    ]);
+    // The next command is judged on its own.
+    allow(&["curl -X POST https://localhost:8080/repos/o/r/dispatches"]);
+}

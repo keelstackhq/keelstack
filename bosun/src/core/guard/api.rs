@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 use super::api_vars::{Vars, all_commands};
+use super::room;
 use super::{RUNNERS, WRAPPERS, assigned, base, names_default, unwrap_runners};
 
 /// Stands for text the shell puts in (`$x`, `$( )`, a backtick span, `$'..'`, `{a,b}`, `*`).
@@ -61,29 +62,23 @@ const OWNER_SEGMENTS: &[&str] = &[
 /// Text as the shell and GitHub read it: no quotes or backslashes, percent-decoded until
 /// nothing changes (`%256d`). The one normaliser of every API match.
 pub(super) fn norm(s: &str) -> String {
-    let mut s = s.replace(['\'', '"', '\\'], "");
-    loop {
-        let b = s.as_bytes();
-        let hex = |i: usize| b.get(i).and_then(|c| (*c as char).to_digit(16));
-        let (mut out, mut i) = (Vec::with_capacity(b.len()), 0);
-        while i < b.len() {
-            match (b[i], hex(i + 1), hex(i + 2)) {
-                (b'%', Some(h), Some(l)) => {
-                    out.push((h * 16 + l) as u8);
-                    i += 3;
-                }
-                (c, ..) => {
-                    out.push(c);
-                    i += 1;
-                }
-            }
-        }
-        let next = String::from_utf8_lossy(&out).into_owned();
-        if next == s {
-            return s;
-        }
-        s = next;
+    let s = s.replace(['\'', '"', '\\'], "");
+    if !s.contains('%') {
+        return s;
     }
+    let hex = |b: u8| (b as char).to_digit(16);
+    let mut out: Vec<u8> = Vec::with_capacity(s.len());
+    for b in s.bytes() {
+        out.push(b);
+        // A decoded byte may end another `%XX`.
+        while let [.., b'%', h, l] = out[..]
+            && let (Some(h), Some(l)) = (hex(h), hex(l))
+        {
+            out.truncate(out.len() - 3);
+            out.push((h * 16 + l) as u8);
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// One simple command: its words without quotes, and whether a pipe or `<` feeds it.
@@ -658,14 +653,11 @@ fn gh(args: &[&str], code: bool, default_branch: &str) -> Option<&'static str> {
             });
             if !overrides && method.map_or(!write, reads) {
                 // A word the shell adds beside the endpoint (`$ARGS`) may be `-XPOST`.
-                let beside = |i: usize| {
-                    let mut others = operands.iter().enumerate().filter(|o| o.0 != i);
-                    built || others.any(|o| o.1.contains(DYN))
-                };
-                return (operands.iter().enumerate())
-                    .filter(|(i, _)| beside(*i))
-                    .find_map(|(_, p)| write_rule(p, &mut Body::default(), default_branch))
-                    .filter(|why| *why == OWNER_STEP);
+                let holes = operands.iter().filter(|o| o.contains(DYN)).count();
+                return (operands.iter())
+                    .filter(|o| built || holes > usize::from(o.contains(DYN)))
+                    .filter_map(|p| write_rule(p, &mut Body::default(), default_branch))
+                    .find(|why| *why == OWNER_STEP);
             }
             let endpoint = |o: &&str| {
                 let o = o.trim_start_matches('/');
@@ -746,8 +738,11 @@ pub(super) fn local(url: &str) -> bool {
         Some(n) => n.bytes().all(|b| b.is_ascii_digit()),
         None => p.is_empty(),
     });
-    // A local proxy that takes the target in its path or query is GitHub again.
-    port && !url.contains([DYN, API]) && !norm(url).to_ascii_lowercase().contains("github.com")
+    // A local proxy that takes the target in its path or query is GitHub again, and so may a
+    // tunnel be (`ssh -L 8080:api.github.com:443`).
+    port && !room::names_host()
+        && !url.contains([DYN, API])
+        && !norm(url).to_ascii_lowercase().contains("github.com")
 }
 
 /// An option that sends a request for one host to another (`-x`, `--connect-to`, `Host:`), also
@@ -892,12 +887,43 @@ pub(super) fn shell_rule(text: &str, default_branch: &str) -> Option<String> {
     };
     // As written, then with each value the text gives its variables.
     cmds.iter().find_map(|c| {
-        judge(&c.words, c.fed).or_else(|| {
-            let holes = c.words.iter().any(|w| !w.spans.is_empty());
-            (0..if holes { vars.rounds() } else { 0 })
-                .find_map(|k| judge(&vars.expand(&c.words, k)?, c.fed))
-        })
+        let why = judge(&c.words, c.fed);
+        let holes = || c.words.iter().any(|w| !w.spans.is_empty());
+        if why.is_some() || !holes() || !may_call(&c.words) {
+            return why;
+        }
+        vars.readings(&c.words, &|words| judge(words, c.fed))
+            .unwrap_or_else(|| {
+                calls_http(text).then(|| {
+                    format!(
+                        "a GitHub API or HTTP call here is refused ({})",
+                        room::TOO_LONG
+                    )
+                })
+            })
     })
+}
+
+/// The commands [`command_rule`] has a rule for.
+const HTTP: &[&str] = &["gh", "curl", "wget", "http", "https", "xh", "xhs"];
+const FIND: &[&str] = &["find", "fd", "fdfind"];
+
+/// Whether values put into these words could make a call of them: not when the command word is
+/// written out and is another command, or when they only assign.
+fn may_call(words: &[Word]) -> bool {
+    let runner = |w: &str| RUNNERS.iter().any(|r| r.0 == base(w));
+    let lead = |w: &str| assigned(w).is_some() || WRAPPERS.contains(&w) && !runner(w);
+    let first = words.iter().find(|w| !lead(&w.text));
+    first.is_some_and(|w| {
+        let name = base(&w.text);
+        !w.spans.is_empty() || runner(name) || HTTP.contains(&name) || FIND.contains(&name)
+    })
+}
+
+/// Whether a text names a command that sends requests.
+fn calls_http(text: &str) -> bool {
+    let cut = |c: char| !(c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.' | ':'));
+    norm(text).split(cut).any(|w| HTTP.contains(&w))
 }
 
 fn command_rule(cmd: &Command, proxy: bool, default_branch: &str) -> Option<String> {
@@ -920,10 +946,8 @@ fn command_rule(cmd: &Command, proxy: bool, default_branch: &str) -> Option<Stri
     let name = base(first);
     let why = match name {
         "gh" => gh(args, false, default_branch),
-        "curl" | "wget" | "http" | "https" | "xh" | "xhs" => {
-            http(cmd, name, args, proxy, default_branch)
-        }
-        "find" | "fd" | "fdfind" => {
+        _ if HTTP.contains(&name) => http(cmd, name, args, proxy, default_branch),
+        _ if FIND.contains(&name) => {
             let at = args.iter().position(|a| {
                 matches!(
                     *a,

@@ -17,7 +17,9 @@ mod api_vars;
 mod interp;
 mod literals;
 mod prose;
+mod room;
 mod settings;
+mod straight;
 pub use interp::script_rules;
 pub use interp::{Script, host_binary, interpreter_name};
 pub use settings::settings_rule;
@@ -202,6 +204,7 @@ pub fn tool_rules(
         if let Some(why) = identity_tamper(command, own) {
             return Some(why);
         }
+        room::begin(command);
         return bash_rules(command, branch_at, default_branch);
     }
     if let Some(name) = tool.strip_prefix("mcp__github__") {
@@ -983,7 +986,9 @@ pub fn pushes(
     };
     // The branch only decides refusals, which `tool_rules` already made.
     let branch_at = |_: &[String]| Some(String::new());
+    room::begin(command);
     let _ = check(command, &branch_at, default_branch, 0, Some(&sinks));
+    room::begin(command);
     let _ = interp::script_walk(command, read, &branch_at, default_branch, Some(&sinks));
     let shell = shell.into_inner();
     // An outer push is dropped only when the nested walk reported the same refs.
@@ -4444,6 +4449,15 @@ fn glob_rule(command: &str, top: bool) -> Option<&'static str> {
     };
     let names_git = |w: &str| names(w, "git");
     let assign = |w: &(String, bool, bool)| w.0.contains('=') && !w.0.starts_with('-');
+    // Read once: it is about the whole command.
+    let sets = command
+        .split(|c: char| c.is_whitespace() || ";&|()".contains(c))
+        .any(|t| {
+            "source . eval declare typeset read export printf mapfile readarray local let function"
+                .split(' ')
+                .any(|b| b == t)
+        })
+        || command.contains("()");
     segs.iter().find_map(|seg| {
         let cmd_at = seg
             .iter()
@@ -4483,17 +4497,16 @@ fn glob_rule(command: &str, top: bool) -> Option<&'static str> {
         let g = seg.iter().position(|w| !w.2 && gitw(&w.0)).unwrap_or(0);
         let mut sub = g + 1;
         while seg.get(sub).is_some_and(|w| w.0.starts_with('-')) {
-            let pair = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"];
+            let pair = [
+                "-C",
+                "-c",
+                "--git-dir",
+                "--work-tree",
+                "--namespace",
+                "--config-env",
+            ];
             sub += 1 + usize::from(pair.contains(&seg[sub].0.as_str()));
         }
-        let sets = command
-            .split(|c: char| c.is_whitespace() || ";&|()".contains(c))
-            .any(|t| {
-                "source . eval declare typeset read export printf mapfile readarray local let function"
-                    .split(' ')
-                    .any(|b| b == t)
-            })
-            || command.contains("()");
         let push = seg.get(sub).is_some_and(|s| s.0 == "push");
         let place = |i: usize| {
             let prev = i.checked_sub(1).map_or("", |p| seg[p].0.as_str());
@@ -4505,17 +4518,18 @@ fn glob_rule(command: &str, top: bool) -> Option<&'static str> {
             // variable (`"$BRANCH"`) the command does not set: it comes from the session.
             let var = VAR.captures(w).and_then(|c| c.get(1).or(c.get(2)));
             // `git push` refuses any `$` itself ("name the branch literally").
-            let session = push || place(i)
-                && var.is_some_and(|n| {
-                    let n = n.as_str();
-                    if n.starts_with("BASH") || SHELL_VARS.split_whitespace().any(|v| v == n) {
-                        return false;
-                    }
-                    let rest = command
-                        .replace(&format!("${{{n}}}"), "")
-                        .replace(&format!("${n}"), "");
-                    !rest.contains(n)
-                });
+            let session = push
+                || place(i)
+                    && var.is_some_and(|n| {
+                        let n = n.as_str();
+                        if n.starts_with("BASH") || SHELL_VARS.split_whitespace().any(|v| v == n) {
+                            return false;
+                        }
+                        let rest = command
+                            .replace(&format!("${{{n}}}"), "")
+                            .replace(&format!("${n}"), "");
+                        !rest.contains(n)
+                    });
             // Inner quotes and escapes go (`git 'fetch'`, `f"e"tch`); a glob may name one, and a
             // git-core program (`git-fetch`) runs git. A refspec (`a:b`) is no command word.
             let w = w.to_ascii_lowercase().replace(['\'', '"', '\\'], "");
@@ -4535,10 +4549,9 @@ fn glob_rule(command: &str, top: bool) -> Option<&'static str> {
                 })
         };
         if seg.iter().any(|w| !w.2 && gitw(&w.0))
-            && seg
-                .iter()
-                .enumerate()
-                .any(|(i, w)| (w.2 || w.0.contains('=')) && !is_prose(i, &w.0) && names_fetch(&w.0, i))
+            && seg.iter().enumerate().any(|(i, w)| {
+                (w.2 || w.0.contains('=')) && !is_prose(i, &w.0) && names_fetch(&w.0, i)
+            })
         {
             return Some(FETCH_PLAIN);
         }
@@ -4560,8 +4573,9 @@ fn glob_rule(command: &str, top: bool) -> Option<&'static str> {
             && seg.iter().enumerate().skip(sub + 1).all(|(i, w)| {
                 let dashes = seg[sub + 1..i].iter().any(|p| p.0 == "--" && !p.1);
                 let first_glob = w.0.find(['*', '?', '[']).unwrap_or(w.0.len());
-                let plain = w.0.starts_with(|c: char| c.is_ascii_alphanumeric() || "._".contains(c))
-                    && w.0[..first_glob].contains('/');
+                let plain =
+                    w.0.starts_with(|c: char| c.is_ascii_alphanumeric() || "._".contains(c))
+                        && w.0[..first_glob].contains('/');
                 !w.1 || dashes || plain
             });
         let git_glob = git_like || seg.iter().any(|w| w.1) && !paths;

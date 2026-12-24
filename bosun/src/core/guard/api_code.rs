@@ -1,6 +1,7 @@
 //! GitHub API writes in interpreter code (`requests.post`, `fetch`, `urlopen`): the URL of each
 //! write call is read through the literals and assignments of the whole program, then judged by
-//! the endpoint lists of `api`. A URL built any other way (from a
+//! the endpoint lists of `api`. In straight-line code a name has the value last given to it, in a
+//! loop, branch or function any of them ([`super::straight`]). A URL built any other way (from a
 //! parameter, `API + path`) is a known miss.
 
 use std::cell::Cell;
@@ -13,6 +14,8 @@ use super::api::{
     APPROVE, CONTENTS, DYN, OWNER_MUTATION, OWNER_MUTATIONS, OWNER_STEP, github_path, local, norm,
     owner_tail, segments, tail,
 };
+use super::room::{self, HOLE, TOO_LONG};
+use super::straight::Straight;
 use super::{GRAPHQL_WRITES, names_default};
 
 /// Longest expression read, longest text built, nesting followed and values tried per variable.
@@ -20,7 +23,6 @@ const EXPR: usize = 8_000;
 const TEXT: usize = 4_000;
 const DEPTH: usize = 6;
 const ROUNDS: usize = 16;
-const FUEL: usize = 50_000;
 
 fn re(text: &str) -> Regex {
     Regex::new(text).expect("static regex")
@@ -38,7 +40,9 @@ static ASSIGN: LazyLock<Regex> = LazyLock::new(|| {
         r#"([A-Za-z_$][\w$]*)(?:\s*\[\s*\\?["'](\w+)\\?["']\s*\]|\s*:\s*[A-Za-z][\w.\[\]]{0,40})?\s*([+:]?)="#,
     )
 });
-static METHOD: LazyLock<Regex> = LazyLock::new(|| re(r#"\bmethod["']?\s*[:=]\s*"#));
+/// `method: X`, or 1: the JS shorthand `{method}`.
+static METHOD: LazyLock<Regex> =
+    LazyLock::new(|| re(r#"\bmethod["']?\s*[:=]\s*|[{,]\s*(method)\s*[,}]"#));
 static URL_KEY: LazyLock<Regex> =
     LazyLock::new(|| re(r#"\b(?:url|uri|path|pathname)["']?\s*[:=]\s*"#));
 static DATA: LazyLock<Regex> =
@@ -141,24 +145,54 @@ fn name_of(expr: &str) -> Option<&str> {
 }
 
 struct Assign<'a> {
+    /// Where the statement starts, and the expression as written there.
+    at: usize,
+    own: &'a str,
+    /// `+=`: joined to the value before.
+    adds: bool,
+    /// The value for a reader that does not know the order: `own`, joined to the one before.
     expr: std::borrow::Cow<'a, str>,
-    /// A keyword argument or a later name of a declaration, not a statement of its own.
+    /// A keyword argument (or a later name of a declaration in a block), not a statement.
     keyword: bool,
+}
+
+/// The assignments of one name, in order.
+#[derive(Default)]
+struct Name<'a> {
+    list: Vec<Assign<'a>>,
+    /// One of them is not in straight-line code, or sets an attribute, a key or a keyword.
+    mixed: bool,
+}
+
+/// Which values the names of an expression have: the last ones before `at` where the order is
+/// known, else those of the reading `round`.
+#[derive(Clone, Copy)]
+struct Reading {
+    round: usize,
+    at: Option<usize>,
 }
 
 struct Program<'a> {
     code: &'a str,
-    assigns: HashMap<&'a str, Vec<Assign<'a>>>,
+    assigns: HashMap<&'a str, Name<'a>>,
+    straight: Straight,
     named: bool,
     rerouted: bool,
     default_branch: &'a str,
-    /// Names that may still be filled in: a program of thousands of calls stays fast.
-    fuel: Cell<usize>,
+    /// Bytes of code that may still be cut into expressions (nested ones are cut again).
+    cuts: Cell<usize>,
+    /// Some value was not read: the room of the judgement or `cuts` ran out.
+    short: Cell<bool>,
+    /// Of the expression being read: the most values one of its names has.
+    most: Cell<usize>,
 }
 
 impl<'a> Program<'a> {
     fn new(code: &'a str, default_branch: &'a str) -> Self {
-        let mut assigns: HashMap<&str, Vec<Assign>> = HashMap::new();
+        let mut assigns: HashMap<&str, Name> = HashMap::new();
+        let straight = Straight::new(code);
+        let mut cuts = 16 * code.len() + 64 * 1024;
+        let mut short = false;
         for m in ASSIGN.captures_iter(code) {
             let (Some(all), Some(name)) = (m.get(0), m.get(1)) else {
                 continue;
@@ -167,46 +201,98 @@ impl<'a> Program<'a> {
             if rest.starts_with(['=', '>', '~']) {
                 continue;
             }
-            let expr = rest[..end_of(rest, true)].trim();
-            let list = assigns.entry(name.as_str()).or_default();
-            let expr = match (m.get(2), &m[3], list.last()) {
-                (Some(key), ..) => format!("{{\"{}\": {expr}}}", key.as_str()).into(),
+            let own = rest[..end_of(rest, true)].trim();
+            let entry = assigns.entry(name.as_str()).or_default();
+            let expr: std::borrow::Cow<str> = match (m.get(2), &m[3], entry.list.last()) {
+                (Some(key), ..) => format!("{{\"{}\": {own}}}", key.as_str()).into(),
                 (None, "+", Some(last)) if last.expr.len() < EXPR => {
-                    format!("{} + {expr}", last.expr).into()
+                    format!("{} + {own}", last.expr).into()
                 }
-                _ => expr.into(),
+                _ => own.into(),
             };
-            let keyword = code[..name.start()].trim_end().ends_with(['(', ',']);
-            list.push(Assign { expr, keyword });
+            let before = code[..name.start()].trim_end();
+            let keyword = before.ends_with(['(', ',']);
+            let statement = straight.statement(name.start());
+            entry.mixed |= keyword
+                || before.ends_with('.')
+                || m.get(2).is_some()
+                || &m[3] == ":"
+                || !statement;
+            let size = expr.len();
+            entry.list.push(Assign {
+                at: name.start(),
+                own,
+                adds: &m[3] == "+",
+                expr,
+                keyword: keyword && !statement,
+            });
+            match cuts.checked_sub(size) {
+                Some(left) => cuts = left,
+                None => {
+                    short = true;
+                    break;
+                }
+            }
         }
         Program {
             code,
             assigns,
+            straight,
             named: names_api(code),
             rerouted: REROUTE.is_match(code),
             default_branch,
-            fuel: Cell::new(FUEL),
+            cuts: Cell::new(cuts),
+            short: Cell::new(short),
+            most: Cell::new(1),
         }
     }
 
-    /// The text of name `n` in reading `round`, or [`DYN`].
-    fn value(&self, n: &str, round: usize, depth: usize, out: &mut String) {
-        match self
-            .assigns
-            .get(n)
-            .and_then(|v| v.get(round.min(v.len() - 1)))
-        {
-            Some(a) if depth > 0 && self.fuel.get() > 0 => {
-                self.fuel.set(self.fuel.get() - 1);
-                self.text(&a.expr, round, depth - 1, out);
+    /// Notes a value the guard has no room for.
+    fn fits(&self, ok: bool) -> bool {
+        self.short.set(self.short.get() || !ok);
+        ok
+    }
+
+    /// Takes `n` bytes of `cuts`.
+    fn cut(&self, n: usize) -> bool {
+        let left = self.cuts.get().checked_sub(n);
+        self.cuts.set(left.unwrap_or(0));
+        self.fits(left.is_some())
+    }
+
+    /// The text of the name or attribute `chain` in the reading `r`, or [`DYN`].
+    fn value(&self, chain: &str, r: Reading, depth: usize, out: &mut String) {
+        let n = chain.rsplit('.').next().unwrap_or(chain);
+        let Some(v) = self.assigns.get(n).filter(|_| depth > 0) else {
+            out.push(DYN);
+            return;
+        };
+        let add = |expr: &str, r: Reading, out: &mut String| {
+            if self.fits(room::spend(expr.len() + HOLE)) {
+                self.text(expr, r, depth - 1, out);
+            } else {
+                out.push(DYN);
             }
-            _ => out.push(DYN),
+        };
+        // Straight-line code: the last value before the reader, each part as of its own place.
+        let set = r.at.filter(|_| !v.mixed && !chain.contains('.'));
+        let set = set.map_or(0, |at| v.list.partition_point(|a| a.at < at));
+        if set > 0 {
+            let first = v.list[..set].iter().rposition(|a| !a.adds).unwrap_or(0);
+            for a in &v.list[first..set] {
+                let at = Some(a.at);
+                add(a.own, Reading { at, ..r }, out);
+            }
+            return;
         }
+        self.most.set(self.most.get().max(v.list.len()));
+        let a = &v.list[r.round.min(v.list.len() - 1)];
+        add(&a.expr, Reading { at: None, ..r }, out);
     }
 
     /// The text an expression builds: literals and known names joined, [`DYN`] for the rest and
     /// a space where elements are apart.
-    fn text(&self, expr: &str, round: usize, depth: usize, out: &mut String) {
+    fn text(&self, expr: &str, r: Reading, depth: usize, out: &mut String) {
         /// Calls whose result holds their arguments.
         const KEEP: &[&str] = &[
             "request", "url", "uri", "urljoin", "join", "parse", "str", "string",
@@ -229,7 +315,7 @@ impl<'a> Program<'a> {
                         hit
                     });
                     let end = end.map_or(expr.len(), |e| at + e);
-                    self.literal(&expr[at..end], round, depth, out);
+                    self.literal(&expr[at..end], r, depth, out);
                     at = (end + 1).min(expr.len());
                 }
                 // `%` formats the literal before it.
@@ -253,7 +339,7 @@ impl<'a> Program<'a> {
                     } else if matches!(last, "await" | "new" | "if" | "else" | "or" | "and") {
                         out.push(' ');
                     } else if !next.starts_with('=') {
-                        self.value(last, round, depth, out);
+                        self.value(chain, r, depth, out);
                     }
                     if !expr.is_char_boundary(at) {
                         return;
@@ -265,7 +351,7 @@ impl<'a> Program<'a> {
     }
 
     /// The text of a string literal: `{x}`, `${x}` and `%s` are filled in or [`DYN`].
-    fn literal(&self, s: &str, round: usize, depth: usize, out: &mut String) {
+    fn literal(&self, s: &str, r: Reading, depth: usize, out: &mut String) {
         let s = s.replace("%s", "{}");
         let mut rest = s.as_str();
         while let Some(open) = rest.find('{') {
@@ -274,7 +360,7 @@ impl<'a> Program<'a> {
             let Some(close) = rest.find('}') else { break };
             let inner = rest[..close].split([':', '!']).next().unwrap_or("");
             match name_of(inner) {
-                Some(n) => self.value(n, round, depth, out),
+                Some(_) => self.value(inner.trim(), r, depth, out),
                 None => out.push(DYN),
             }
             rest = &rest[close + 1..];
@@ -282,21 +368,20 @@ impl<'a> Program<'a> {
         out.push_str(rest);
     }
 
-    /// An expression in every reading of the program.
-    fn texts(&self, expr: &str) -> Vec<String> {
-        let most = self.assigns.values().map(Vec::len).max().unwrap_or(1);
+    /// An expression in every reading of its names, or as read `at` a place in straight-line
+    /// code.
+    fn texts(&self, expr: &str, at: Option<usize>) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
-        for round in 0..most.min(ROUNDS) {
+        self.most.set(1);
+        for round in 0..ROUNDS {
             let mut t = String::new();
-            self.text(expr, round, DEPTH, &mut t);
+            self.text(expr, Reading { round, at }, DEPTH, &mut t);
             if !out.contains(&t) {
                 out.push(t);
             }
-        }
-        if out.is_empty() {
-            let mut t = String::new();
-            self.text(expr, 0, DEPTH, &mut t);
-            out.push(t);
+            if round + 1 >= self.most.get() || self.short.get() {
+                break;
+            }
         }
         out
     }
@@ -317,8 +402,9 @@ impl<'a> Program<'a> {
                 {
                     continue;
                 }
-                for a in self.assigns.get(m.as_str()).into_iter().flatten() {
-                    if !a.keyword {
+                let list = self.assigns.get(m.as_str()).map(|v| &v.list);
+                for a in list.into_iter().flatten() {
+                    if !a.keyword && self.fits(room::spend(a.expr.len() + HOLE)) {
                         out.push_str(" , ");
                         out.push_str(&a.expr);
                     }
@@ -377,6 +463,10 @@ impl<'a> Program<'a> {
         }
         let all = m.get(0)?;
         let args = arguments(&self.code[all.end()..]);
+        if !self.cut(args.iter().map(|a| a.len()).sum()) {
+            return None;
+        }
+        let at = Some(all.start()).filter(|at| self.straight.call(*at));
         let route = ROUTE.is_match(all.as_str());
         let name = m[3].to_ascii_lowercase();
         let first = args.first().copied().unwrap_or("");
@@ -384,17 +474,20 @@ impl<'a> Program<'a> {
             let k = URL_KEY.find(a).filter(|k| k.start() <= 1)?;
             Some(&a[k.end()..])
         });
-        let url = match name.as_str() {
-            "post" | "put" | "patch" | "delete" => keyword.unwrap_or(first).to_string(),
-            "graphql" => "'https://api.github.com/graphql'".to_string(),
+        // The place its names are read at: the call, or none for text out of other statements.
+        let (url, at) = match name.as_str() {
+            "post" | "put" | "patch" | "delete" => (keyword.unwrap_or(first).to_string(), at),
+            "graphql" => ("'https://api.github.com/graphql'".to_string(), at),
             _ => {
                 // The options as written, with those a name holds.
                 let options = self.closure(&args);
-                let lead = self.texts(first).swap_remove(0);
+                let written = args.join(", ").len();
+                let place = |from: usize| at.filter(|_| from < written);
+                let lead = self.texts(first, at).swap_remove(0);
                 let lead = lead.trim();
                 let verb = lead.split(' ').next().unwrap_or("").to_ascii_uppercase();
                 let known = ["GET", "HEAD", "OPTIONS", "POST", "PUT", "PATCH", "DELETE"];
-                let (write, url) = if known.contains(&verb.as_str()) {
+                let (write, url, at) = if known.contains(&verb.as_str()) {
                     // `request("POST", url)`, `octokit.request("POST /repos/..")`.
                     let rest = lead[verb.len()..].trim();
                     let url = if rest.is_empty() {
@@ -402,16 +495,29 @@ impl<'a> Program<'a> {
                     } else {
                         format!("'{rest}'")
                     };
-                    (!matches!(verb.as_str(), "GET" | "HEAD" | "OPTIONS"), url)
+                    (
+                        !matches!(verb.as_str(), "GET" | "HEAD" | "OPTIONS"),
+                        url,
+                        at,
+                    )
                 } else {
-                    let mut methods = METHOD.find_iter(&options).map(|k| &options[k.end()..]);
+                    let mut methods = METHOD.captures_iter(&options).filter_map(|k| {
+                        let value = match k.get(1) {
+                            Some(name) => name.as_str(),
+                            None => {
+                                let rest = &options[k.get(0)?.end()..];
+                                &rest[..end_of(rest, true)]
+                            }
+                        };
+                        Some((value, place(k.get(0)?.start())))
+                    });
                     let write = match methods.next() {
-                        Some(m) => std::iter::once(m).chain(methods).any(|m| {
+                        Some(m) => std::iter::once(m).chain(methods).any(|(m, at)| {
                             let read = |t: &String| {
                                 let t = t.trim().to_ascii_uppercase();
                                 matches!(t.as_str(), "GET" | "HEAD" | "OPTIONS")
                             };
-                            !self.texts(&m[..end_of(m, true)]).iter().all(read)
+                            !self.texts(m, at).iter().all(read)
                         }),
                         None => {
                             let positional = args.get(1).is_some_and(|a| {
@@ -425,28 +531,35 @@ impl<'a> Program<'a> {
                     let object = first.starts_with('{')
                         || name_of(first)
                             .and_then(|n| self.assigns.get(n))
-                            .is_some_and(|v| v.iter().any(|a| a.expr.starts_with('{')));
+                            .is_some_and(|v| v.list.iter().any(|a| a.expr.starts_with('{')));
                     let key = URL_KEY.find(&options).filter(|_| object);
-                    let url = match key {
+                    let (url, at) = match key {
                         Some(k) => {
                             let u = &options[k.end()..];
-                            &u[..end_of(u, true)]
+                            (&u[..end_of(u, true)], place(k.start()))
                         }
-                        None => keyword.unwrap_or(first),
+                        None => (keyword.unwrap_or(first), at),
                     };
-                    (write, url.to_string())
+                    (write, url.to_string(), at)
                 };
                 if !write {
                     return None;
                 }
-                url
+                (url, at)
             }
         };
         let unbound = |n: &str| !self.assigns.contains_key(n) && !url.contains("env.");
         let urls = if name_of(&url).is_some_and(unbound) {
-            self.all_urls()
+            let urls = self.all_urls();
+            if !self.cut(urls.iter().map(String::len).sum()) {
+                return None;
+            }
+            urls
         } else {
-            self.texts(&url)
+            let urls = self.texts(&url, at);
+            // A text cut at its limit does not show where it goes.
+            self.fits(urls.iter().all(|u| u.len() <= TEXT));
+            urls
         };
         urls.iter()
             .flat_map(|u| u.split_whitespace())
@@ -481,7 +594,7 @@ pub(super) fn program_rule(code: &str, default_branch: &str) -> Option<&'static 
     let judge = |code: &str| {
         let p = Program::new(code, default_branch);
         let mut why = CALL.captures_iter(code).filter_map(|m| p.call(&m));
-        why.next()
+        why.next().or(p.short.get().then_some(TOO_LONG))
     };
     if ESCAPED.is_match(code) {
         let plain = code.replace("\\\"", "\"").replace("\\'", "'");
