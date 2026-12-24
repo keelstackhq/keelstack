@@ -28,8 +28,8 @@ use crate::github::{
 use crate::output::{BosunError, CmdResult, Next, Outcome};
 
 /// The default checks the ruleset requires before a merge (spec D15, D32), reported as
-/// `pending_checks` while they are not green. `required` lets `BOSUN_REQUIRED_CHECKS` replace
-/// them, and `hoist.toml` `[github] required_checks` add to them; `bosun pr` does not need it.
+/// `pending_checks` while they are not green. `BOSUN_REQUIRED_CHECKS` and `hoist.toml`
+/// `[github] required_checks` add to them, never replace them (`bosun merge` reads this list too).
 pub const REQUIRED: [&str; 4] = checks::DEFAULT_REQUIRED;
 
 /// Read from the default branch, so a PR cannot change the checks that judge it.

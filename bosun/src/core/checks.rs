@@ -69,20 +69,15 @@ pub fn hoist_required(hoist_toml: &str) -> Option<Vec<String>> {
     )
 }
 
-/// The env value (comma-separated, empty entries dropped) is the explicit full override. Else the
-/// defaults, then the extra entries of `hoist.toml`: a repo can add checks, never drop defaults.
+/// The defaults, then the extra entries of `hoist.toml`, then those of the env value
+/// (comma-separated, empty entries dropped): both can add checks, never drop one.
 pub fn required_checks(env: Option<&str>, hoist_toml: Option<&str>) -> Vec<String> {
-    let from_env: Vec<String> = env
-        .unwrap_or("")
-        .split(',')
+    let from_env = (env.unwrap_or("").split(','))
         .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-        .collect();
-    if !from_env.is_empty() {
-        return from_env;
-    }
+        .filter(|s| !s.is_empty());
+    let from_hoist = hoist_toml.and_then(hoist_required).unwrap_or_default();
     let mut out: Vec<String> = DEFAULT_REQUIRED.iter().map(|s| s.to_string()).collect();
-    for c in hoist_toml.and_then(hoist_required).unwrap_or_default() {
+    for c in from_hoist.into_iter().chain(from_env) {
         if !out.contains(&c) {
             out.push(c);
         }
@@ -212,9 +207,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn precedence_env_then_hoist_then_defaults() {
+    fn hoist_and_env_only_add_to_the_defaults() {
         let h = "[github]\nrequired_checks = [\"a\", \"b\"]\n";
-        assert_eq!(required_checks(Some("x, ,y,"), Some(h)), ["x", "y"]);
+        let all = required_checks(Some("x, ,ci-ok,a,"), Some(h));
+        assert_eq!(all[..4], DEFAULT_REQUIRED);
+        assert_eq!(all[4..], ["a", "b", "x"]);
         assert_eq!(required_checks(Some(" , "), None), DEFAULT_REQUIRED);
         let extra = required_checks(None, Some(h));
         assert_eq!(extra[..4], DEFAULT_REQUIRED);
