@@ -1,6 +1,6 @@
-use std::io::IsTerminal;
+use std::io::{ErrorKind, IsTerminal, Write};
 
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, CommandFactory, Parser, Subcommand};
 use hoard::config::{Config, ServeArgs, TokenPaths, drop_empty_hoard_env, reject_secret_flags};
 use hoard::doctor::run_doctor;
 use hoard::r2::prune::run_prune;
@@ -41,6 +41,11 @@ enum Command {
     /// Restore or save the Vite+ task-cache directory.
     #[command(subcommand)]
     Vp(VpCommand),
+    /// Print a shell completion script.
+    Completions {
+        /// bash, elvish, fish, powershell or zsh.
+        shell: clap_complete::Shell,
+    },
 }
 
 #[derive(Args)]
@@ -85,6 +90,15 @@ fn init_logging() {
 
 fn run(cli: Cli) -> anyhow::Result<()> {
     match cli.command {
+        Command::Completions { shell } => {
+            let mut script = Vec::new();
+            clap_complete::generate(shell, &mut Cli::command(), "hoard", &mut script);
+            // A reader that stops early (`| head`) is not an error.
+            match std::io::stdout().write_all(&script) {
+                Err(e) if e.kind() != ErrorKind::BrokenPipe => Err(e.into()),
+                _ => Ok(()),
+            }
+        }
         Command::Env(paths) => {
             print!("{}", env_for(&paths)?);
             Ok(())

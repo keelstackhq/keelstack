@@ -20,6 +20,7 @@ axum.workspace = true
 bytes.workspace = true
 chrono = { workspace = true, features = ["clock", "std"] }
 clap = { workspace = true, features = ["derive", "env"] }
+clap_complete.workspace = true
 futures = { workspace = true, features = ["std"] }
 opendal = { workspace = true, features = ["services-fs", "services-ghac", "services-s3", "http-transport-reqwest", "layers-timeout"] }
 serde = { workspace = true, features = ["derive"] }

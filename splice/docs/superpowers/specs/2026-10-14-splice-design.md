@@ -55,6 +55,7 @@ Global flags on every command: `--json` (contract §8), `--yes` (no prompts, use
 | `splice diff [--to VERSION \| --ref R] [--channel NAME]` | Show what `update` would change, without writing. |
 | `splice explain <path>` | Print class, owning piece instance and matching glob of a path. |
 | `splice pieces <source> [--ref R] [--pre]` | List the pieces and variables of a template, read-only (§8.10). |
+| `splice completions <shell>` | Print a completion script for `bash`, `elvish`, `fish`, `powershell` or `zsh` to stdout; needs no repo, config or environment. An unknown shell is exit 2. With `--json` the script is in `messages`, one line each. |
 | `splice channel add <source> [--as NAME] [--ref R \| --track BRANCH] [--pre] [--piece ID[:NAME]]… [--data K=V]… [--only GLOB]… [--exclude GLOB]… [--allow-dirty] [--force] [--no-post]` | Render a template source into the repo as a named channel (channels spec §3). |
 | `splice channel remove <name> [--allow-dirty] [--force]` | Delete the channel's unedited files, strip its sections, then delete its lock last (channels spec §8). |
 
