@@ -314,6 +314,11 @@ The action runs the `hoard` binary for you. You can also run it yourself:
 | `hoard prune [--force]` | Deletes the oldest objects until the R2 or fs prefix fits in `max-size` (at most once per 24 h without `--force`). |
 | `hoard doctor` | Checks the storage credentials, bucket read/write and the R2 lifecycle rule, and prints the fixes. |
 | `hoard vp restore` / `hoard vp save` | Restores or saves the Vite+ task-cache directory (`--workspace`, default `.`); prints one line and exits 0 unless the setup is wrong. |
+| `hoard completions <shell>` | Prints a `bash`, `elvish`, `fish`, `powershell` or `zsh` completion script, e.g. `source <(hoard completions bash)`. |
+
+`hoard doctor --json` and `hoard prune --json` print one JSON object on stdout (`version`,
+`command`, `ok`, `exit_code`, `error` on failure, plus `checks` or the prune counts); logs go to
+stderr and the exit codes do not change. Fields: [spec §4.1](docs/superpowers/specs/2026-10-14-hoard-design.md#41-cli).
 
 R2 token permissions for the binary: with the default `--r2-lifecycle auto`, a read-write server
 needs Admin Read & Write, because it sets the bucket's lifecycle rule. `--r2-lifecycle verify`

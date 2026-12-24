@@ -37,6 +37,7 @@ pnpm dlx @keelstackhq/splice check         # exit 1 on drift, conflicts or an av
 | `splice diff [--to V \| --ref R]` | Show what `update` would change, as a unified diff; writes nothing; lists the migrations `update` would run (a message, or `migrations` in `--json`) |
 | `splice explain <path>` | Which piece owns a file and how splice treats it |
 | `splice pieces <source>` | List a template's pieces, which are `multiple`, their default instance names and their variables; read-only, needs no repo (`--json` adds `pieces` and `template` keys) |
+| `splice completions <shell>` | Print a `bash`, `elvish`, `fish`, `powershell` or `zsh` completion script (needs no repo), e.g. `source <(splice completions bash)` |
 | `splice channel add <source>` | Apply a second template next to the main one, with its own lock (see Channels) |
 | `splice channel remove <name>` | Remove a channel: delete its unedited files and blocks, then its lock |
 | `splice channel exclude <name> <path>...` | Add paths to a channel's stored `exclude` and drop them from its lock (idempotent; the files on disk are not touched) |
