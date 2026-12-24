@@ -78,7 +78,7 @@ fn bosun_app_puts_the_gate_jobs_on_the_app_token() {
                 let s = &steps[token];
                 assert!(
                     s["uses"].as_str().unwrap().starts_with(
-                        "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510"
+                        "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e"
                     ),
                     "{at} {path}"
                 );

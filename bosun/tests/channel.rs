@@ -700,3 +700,42 @@ fn the_splice_action_is_pinned_by_commit() {
         }
     }
 }
+
+/// Every action a channel workflow runs is pinned by full commit SHA: several of these jobs hold
+/// `BOSUN_APP_KEY`, and a moved tag would run in them. Local `./` workflows are the repo's own.
+#[test]
+fn every_channel_action_is_pinned_by_commit_sha() {
+    fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        for e in fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                files(&p, out);
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    let mut all = Vec::new();
+    files(&channel().join("pieces"), &mut all);
+    let (mut seen, mut bad) = (0, Vec::new());
+    for p in all {
+        for line in fs::read_to_string(&p).unwrap().lines() {
+            // Jinja may precede a step on its line (`{% raw %}      - uses: x`).
+            let t = line.rsplit("%}").next().unwrap().trim_start();
+            let t = t.strip_prefix("- ").unwrap_or(t);
+            let Some(spec) = t.strip_prefix("uses: ") else {
+                continue;
+            };
+            let spec = spec.split_whitespace().next().unwrap_or_default();
+            seen += 1;
+            let sha = spec.split_once('@').map_or("", |(_, r)| r);
+            if !spec.starts_with("./")
+                && !(sha.len() == 40 && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+            {
+                bad.push(format!("{}: {spec}", p.display()));
+            }
+        }
+    }
+    assert!(seen >= 15, "found only {seen} uses: lines");
+    assert!(bad.is_empty(), "{bad:#?}");
+}

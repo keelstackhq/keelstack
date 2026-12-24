@@ -1213,14 +1213,17 @@ fn ts_pnpm_runs_pr_code_only_in_the_required_check_after_bosun_trusted() {
                 if let Some(u) = s["uses"].as_str() {
                     assert!(
                         [
-                            "actions/checkout@v4",
-                            "actions/setup-node@v4",
+                            "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1",
+                            "actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce",
                             "taiki-e/install-action@4a76afe23f9e08d2d9550fb56e556444e8611d21"
                         ]
                         .contains(&u.split(" #").next().unwrap_or(u)),
                         "{u} in {TRUSTED}"
                     );
                     assert!(s["with"].get("cache").is_none(), "{s}");
+                    if u.starts_with("actions/setup-node@") {
+                        assert_eq!(s["with"]["package-manager-cache"], false, "{s}");
+                    }
                 }
                 let run = s["run"].as_str().unwrap_or_default();
                 assert!(!run.contains("pnpm install"), "{run}");
@@ -1795,7 +1798,7 @@ fn the_pnpm_steps_follow_the_configured_ts_stack_paths() {
     for u in [
         "pnpm/action-setup@",
         "actions/setup-node@",
-        "keelstackhq/keelstack/hoard@v0",
+        "keelstackhq/keelstack/hoard@",
     ] {
         let s = b
             .iter()

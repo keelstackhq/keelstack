@@ -1,0 +1,1 @@
+- bosun channel: every action in the generated workflows is pinned by commit SHA (checkout v7.0.1, setup-node v7.2.0, pnpm/action-setup v6.1.1, create-github-app-token v3.5.0, hoard v0.30.0).
