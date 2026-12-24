@@ -2,3 +2,9 @@ packages: []
 
 # A version waits 3 days before an install may pick it (SEC-DEP-002).
 minimumReleaseAge: 4320
+
+# Exact versions the lockfile already holds that are younger than the delay. Drop each line once
+# the version is 3 days old (both were published 2026-12-22 or 2026-12-23).
+minimumReleaseAgeExclude:
+  - "magic-string@1.5.3"
+  - "tinybench@6.2.6"

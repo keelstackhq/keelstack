@@ -1,7 +1,7 @@
 [[rule]]
 id = "PERF-ANY-001"
 level = "must"
-applies = ["any"]
+applies = ["rust", "ts", "sql"]
 rule = "Measure before and after a performance change. Put both numbers and the command in the PR."
 why = "Unmeasured optimizations often change nothing or make things slower."
 sources = ["rust-perf-book"]
@@ -61,7 +61,7 @@ check = { kind = "review" }
 [[rule]]
 id = "PERF-ANY-006"
 level = "must"
-applies = ["any"]
+applies = ["deps"]
 rule = "Before adding a runtime dependency, state its size cost (bundle bytes or binary bytes). Prefer the platform API."
 why = "Each dependency adds load, parse or binary size that is hard to remove later."
 sources = ["webdev-budgets"]

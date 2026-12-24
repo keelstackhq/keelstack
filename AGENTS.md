@@ -71,7 +71,8 @@ folders and has one required check, `ci-ok` (D-007: run it locally first, push o
 - Rules live in `advice/` (D-036). Before changing code run `bosun advice show <paths>`.
 - MUST rules bind. A rule that cannot hold needs a waiver in `.bosun/advice.toml` (reason and
   expiry), never a silent skip.
-- REQUIRED in every PR body (CI `ci-advice` fails when an evidence rule has no line):
+- REQUIRED in the PR body when the PR changes code or dependency files (CI `ci-advice` fails when an
+  evidence rule of the changed paths has no line):
 
   ```
   Advice:

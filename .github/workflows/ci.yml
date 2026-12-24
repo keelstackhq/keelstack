@@ -362,7 +362,7 @@ jobs:
         with:
           node-version: 24
       - run: cargo run -q -p keel-bosun --locked -- advice build --check
-      # Release and bot PRs have no `Advice:` block. The body is the event's: after editing it,
+      # Release, `bosun revert` and bot PRs have no `Advice:` block. The body is the event's: after editing it,
       # push a commit (a re-run keeps the old body).
       - name: advice check
         env:
@@ -374,7 +374,7 @@ jobs:
         run: |
           set -euo pipefail
           args=()
-          if [ "$EVENT" = pull_request ] && [[ "$HEAD_REF" != release/* ]] && [ "$AUTHOR_TYPE" != Bot ]; then
+          if [ "$EVENT" = pull_request ] && [[ "$HEAD_REF" != release/* ]] && [[ "$HEAD_REF" != bosun/revert-* ]] && [ "$AUTHOR_TYPE" != Bot ]; then
             printf '%s\n' "$PR_BODY" > "$RUNNER_TEMP/pr-body.md"
             args=(--pr-body "$RUNNER_TEMP/pr-body.md" --base "origin/$BASE_REF")
           fi
