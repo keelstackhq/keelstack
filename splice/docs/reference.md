@@ -227,8 +227,14 @@ body by source; `to` needs `scope: main`), `token` (default `github.token`), `br
 |---|---|---|
 | `updated` | clean update | commits to the branch, opens or edits the PR |
 | `conflicts` | merge conflicts | same, PR title starts with `[conflicts]` |
-| `current` | nothing to do | closes an open bot PR |
+| `current` | nothing to do | closes an open bot PR and deletes its branch |
 | `drift` | owned files edited locally | fails with splice's messages, pushes nothing |
+
+**Your commits on the bot branch are safe.** If the branch has a commit that is neither on the
+default branch nor authored and committed by `github-actions[bot]`, or gets one during the run, the
+bot leaves the branch and its PR as they are, prints a warning and succeeds (`pr-url` is empty). It
+resumes once you merge or close the PR and delete the branch. To check, it fetches the full history
+of a shallow checkout when the branch exists. `branch` must not be the default branch.
 
 **Token.** Plain `GITHUB_TOKEN` (the default) cannot push changes under `.github/workflows/`, and
 the PRs it opens trigger no `pull_request` workflows, so the bot PR gets no CI. Use a GitHub App
