@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
-use clap::Parser;
 use clap::error::ErrorKind;
+use clap::{CommandFactory, Parser};
 use hoist::{Cli, render_json, render_json_error, render_json_error_kind, render_table};
 use std::process::ExitCode;
 
@@ -68,6 +68,16 @@ fn main() -> ExitCode {
         };
     }
     let json = cli.json;
+    // The script is the output, so there is no report. With `--json`, `run` refuses below.
+    if let hoist::Command::Completions { shell } = cli.command
+        && !json
+    {
+        let mut script = Vec::new();
+        clap_complete::generate(shell, &mut Cli::command(), "hoist", &mut script);
+        // A closed pipe (`| head`) is not an error.
+        let _ = std::io::Write::write_all(&mut std::io::stdout(), &script);
+        return ExitCode::SUCCESS;
+    }
     // `apply --emit-secrets`: stdout holds only the credential lines, so the report goes to
     // stderr.
     let emit = matches!(
@@ -166,7 +176,18 @@ fn command_name(args: &[String]) -> String {
     words.join(" ")
 }
 
-const KNOWN: [&str; 12] = [
-    "explain", "plan", "apply", "check", "import", "init", "auth", "release", "secrets", "org",
-    "system", "fleet",
+const KNOWN: [&str; 13] = [
+    "explain",
+    "plan",
+    "apply",
+    "check",
+    "import",
+    "init",
+    "auth",
+    "release",
+    "secrets",
+    "org",
+    "system",
+    "fleet",
+    "completions",
 ];

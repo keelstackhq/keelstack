@@ -146,7 +146,7 @@ pub fn mint_scoped(
     }
     let written = match http.send_json(Method::Post, "/user/tokens", Some(&body)) {
         Ok(w) => w,
-        Err(e @ HttpError::Transport { .. }) => {
+        Err(e) if e.is_ambiguous() => {
             let next = scope.next;
             return Err(HoistError::Network(format!(
                 "{e}. A token named `{name}` may have been created; {next}, or revoke it in the \
@@ -191,9 +191,10 @@ pub fn revoke_token(http: &Http, id: &str) -> Result<(), HoistError> {
     }
 }
 
-/// Mint, seal into `CLOUDFLARE_API_TOKEN`, then revoke the replaced tokens. A failed seal
-/// revokes the new token first. `groups`: permission group ids resolved in apply's preflight,
-/// else resolved here.
+/// Mint, seal into `CLOUDFLARE_API_TOKEN`, then revoke the replaced tokens. A refused seal
+/// revokes the new token first; one that may have stored it revokes nothing. A failed revocation
+/// does not stop the others. `groups`: permission group ids resolved in apply's preflight, else
+/// resolved here.
 fn deploy_token(
     cf: &Http,
     gh: &Http,
@@ -206,17 +207,18 @@ fn deploy_token(
         Some(groups) => mint_with_groups(cf, d, name, groups, false)?,
         None => mint_deploy_token(cf, d, name)?,
     };
-    if let Err((err, written)) = put_home_partial(gh, d, API_TOKEN_SECRET, &value) {
-        if !written.is_empty() {
-            // Some environments hold the new token now: keep it, and the old ones too.
+    if let Err(err) = put_home_partial(gh, d, API_TOKEN_SECRET, &value) {
+        if err.may_be_stored() {
+            // Something holds the new token now, or may: keep it, and the old ones too.
             return Err(HoistError::Network(format!(
-                "{err}. The new deploy token {id} is sealed into environment(s) {} but not the \
-                 rest; run `hoist apply` again to finish (no token was revoked)",
-                written.join(", ")
+                "{err}. The new deploy token {id} {}; no token was revoked: run `hoist secrets \
+                 rotate` to finish (it stores a fresh token everywhere, then revokes {id} and \
+                 the older ones)",
+                err.whereabouts()
             )));
         }
         return Err(match revoke_token(cf, &id) {
-            Ok(()) => err,
+            Ok(()) => err.into(),
             Err(_) => HoistError::Network(format!(
                 "{err}. The new Cloudflare token {id} ({name}) could not be revoked; revoke it \
                  by hand in the Cloudflare dashboard (My Profile, API Tokens)"
@@ -224,16 +226,20 @@ fn deploy_token(
         });
     }
     drop(value);
-    for old in replace_ids {
-        if let Err(err) = revoke_token(cf, old) {
-            return Err(HoistError::Network(format!(
-                "{err}. The new deploy token was written and sealed into \
-                 {API_TOKEN_SECRET}; only the revocation of {old} failed. Revoke it by hand in \
-                 the Cloudflare dashboard"
-            )));
-        }
+    let failed: Vec<(&str, String)> = replace_ids
+        .iter()
+        .filter_map(|old| Some((old.as_str(), revoke_token(cf, old).err()?.to_string())))
+        .collect();
+    if failed.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let (ids, errors): (Vec<&str>, Vec<String>) = failed.into_iter().unzip();
+    Err(HoistError::Network(format!(
+        "{}. The new deploy token was written and sealed into {API_TOKEN_SECRET}; only the \
+         revocation of {} failed. Revoke by hand in the Cloudflare dashboard what is listed there",
+        errors.join("; "),
+        ids.join(", ")
+    )))
 }
 
 /// Apply one Cloudflare change. `Ok(Some(step))` means hoist could not do it and a human must.

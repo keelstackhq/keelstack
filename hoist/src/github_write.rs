@@ -128,16 +128,29 @@ fn execute_github_plain(http: &Http, d: &Desired, change: &Change) -> Result<(),
             match put {
                 Ok(_) => {}
                 // The plan has no required reviewers (private repo): still create the
-                // environment and its branch policy, then report the gap. Only a 422 that
-                // says so; any other 422 is a real error.
-                Err(HttpError::Rejected {
-                    status: 422,
-                    message,
-                    ..
-                }) if *release && reviewers_unavailable(&message) => {
+                // environment and its branch policy, then report the gap. Never when it may
+                // have reviewers now: a PUT without them would remove them. `exists` may be
+                // stale, so read it again.
+                Err(err) if *release && reviewers_unavailable(&err) => {
+                    let live = match http.get_json(&env) {
+                        Ok(Fetched::Ok(live)) if !has_reviewers(&live) => Some(live),
+                        Ok(Fetched::NotFound) => None,
+                        _ => {
+                            return Err(HoistError::Network(format!(
+                                "{err}; not retried without reviewers: environment `{name}` has \
+                                 required reviewers, or could not be read"
+                            )));
+                        }
+                    };
                     body.as_object_mut().map(|o| o.remove("reviewers"));
+                    if let Some(live) = live {
+                        carry_live(&live, &mut body);
+                    }
                     send(http, Method::Put, &env, &body)?;
-                    limited = Some(message);
+                    limited = Some(match err {
+                        HttpError::Rejected { message, .. } => message,
+                        err => err.to_string(),
+                    });
                 }
                 Err(err) => return Err(err.into()),
             }
@@ -218,6 +231,18 @@ fn carry_back(http: &Http, env: &str, body: &mut Value) -> Result<(), HoistError
             )));
         }
     };
+    carry_live(&live, body);
+    Ok(())
+}
+
+fn has_reviewers(live: &Value) -> bool {
+    live["protection_rules"]
+        .as_array()
+        .is_some_and(|rules| rules.iter().any(|r| r["type"] == "required_reviewers"))
+}
+
+/// Copy the settings a PUT would reset from the environment `live` into `body`.
+fn carry_live(live: &Value, body: &mut Value) {
     let rules = live["protection_rules"]
         .as_array()
         .cloned()
@@ -250,13 +275,27 @@ fn carry_back(http: &Http, env: &str, body: &mut Value) -> Result<(), HoistError
             _ => {}
         }
     }
-    Ok(())
 }
 
-/// Whether a 422 on the environment PUT says the plan allows no required reviewers.
-fn reviewers_unavailable(message: &str) -> bool {
+/// Whether the environment PUT failed with a 422 that says the plan allows no required reviewers:
+/// GitHub's "Failed to create the environment protection rule. Please ensure the billing plan
+/// supports the required reviewers protection rule.", or a like text. A 422 about a reviewer (an
+/// unknown user) is not one.
+fn reviewers_unavailable(err: &HttpError) -> bool {
+    let HttpError::Rejected {
+        status: 422,
+        message,
+        ..
+    } = err
+    else {
+        return false;
+    };
     let m = message.to_lowercase();
-    m.contains("reviewer") || m.contains("protection rule")
+    let plan = m.contains("billing plan")
+        || m.contains("not available on this plan")
+        || m.contains("protection rules are not available for this repository")
+        || plan_limited(message);
+    plan && (m.contains("reviewer") || m.contains("protection rule"))
 }
 
 /// Who approves the release environment, resolved in the apply preflight before any write:
@@ -500,7 +539,8 @@ fn deploy_keys_policy_step(d: &Desired) -> HumanStep {
 /// `tags_bypass = "deploy_key"`: a new ed25519 key (in memory only), added as the write
 /// deploy key `hoist: release tags`, its private key sealed into secret `RELEASE_TAG_KEY` of
 /// environment `env`. The environment's public key is read first, so a missing environment
-/// writes nothing; a failed seal deletes the key just added (by the id the POST returned).
+/// writes nothing; a refused seal deletes the key just added (by the id the POST returned), one
+/// that may have stored the private key keeps it.
 fn write_tag_key(
     http: &Http,
     d: &Desired,
@@ -537,6 +577,18 @@ fn write_tag_key(
             ref message,
             ..
         }) if deploy_keys_disallowed(message) => return Ok(Some(deploy_keys_policy_step(d))),
+        Err(err) if err.is_ambiguous() => {
+            let old = replace.iter().map(u64::to_string).collect::<Vec<_>>();
+            let not = match old.is_empty() {
+                true => String::new(),
+                false => format!(", not the older {}", old.join(", ")),
+            };
+            return Err(HoistError::Network(format!(
+                "{err}. A new write deploy key titled `{TAG_KEY_TITLE}` may exist; nothing holds \
+                 its private key: delete it if it is there (Settings → Deploy keys{not}), then \
+                 run `hoist apply` again"
+            )));
+        }
         Err(err) => return Err(err.into()),
     };
     let id = added
@@ -589,15 +641,40 @@ fn write_tag_key(
         }
         return Ok(None);
     };
+    if err.may_be_stored() {
+        let new = id.map_or("(id unknown)".to_string(), |id| id.to_string());
+        let old = replace
+            .iter()
+            .filter(|o| Some(**o) != id)
+            .map(u64::to_string)
+            .collect::<Vec<_>>()
+            .join(", ");
+        // With an older key of the same title hoist cannot tell which one the secret holds.
+        let next = if old.is_empty() {
+            "run `hoist apply` again: it re-keys if the secret is missing".to_string()
+        } else {
+            format!(
+                "look for secret {TAG_KEY_SECRET} in environment `{env}`: if it is there, delete \
+                 the old deploy key {old}, else delete deploy key {new} (Settings → Deploy \
+                 keys); then run `hoist apply` again"
+            )
+        };
+        return Err(HoistError::Network(format!(
+            "sealing {TAG_KEY_SECRET} into environment `{env}` failed: {err}; its value may be \
+             stored, so the new deploy key {new} is kept; {next}"
+        )));
+    }
     // A key whose private half is lost is useless (and drift): take it back.
     let undone = match id {
-        Some(id) => http
-            .send_json(
+        // A 404 is a key already gone (a retried DELETE whose first answer was lost).
+        Some(id) => matches!(
+            http.send_json(
                 Method::Delete,
                 &format!("{repo}/keys/{}", seg(&id.to_string())),
                 None,
-            )
-            .is_ok(),
+            ),
+            Ok(_) | Err(HttpError::Rejected { status: 404, .. })
+        ),
         None => false,
     };
     let after = if undone {

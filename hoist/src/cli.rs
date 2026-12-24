@@ -268,6 +268,8 @@ pub enum Command {
         #[command(subcommand)]
         command: SecretsCommand,
     },
+    /// Print a shell completion script on stdout (no repo, config or token; no --json)
+    Completions { shell: clap_complete::Shell },
 }
 
 #[derive(Debug, Subcommand)]
@@ -558,6 +560,7 @@ impl Command {
             Command::Secrets {
                 command: SecretsCommand::Repo { .. },
             } => "secrets repo init",
+            Command::Completions { .. } => "completions",
         }
     }
 }

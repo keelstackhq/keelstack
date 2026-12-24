@@ -47,6 +47,7 @@ hoist release plan            # next versions from .changeset/ (if config.json) 
 hoist release prepare         # open/update the release PR on branch hoist/release, or close it
 hoist release publish [--assets DIR] [--dry-run]  # tags, GitHub Releases, npm, crates.io, deploys (CI only)
 hoist release publish --only crates,npm [--npm-dir D] [--npm-tag T] [--provenance]  # registries only, no tags (CI; idempotent, exit 2: a package is not on its registry yet)
+hoist completions bash|zsh|fish|elvish|powershell  # completion script on stdout (no --json)
 hoist release check           # read-only: per package, published?, newest vs workspace, trusted publisher (unknown)
 hoist release bootstrap [--dry-run] [--yes]  # first publish + trusted publishers, locally with your logins
 ```
@@ -306,10 +307,11 @@ fix, never a failure.
 
 `hoist secrets rotate ID` rotates a credential of `system.toml`: `strategy = "auto"` (Cloudflare,
 Fly) creates the new credential, tests it, writes it into every storage (GitHub storages sealed,
-`fly-secret` on stdin of `fly secrets import`); `assisted`/`manual` print the
+`fly-secret` on stdin of `fly secrets import --stage`, then `fly secrets deploy`); `assisted`/`manual` print the
 steps (exit 2). Rotation order: new credential created and tested, stored everywhere, `system.toml`
 stamped, and the old credential revoked last, so a failure before the revoke leaves the old one
-working. `hoist system stamp ID --created YYYY-MM-DD [--expires YYYY-MM-DD|never] [--by WHO]
+working. The new one is revoked only when no storage can hold it; else both stay, `rotation.pending_ref`
+records the new id, and running the command again finishes. `hoist system stamp ID --created YYYY-MM-DD [--expires YYYY-MM-DD|never] [--by WHO]
 [--via TEXT] [--ref PROVIDER_REF] [--file PATH]` records a rotation done by hand (`--via` is
 `created_via`, `--ref` the provider's id for the credential, never a value). `SYSTEM.md` and
 `system.toml` are written atomically (temp file, rename; mode kept; a symlinked `SYSTEM.md` is
@@ -324,8 +326,10 @@ cells of `cells.toml` (JSON Schema `schema/cells.schema.json`, example `examples
 wave by wave (default `staging, trial, shared, dedicated`). Each cell is health-gated (GET its
 `health_url` until 2xx, optionally with the digest in the body); the first failure stops the
 rollout and rolls that cell back to its previous image (`--rollback-wave` also the healthy cells
-of its wave); later cells are untouched, exit 1. `plan` runs nothing. Drivers: `fly`
-(`fly deploy --image <image>@<digest> --app APP -c CONFIG`; previous image from `fly releases`) and
+of its wave); later cells are untouched, exit 1. Each command has a deadline
+(`command_timeout_secs`, default 900): a hung one is killed with its process group, counts as
+failed and is rolled back. `plan` runs nothing. Drivers: `fly`
+(`fly deploy --image <image>@<digest> --app APP -c CONFIG`; previous image from the newest successful one in `fly releases`) and
 `command` (your own `deploy`, `rollback` and `current` argument lists with `{image}` `{digest}`
 `{cell}` `{previous}`), so ECS, Cloud Run, k8s or anything else work. Secrets are never in the
 file; commands run with your environment (`sops exec-env`). Spec §18.
@@ -439,11 +443,12 @@ write:
 
 ```bash
 hoist apply --secrets-to gh-env:backups   # sealed secrets of GitHub environment `backups` (must exist)
-hoist apply --secrets-to fly:my-app       # `fly secrets import -a my-app`, lines on stdin (HOIST_FLY: the fly program)
+hoist apply --secrets-to fly:my-app       # `fly secrets import --stage` and `fly secrets deploy`, lines on stdin (HOIST_FLY: the fly program)
 hoist apply --emit-secrets | ...          # the lines on stdout; refused on a terminal, a file (and always on non-Unix builds) and with --json; the report goes to stderr
 ```
 
-If delivery fails, hoist revokes the new token and exits 1; if the revoke fails too, the human
+If delivery fails, hoist exits 1. It revokes the new token when nothing can hold the credentials; else the
+token stays and the human step `cloudflare:r2-token-kept` says how to finish. If the revoke fails, the human
 step `cloudflare:revoke` says to delete the token named `hoist:<owner>/<repo>:r2:<bucket>` in the
 dashboard. To replace the credentials, delete
 the token in the Cloudflare dashboard and apply again. The token has no expiry and `--prune`

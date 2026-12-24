@@ -13,6 +13,7 @@ pub const FILE: &str = "cells.toml";
 pub const DEFAULT_WAVES: [&str; 4] = ["staging", "trial", "shared", "dedicated"];
 pub const DEFAULT_TIMEOUT_SECS: u64 = 300;
 pub const DEFAULT_INTERVAL_SECS: u64 = 5;
+pub const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 900;
 
 static ID: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[a-z0-9][a-z0-9._-]*$").unwrap());
 static DIGEST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^sha256:[0-9a-f]{64}$").unwrap());
@@ -49,6 +50,8 @@ pub struct Cell {
     pub health_contains: Option<String>,
     pub health_timeout_secs: Option<u64>,
     pub health_interval_secs: Option<u64>,
+    /// Deadline of one `deploy`, `rollback` or `current` command (default 900).
+    pub command_timeout_secs: Option<u64>,
     pub fly: Option<FlyParams>,
     pub command: Option<CommandParams>,
 }
@@ -84,6 +87,13 @@ pub fn valid_digest(d: &str) -> bool {
 }
 
 impl Cell {
+    /// How long one `deploy`, `rollback` or `current` command may run.
+    pub fn command_deadline(&self) -> std::time::Duration {
+        std::time::Duration::from_secs(
+            self.command_timeout_secs
+                .unwrap_or(DEFAULT_COMMAND_TIMEOUT_SECS),
+        )
+    }
     pub fn timeout(&self) -> u64 {
         self.health_timeout_secs.unwrap_or(DEFAULT_TIMEOUT_SECS)
     }
@@ -175,6 +185,12 @@ impl CellsFile {
                 return Err(err(
                     file,
                     format!("cell `{n}`: health timeout and interval must be > 0"),
+                ));
+            }
+            if c.command_timeout_secs == Some(0) {
+                return Err(err(
+                    file,
+                    format!("cell `{n}`: `command_timeout_secs` must be > 0"),
                 ));
             }
             if let Some(t) = &c.health_contains {
