@@ -223,7 +223,7 @@ fn a_reapplied_author_verdict_stays_red() {
 }
 
 /// `bosun review-ci 42` with a reply of this confidence.
-fn review_ci(fake: &FakeGithub, confidence: f64) {
+fn review_ci(fake: &FakeGithub, confidence: f64) -> FakeAnthropic {
     let ai = FakeAnthropic::start(&verdict("approve", confidence, false));
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join(".bosun")).unwrap();
@@ -238,6 +238,7 @@ fn review_ci(fake: &FakeGithub, confidence: f64) {
         .output()
         .unwrap();
     assert_eq!(out.status.code(), Some(0), "{}", one_object(&out.stdout));
+    ai
 }
 
 #[test]
@@ -256,4 +257,26 @@ fn review_ci_does_not_count_the_authors_record() {
     seed(&fake, "author", HEAD, 0.99);
     review_ci(&fake, 0.86);
     red(&fake, "below 0.90");
+}
+
+#[test]
+fn review_ci_is_told_to_block_instead_of_escalating() {
+    let system = |base: &str| {
+        let fake = setup(base, "Closes #7");
+        let ai = review_ci(&fake, 0.95);
+        ai.requests()[0].body["system"]
+            .as_str()
+            .unwrap()
+            .to_string()
+    };
+    let s = system(UNATTENDED);
+    assert!(s.contains("unattended policy (D-033)"), "{s}");
+    assert!(s.contains("do not set `escalate_risk`"), "{s}");
+    assert!(s.contains("a finding with severity blocker"), "{s}");
+    assert!(!s.contains("you set escalate_risk to true"), "{s}");
+    assert!(!s.contains("a major finding"), "{s}");
+    // The base decides: the checkout says unattended here too.
+    let s = system(&UNATTENDED.replace("\"unattended\"", "\"quorum\""));
+    assert!(!s.contains("unattended"), "{s}");
+    assert!(s.contains("a finding with severity major, and you set escalate_risk to true"));
 }
