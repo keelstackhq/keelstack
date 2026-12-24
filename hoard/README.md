@@ -333,6 +333,10 @@ Run `hoard serve --help` for every flag; defaults are in
 is ignored for `r2` (see [spec §6.5](docs/superpowers/specs/2026-10-14-hoard-design.md#65-packing-turborepo-artifacts-pack-on)).
 `refresh-on-hit` (R2 only, on by default): [How the bucket stays bounded](#how-the-bucket-stays-bounded).
 
+`hoard serve` cleans up after killed servers when it starts: upload spool directories that no
+running process holds, and, with `storage=fs`, temp files under `<fs-root>/.hoard-tmp` older than
+24 h.
+
 ## CircleCI and other CI
 
 CircleCI has no GitHub cache: use `fs` or `r2`. [docs/circleci.md](docs/circleci.md) has a full

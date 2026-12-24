@@ -25,8 +25,10 @@ use crate::ratelimit::RateGate;
 use crate::redact::redacted;
 use crate::server::{AppState, router};
 use crate::stats::{Stats, StatsSnapshot, human_bytes, render_summary};
-use crate::store::{Store, StoreError, build_operator};
-use crate::writebehind::{CONCURRENCY, DRAIN_TIMEOUT, WriteBehind, default_spool_dir};
+use crate::store::{Store, StoreError, build_operator, sweep_fs_tmp};
+use crate::writebehind::{
+    CONCURRENCY, DRAIN_TIMEOUT, SpoolLock, WriteBehind, default_spool_dir, lock_spool, sweep_spools,
+};
 
 /// Key prefix used by the fs backend.
 const FS_PREFIX: &str = "cache/";
@@ -252,19 +254,23 @@ async fn run_serve_within(cfg: Config, grace: Duration) -> anyhow::Result<()> {
 
     let stats = Arc::new(Stats::default());
     let rate_gate = Arc::new(RateGate::default());
+    let spool_dir = default_spool_dir();
+    sweep_stale(&cfg, &spool_dir);
+    // Claimed before anything creates the dir; held until the server ends.
+    let _spool_lock = claim_spool(&cfg, &spool_dir);
     let packs = start_packs(
         &cfg,
         &prefix,
         &stats,
         &rate_gate,
         PackBackend::from_config,
-        default_spool_dir(),
+        spool_dir.clone(),
     )?;
     // Packing replaces write-behind for Turborepo artifacts.
     let write_behind = if packs.is_some() {
         None
     } else {
-        start_write_behind(&cfg, &store, &stats, &rate_gate)
+        start_write_behind(&cfg, &store, &stats, &rate_gate, spool_dir)
     };
     let refresh = start_refresher(&cfg, &stats);
     let (shutdown_tx, mut shutdown_rx) = mpsc::channel::<oneshot::Sender<StatsSnapshot>>(8);
@@ -407,11 +413,11 @@ fn start_write_behind(
     store: &Arc<Store>,
     stats: &Arc<Stats>,
     gate: &Arc<RateGate>,
+    dir: PathBuf,
 ) -> Option<Arc<WriteBehind>> {
     if !cfg.write_behind || cfg.mode != Mode::ReadWrite {
         return None;
     }
-    let dir = default_spool_dir();
     if let Err(e) = std::fs::create_dir_all(&dir) {
         warn!(
             path = %dir.display(),
@@ -428,6 +434,30 @@ fn start_write_behind(
         dir,
         CONCURRENCY,
     )))
+}
+
+/// Removes, in the background (startup must stay quick), what killed servers left behind.
+fn sweep_stale(cfg: &Config, spool_dir: &Path) {
+    let root = spool_dir.parent().map(Path::to_path_buf);
+    let fs_root = (cfg.storage == Storage::Fs).then(|| cfg.fs_root.clone());
+    tokio::task::spawn_blocking(move || {
+        if let Some(root) = root {
+            sweep_spools(&root);
+        }
+        if let Some(fs_root) = fs_root {
+            sweep_fs_tmp(&fs_root);
+        }
+    });
+}
+
+/// The lock on the spool dir, when this run spools at all.
+fn claim_spool(cfg: &Config, dir: &Path) -> Option<SpoolLock> {
+    if cfg.mode != Mode::ReadWrite || !(cfg.pack || cfg.write_behind) {
+        return None;
+    }
+    lock_spool(dir)
+        .inspect_err(|e| warn!(path = %dir.display(), error = %e, "cannot lock the spool dir"))
+        .ok()
 }
 
 /// What `refresh-on-hit` does in this run (spec §7.3).
