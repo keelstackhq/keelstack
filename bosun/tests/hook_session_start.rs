@@ -263,3 +263,13 @@ fn a_failing_pr_read_leaves_the_context_as_it_was() {
     assert!(!after.contains("PR #"), "{after}");
     assert_eq!(after, before);
 }
+
+#[test]
+fn the_pr_line_skips_the_repos_default_branch_not_a_fixed_name() {
+    let (fake, tmp) = (FakeGithub::start(), repo());
+    fake.repo_set("default_branch", json!("trunk"));
+    on_branch(tmp.path(), "trunk");
+    fake.pull(7, "from trunk", "trunk", "b");
+    let text = start(&fake.url(), tmp.path(), "2026-10-22T10:00:00Z");
+    assert!(!text.contains("PR #"), "{text}");
+}

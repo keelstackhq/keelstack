@@ -479,6 +479,20 @@ fn execute(
         "skipped": false,
     });
     if report {
+        let failed = if status == 0 {
+            Vec::new()
+        } else {
+            non_advisory_failures(&captured)
+        };
+        if !failed.is_empty() {
+            // Report mode covers advisories only: the gate keeps its exit status.
+            run["warnings"] = json!([format!(
+                "deps gate in report mode: `{}` exited {status} and failed on {}, which report mode does not cover",
+                argv.join(" "),
+                failed.join(", ")
+            )]);
+            return Ok(run);
+        }
         let count = if status == 0 {
             0
         } else {
@@ -609,20 +623,63 @@ fn spawn_capture(argv: &[String], dir: &Path) -> Result<(i64, f64, String), Bosu
     Ok((out.status.code().map_or(-1, i64::from), secs, text))
 }
 
-/// Advisories in an audit's output: `N vulnerabilities found` (pnpm, npm), else the number of
+/// The advisory findings an audit names: a number above 0 before `vulnerabilit..` with only
+/// words of severity between them (`3 vulnerabilities found`, npm's `1 high severity
+/// vulnerability`), so `error 500: vulnerability database down` is none.
+fn findings(out: &str) -> Option<u64> {
+    const BETWEEN: &[&str] = &[
+        "critical", "high", "moderate", "medium", "low", "info", "severity", "known", "security",
+    ];
+    out.lines().find_map(|line| {
+        let mut n = None;
+        for w in line.split_whitespace() {
+            if w.starts_with("vulnerabilit") && n.is_some() {
+                return n;
+            }
+            match w.parse::<u64>() {
+                Ok(k) => n = (k > 0).then_some(k),
+                Err(_) if BETWEEN.contains(&w.to_ascii_lowercase().as_str()) => {}
+                Err(_) => n = None,
+            }
+        }
+        None
+    })
+}
+
+/// Advisories in an audit's output: its [`findings`] (pnpm, npm), else the number of
 /// `error[...]` lines (cargo-deny), else 1 (the command failed).
 fn advisory_count(out: &str) -> u64 {
-    for line in out.lines() {
-        let mut w = line.split_whitespace();
-        if let (Some(n), Some(v)) = (w.next(), w.next())
-            && let Ok(n) = n.parse::<u64>()
-            && v.starts_with("vulnerabilit")
-        {
-            return n;
-        }
+    let lines = || out.lines().filter(|l| l.starts_with("error[")).count() as u64;
+    findings(&strip_ansi(out)).unwrap_or_else(lines).max(1)
+}
+
+/// What a failed audit failed on besides advisories: the cargo-deny checks its summary line
+/// (`advisories ok, bans FAILED, ...`) names, or `crash` when the output shows neither such a
+/// check nor an advisory finding (the tool did not get as far as judging). Empty: advisories only.
+fn non_advisory_failures(out: &str) -> Vec<&'static str> {
+    let text = strip_ansi(out);
+    let failed: Vec<&str> = ["bans", "licenses", "sources"]
+        .into_iter()
+        .filter(|c| text.contains(&format!("{c} FAILED")))
+        .collect();
+    if !failed.is_empty() {
+        return failed;
     }
-    let n = out.lines().filter(|l| l.starts_with("error[")).count() as u64;
-    n.max(1)
+    if findings(&text).is_some() || text.contains("advisories FAILED") {
+        Vec::new()
+    } else {
+        vec!["crash"]
+    }
+}
+
+/// `out` without ANSI colour codes (`CARGO_TERM_COLOR=always` colours cargo-deny's output).
+fn strip_ansi(out: &str) -> String {
+    let mut parts = out.split('\u{1b}');
+    let mut text = parts.next().unwrap_or_default().to_string();
+    for p in parts {
+        text.push_str(p.split_once('m').map_or(p, |(_, rest)| rest));
+    }
+    text
 }
 
 /// The highest severity word in the output (the `Severity:` summary line when there is one).

@@ -11,10 +11,15 @@ use crate::core::glob;
 use crate::core::lease::{Conflict, Lease};
 use crate::core::meta::OPEN;
 
+mod api;
+mod api_code;
+mod api_vars;
 mod interp;
 mod literals;
 mod prose;
+mod room;
 mod settings;
+mod straight;
 pub use interp::script_rules;
 pub use interp::{Script, host_binary, interpreter_name};
 pub use settings::settings_rule;
@@ -199,6 +204,7 @@ pub fn tool_rules(
         if let Some(why) = identity_tamper(command, own) {
             return Some(why);
         }
+        room::begin(command);
         return bash_rules(command, branch_at, default_branch);
     }
     if let Some(name) = tool.strip_prefix("mcp__github__") {
@@ -209,6 +215,9 @@ pub fn tool_rules(
         // read-only tools are skipped; a tool not listed is judged below (fails closed).
         if READ_ONLY_GITHUB.contains(&name) {
             return None;
+        }
+        if let Some(why) = api::mcp_rule(name, input, default_branch) {
+            return Some(format!("`{tool}` is refused ({why})"));
         }
         // A label tool is judged on its whole input; any other tool only on its label fields,
         // so a PR or issue body that names a state label in prose is not a label edit.
@@ -977,7 +986,9 @@ pub fn pushes(
     };
     // The branch only decides refusals, which `tool_rules` already made.
     let branch_at = |_: &[String]| Some(String::new());
+    room::begin(command);
     let _ = check(command, &branch_at, default_branch, 0, Some(&sinks));
+    room::begin(command);
     let _ = interp::script_walk(command, read, &branch_at, default_branch, Some(&sinks));
     let shell = shell.into_inner();
     // An outer push is dropped only when the nested walk reported the same refs.
@@ -1064,6 +1075,11 @@ fn check_in(
     texts
         .iter()
         .find_map(|t| check_segments(t, branch_at, default_branch, depth, sinks))
+        .or_else(|| {
+            // Only text a shell runs: a quoted `( )` group that mentions an API call is data.
+            let mut run = texts.iter().filter(|_| globs);
+            run.find_map(|t| api::shell_rule(t, default_branch))
+        })
 }
 
 /// The commands of one text of [`check_in`] (its nested groups are judged there): interpreter
@@ -3683,11 +3699,14 @@ fn strip_data_heredocs(command: &str, depth: usize) -> (String, String, Vec<Stri
 }
 
 fn http_rule(segment: &str) -> Option<&'static str> {
-    if GRAPHQL_WRITES.iter().any(|m| segment.contains(m)) {
+    let clean = api::norm(segment);
+    let has = |w: &str| segment.contains(w) || clean.contains(w);
+    if GRAPHQL_WRITES.iter().any(|m| has(m)) {
         return Some("GraphQL merge or ref mutation");
     }
-    let github = segment.contains("api.github.com") || segment.contains("/repos/");
-    (github && HTTP_WRITES.iter().any(|w| segment.contains(w)))
+    let low = clean.to_ascii_lowercase();
+    let github = low.contains("api.github.com") || low.contains("/repos/");
+    (github && HTTP_WRITES.iter().any(|w| has(w) || low.contains(w)))
         .then_some("GitHub API merge, ref, release or auto-merge write")
 }
 
@@ -3741,12 +3760,10 @@ fn gh_rule(args: &[&str], segment: &str) -> Option<&'static str> {
 
 /// `gh api ARGS`: the args after `api`.
 fn api_rule(rest: &[&str], segment: &str) -> Option<&'static str> {
-    // Quotes and backslashes do not hide a path word (`pulls/1/'merge'`).
-    let clean: Vec<String> = rest
-        .iter()
-        .map(|a| a.replace(['\'', '"', '\\'], ""))
-        .collect();
-    if GRAPHQL_WRITES.iter().any(|m| segment.contains(m)) {
+    // Quotes, backslashes and percent-encoding do not hide a path word (`pulls/1/'merge'`).
+    let clean: Vec<String> = rest.iter().map(|a| api::norm(a)).collect();
+    let text = api::norm(segment);
+    if (GRAPHQL_WRITES.iter()).any(|m| segment.contains(m) || text.contains(m)) {
         Some("GraphQL merge or ref mutation")
     } else if graphql_hidden(rest) {
         Some("a GraphQL query the guard cannot see")
@@ -4432,6 +4449,15 @@ fn glob_rule(command: &str, top: bool) -> Option<&'static str> {
     };
     let names_git = |w: &str| names(w, "git");
     let assign = |w: &(String, bool, bool)| w.0.contains('=') && !w.0.starts_with('-');
+    // Read once: it is about the whole command.
+    let sets = command
+        .split(|c: char| c.is_whitespace() || ";&|()".contains(c))
+        .any(|t| {
+            "source . eval declare typeset read export printf mapfile readarray local let function"
+                .split(' ')
+                .any(|b| b == t)
+        })
+        || command.contains("()");
     segs.iter().find_map(|seg| {
         let cmd_at = seg
             .iter()
@@ -4471,17 +4497,16 @@ fn glob_rule(command: &str, top: bool) -> Option<&'static str> {
         let g = seg.iter().position(|w| !w.2 && gitw(&w.0)).unwrap_or(0);
         let mut sub = g + 1;
         while seg.get(sub).is_some_and(|w| w.0.starts_with('-')) {
-            let pair = ["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env"];
+            let pair = [
+                "-C",
+                "-c",
+                "--git-dir",
+                "--work-tree",
+                "--namespace",
+                "--config-env",
+            ];
             sub += 1 + usize::from(pair.contains(&seg[sub].0.as_str()));
         }
-        let sets = command
-            .split(|c: char| c.is_whitespace() || ";&|()".contains(c))
-            .any(|t| {
-                "source . eval declare typeset read export printf mapfile readarray local let function"
-                    .split(' ')
-                    .any(|b| b == t)
-            })
-            || command.contains("()");
         let push = seg.get(sub).is_some_and(|s| s.0 == "push");
         let place = |i: usize| {
             let prev = i.checked_sub(1).map_or("", |p| seg[p].0.as_str());
@@ -4493,17 +4518,18 @@ fn glob_rule(command: &str, top: bool) -> Option<&'static str> {
             // variable (`"$BRANCH"`) the command does not set: it comes from the session.
             let var = VAR.captures(w).and_then(|c| c.get(1).or(c.get(2)));
             // `git push` refuses any `$` itself ("name the branch literally").
-            let session = push || place(i)
-                && var.is_some_and(|n| {
-                    let n = n.as_str();
-                    if n.starts_with("BASH") || SHELL_VARS.split_whitespace().any(|v| v == n) {
-                        return false;
-                    }
-                    let rest = command
-                        .replace(&format!("${{{n}}}"), "")
-                        .replace(&format!("${n}"), "");
-                    !rest.contains(n)
-                });
+            let session = push
+                || place(i)
+                    && var.is_some_and(|n| {
+                        let n = n.as_str();
+                        if n.starts_with("BASH") || SHELL_VARS.split_whitespace().any(|v| v == n) {
+                            return false;
+                        }
+                        let rest = command
+                            .replace(&format!("${{{n}}}"), "")
+                            .replace(&format!("${n}"), "");
+                        !rest.contains(n)
+                    });
             // Inner quotes and escapes go (`git 'fetch'`, `f"e"tch`); a glob may name one, and a
             // git-core program (`git-fetch`) runs git. A refspec (`a:b`) is no command word.
             let w = w.to_ascii_lowercase().replace(['\'', '"', '\\'], "");
@@ -4523,10 +4549,9 @@ fn glob_rule(command: &str, top: bool) -> Option<&'static str> {
                 })
         };
         if seg.iter().any(|w| !w.2 && gitw(&w.0))
-            && seg
-                .iter()
-                .enumerate()
-                .any(|(i, w)| (w.2 || w.0.contains('=')) && !is_prose(i, &w.0) && names_fetch(&w.0, i))
+            && seg.iter().enumerate().any(|(i, w)| {
+                (w.2 || w.0.contains('=')) && !is_prose(i, &w.0) && names_fetch(&w.0, i)
+            })
         {
             return Some(FETCH_PLAIN);
         }
@@ -4548,8 +4573,9 @@ fn glob_rule(command: &str, top: bool) -> Option<&'static str> {
             && seg.iter().enumerate().skip(sub + 1).all(|(i, w)| {
                 let dashes = seg[sub + 1..i].iter().any(|p| p.0 == "--" && !p.1);
                 let first_glob = w.0.find(['*', '?', '[']).unwrap_or(w.0.len());
-                let plain = w.0.starts_with(|c: char| c.is_ascii_alphanumeric() || "._".contains(c))
-                    && w.0[..first_glob].contains('/');
+                let plain =
+                    w.0.starts_with(|c: char| c.is_ascii_alphanumeric() || "._".contains(c))
+                        && w.0[..first_glob].contains('/');
                 !w.1 || dashes || plain
             });
         let git_glob = git_like || seg.iter().any(|w| w.1) && !paths;

@@ -1875,6 +1875,7 @@ version = "0.30.0"
 dependencies = [
  "assert_cmd",
  "clap",
+ "clap_complete",
  "crypto_box",
  "predicates",
  "regex",

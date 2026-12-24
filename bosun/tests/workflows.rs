@@ -1599,12 +1599,9 @@ fn steps_of(job: &str) -> Vec<String> {
     steps
 }
 
-/// The full sha of actions/create-github-app-token that the root workflows pin (v3.5.0).
+/// The full sha of actions/create-github-app-token that the root workflows and the channel pin (v3.5.0).
 const APP_TOKEN_ACTION: &str =
     "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e";
-/// The sha the channel's templates still pin (v3.3.0).
-const CHANNEL_APP_TOKEN_ACTION: &str =
-    "actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510";
 
 /// What is wrong with a job that holds the App key (environment `bosun-app`, spec §15).
 fn app_job_problems(file: &str, id: &str, yaml: &str, job: &str) -> Vec<String> {
@@ -1654,7 +1651,7 @@ fn app_job_problems(file: &str, id: &str, yaml: &str, job: &str) -> Vec<String> 
         let key = code.contains("secrets.BOSUN_APP_KEY");
         let token = code.contains("steps.app.outputs.token");
         if code.contains("actions/create-github-app-token") {
-            if !code.contains(APP_TOKEN_ACTION) && !code.contains(CHANNEL_APP_TOKEN_ACTION) {
+            if !code.contains(APP_TOKEN_ACTION) {
                 out.push("token action not pinned by the known full sha".into());
             }
             if !code.contains("client-id: ${{ vars.BOSUN_APP_CLIENT_ID }}")
@@ -1708,7 +1705,7 @@ fn app_job_problems(file: &str, id: &str, yaml: &str, job: &str) -> Vec<String> 
     }
     if steps
         .iter()
-        .filter(|s| s.contains(APP_TOKEN_ACTION) || s.contains(CHANNEL_APP_TOKEN_ACTION))
+        .filter(|s| s.contains(APP_TOKEN_ACTION))
         .count()
         != 1
     {

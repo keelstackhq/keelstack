@@ -24,7 +24,7 @@ through bosun commands, GitHub issues and PRs, and CI.
 | D16 | Init and upgrade (A4) | `bosun init` runs `splice channel add gh:keelstackhq/bosun//channel` (pieces `core`, `rust`, `ts-pnpm`). There is no `bosun upgrade`: the splice update bot (`keelstackhq/splice/action@v1`) keeps the channel fresh. |
 | D17 | Repo settings (A5) | Checklist steps 3 and 5 (branch protection, environments, secrets, variables) are done with `hoist apply`. `bosun doctor --remote` calls `hoist check`. |
 | D18 | Workspaces (A6) | Wave agents get isolated workspaces from `berth up` (worktree, env files, port block, database per agent). `berth gc` cleans up after merge. |
-| D19 | CI cache (A7) | Generated gate workflows cache through `keelstackhq/keelstack/hoard@v0`. hoard is a Turborepo remote cache, so it applies to ts-pnpm stacks; Rust gate jobs (bosun's own CI included) cache with `Swatinem/rust-cache`, as berth and hoist do. |
+| D19 | CI cache (A7) | Generated gate workflows cache through `keelstackhq/keelstack/hoard`, pinned by SHA like every action in the channel's workflows. hoard is a Turborepo remote cache, so it applies to ts-pnpm stacks; Rust gate jobs (bosun's own CI included) cache with `Swatinem/rust-cache`, as berth and hoist do. |
 | D20 | Usage (A8) | The usage provider `claude-sessions` reads `usage.cost_usd` from the claude-code-remote `get_session` result. It ships in the seed with the `generic` estimate. |
 | D21 | Exit codes (A9) | Exit codes 0-6 as in §1.1; 2 is usage, as in splice and berth. Every error JSON has a `fix` field that says how to fix it. |
 | D22 | Seed shape (A10) | The seed is a sequence of PRs of at most 400 changed lines each, not one seed PR. |
@@ -60,8 +60,10 @@ Fixed for all commands:
 
 stdout is always exactly one JSON object, also on errors and usage errors; bosun has no table
 output, because its reader is a session (D3). `--json` is accepted and changes nothing, so calls
-read the same as for splice, hoist and berth. Logs and child-process output go to stderr. Hook
-commands are the one exception: their stdout follows the Claude Code hook protocol (§4, S8).
+read the same as for splice, hoist and berth. Logs and child-process output go to stderr. There are
+two exceptions: hook commands, whose stdout follows the Claude Code hook protocol (§4, S8), and
+`bosun completions <bash|zsh|fish>`, whose stdout is the raw shell completion script (an unknown
+shell is still the usage object, exit 2).
 
 ```json
 {"version":1,"command":"claim","ok":false,"exit_code":3,

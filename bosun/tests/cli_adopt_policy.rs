@@ -63,6 +63,7 @@ fn a_policy_the_pinned_release_cannot_parse_is_a_usage_error() {
         ("0.21.0", "quorum", "0.22.0"),
         ("0.4.0", "owner-gated", "0.5.0"),
         ("0.4.0", "owner", "0.5.0"),
+        ("0.27.2", "unattended", "0.28.0"),
     ] {
         let t = common::git_tempdir();
         let (code, v) = adopt(t.path(), &["--bosun-version", pin, "--policy", policy]);
@@ -75,6 +76,7 @@ fn a_policy_the_pinned_release_cannot_parse_is_a_usage_error() {
         ("0.8.0", "autonomous"),
         ("0.5.0", "orchestrator"),
         ("0.22.0", "quorum"),
+        ("0.28.0", "unattended"),
     ] {
         let t = common::git_tempdir();
         let (code, v) = adopt(t.path(), &["--bosun-version", pin, "--policy", policy]);

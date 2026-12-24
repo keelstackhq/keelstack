@@ -321,10 +321,14 @@ fn branch_pr_line(app: &App, dir: Option<&Path>) -> String {
         .or_else(|| std::env::current_dir().ok());
     let Some(branch) = cwd
         .and_then(|d| super::git_out(&d, &["branch", "--show-current"]))
-        .filter(|b| !b.is_empty() && !["main", "master"].contains(&b.as_str()))
+        .filter(|b| !b.is_empty())
     else {
         return String::new();
     };
+    // An unreadable default branch reads as this one: no line rather than a wrong one.
+    if crate::app::default_branch(app.gh.as_ref()).map_or(true, |d| d == branch) {
+        return String::new();
+    }
     let head = format!("{}:{branch}", app.ctx.repo.owner);
     let Ok(pulls) = app.gh.list_pulls(Some(&head), IssueState::All) else {
         return String::new();
