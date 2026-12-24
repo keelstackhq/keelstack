@@ -9,7 +9,8 @@ declare module "node:fs" {
     options: { withFileTypes: true },
   ): { name: string; isDirectory(): boolean }[];
   export function readFileSync(file: URL | string, encoding: "utf8"): string;
-  export function readFileSync(file: URL): Uint8Array;
+  export function readFileSync(file: URL | string): Uint8Array;
+  export function globSync(pattern: string, options: { cwd: string }): string[];
   export function existsSync(file: URL | string): boolean;
   export function mkdtempSync(prefix: string): string;
   export function mkdirSync(dir: string, options?: { recursive?: boolean }): void;
@@ -45,10 +46,10 @@ declare module "node:zlib" {
   export function gzipSync(data: Uint8Array, options?: { level?: number }): Uint8Array;
 }
 
-// Minimal typing for the start-checklist test's sha256.
+// Minimal typing for the sha256 of the start-checklist and headers tests.
 declare module "node:crypto" {
   export function createHash(algorithm: "sha256"): {
-    update(data: string): { digest(encoding: "hex"): string };
+    update(data: string): { digest(encoding: "hex" | "base64"): string };
   };
 }
 

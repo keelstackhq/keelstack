@@ -31,6 +31,8 @@ const url = canonical ? canonicalUrl(Astro.url.pathname) : undefined;
     <meta property="og:title" content={title} />
     <meta property="og:description" content={description} />
     <meta property="og:type" content="website" />
+    <meta property="og:image" content={canonicalUrl("/og.png")} />
+    <meta name="twitter:card" content="summary_large_image" />
     {url && <link rel="canonical" href={url} />}
     {url && <meta property="og:url" content={url} />}
     <link
@@ -42,8 +44,8 @@ const url = canonical ? canonicalUrl(Astro.url.pathname) : undefined;
     <a class="skip" href="#main">Skip to content</a>
     <slot />
     <Verified />
+    {/* Scrollable code blocks must be reachable by keyboard, also after a resize. */}
     <script is:inline>
-      // Scrollable code blocks must be reachable by keyboard, also after a resize.
       const fit = () =>
         document.querySelectorAll("pre").forEach((p) => {
           p.tabIndex = p.scrollWidth > p.clientWidth ? 0 : -1;
