@@ -10,7 +10,7 @@ name = { prompt = "app name", default = "web", pattern = "^[a-z][a-z0-9-]*$" }
 [files]
 owned = ["vite.config.ts", "tsconfig.json", "AGENTS.md"]
 shared = ["package.json", "wrangler.jsonc"]
-seed = ["src/**", "index.html", "CLAUDE.md"]
+seed = ["src/**", "public/**", "index.html", "CLAUDE.md"]
 
 [merge]
 "package.json" = "json"
