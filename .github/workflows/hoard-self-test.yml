@@ -95,6 +95,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Install the fixture
         if: steps.gate.outputs.run == 'true'
         working-directory: hoard/tests/fixtures/turbo-repo
@@ -174,6 +175,7 @@ jobs:
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Install the fixture
         if: steps.gate.outputs.run == 'true'
         working-directory: hoard/tests/fixtures/turbo-repo
@@ -252,6 +254,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Install the fixture
         run: pnpm install --no-frozen-lockfile # the fixture has no lockfile
       - name: hoard
@@ -291,6 +294,7 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+          package-manager-cache: false
       - name: Install the fixture
         run: pnpm install --no-frozen-lockfile
       - name: hoard (restores the task cache)

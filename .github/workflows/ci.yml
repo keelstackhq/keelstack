@@ -133,11 +133,11 @@ jobs:
           node-version-file: hull/.node-version
           package-manager-cache: false
       - if: needs.detect.outputs.hull == 'true'
-        run: pnpm --dir hull audit --prod
+        run: pnpm --dir hull audit --prod --audit-level high
       - if: needs.detect.outputs.hoard == 'true'
-        run: pnpm --dir hoard/action audit --prod
+        run: pnpm --dir hoard/action audit --prod --audit-level high
       - if: needs.detect.outputs.site == 'true'
-        run: pnpm --dir site audit --prod
+        run: pnpm --dir site audit --prod --audit-level high
       # Every publishable crate must package and build from its own .crate file (a file outside the
       # crate's `include` breaks `cargo publish` in the release job). Only when Rust is affected.
       # The toolchain is the root rust-toolchain.toml's (rustup installs it on first use): no
