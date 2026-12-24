@@ -219,9 +219,11 @@ pub fn verify(app: &App, pull: &Pull) -> Result<Vec<String>, BosunError> {
         .ok()
         .filter(|_| cfg!(debug_assertions)))
     .unwrap_or_else(|| host.clone());
-    // Debug builds only: the tests' git host. No other URL than `host` ever gets the token.
+    // Debug builds only: the tests' git host. No other URL than `host` ever gets the token, and
+    // `host` only when the token is github.com's: with another API (GHES) it is another host's.
+    let ours = http::api_base().trim_end_matches('/') == "https://api.github.com";
     let fake = cfg!(debug_assertions) && url.starts_with("http://127.0.0.1:");
-    let cred = (!public && (url == host || fake))
+    let cred = (!public && ((url == host && ours) || fake))
         .then(|| credential(&url))
         .flatten();
     gates::git(&repo, &["init", "-q"])?;

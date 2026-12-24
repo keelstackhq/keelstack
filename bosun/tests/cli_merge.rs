@@ -1542,6 +1542,18 @@ fn merge_private_repo_fetches_with_a_one_shot_credential() {
     assert_eq!(read("config"), config);
 }
 
+/// With another API host (GHES) the token is not github.com's, so github.com never gets it.
+#[cfg(unix)]
+#[test]
+fn merge_private_repo_never_sends_another_hosts_token_to_github() {
+    let (fake, dir) = merge_ready("true");
+    let (code, v, log) = merge_private(&fake, dir.path(), "https://github.com/acme/widget.git");
+    assert_eq!(code, 5, "{v}");
+    assert!(!log.contains("cred "), "{log}");
+    assert!(!log.contains(" fetch "), "{log}");
+    assert!(!fake.merged(20));
+}
+
 /// A refused fetch (the host echoes the credential) stops the merge without showing it: exit 5.
 #[cfg(unix)]
 #[test]
