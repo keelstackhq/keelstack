@@ -2,6 +2,10 @@
 
 Generated from {{ template.name }} {{ template.version }}.
 
+## Develop
+
+`pnpm install`, then `pnpm turbo run dev`; `pnpm run ci` runs what CI runs.
+
 ## Measure CI time
 
 {% if "circleci-only" in pieces %}Budget for the CircleCI job `ci-ok`: 75 s on a typical PR, 30 s docs-only (the setup job adds a
@@ -26,9 +30,8 @@ every PR workflow could read.
 
 ## Update bot
 
-`splice.yml` runs the weekly `splice update` in every CI mode. Create the environment `splice-bot`
-first (Deployment branches = Selected, `main`) and keep its credentials only there, never as
-repository secrets. It also refreshes `pnpm-lock.yaml`; after resolving a conflict PR run
+`splice.yml` runs the weekly `splice update` in every CI mode. Create the environment `splice-bot` first
+(Deployment branches = Selected, `main`) and keep its credentials only there, never as repository secrets. It also refreshes `pnpm-lock.yaml`; after resolving a conflict PR run
 `pnpm install --lockfile-only` and push.
 
 A PR opened with `github.token` gets no CI and cannot change workflows. Pick a token, in order:

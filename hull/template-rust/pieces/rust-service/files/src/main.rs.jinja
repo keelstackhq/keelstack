@@ -33,7 +33,7 @@ async fn run() -> Result<(), String> {
         .await
         .map_err(|e| format!("cannot bind {}: {e}", config.bind_addr()))?;
     eprintln!("listening on {}", config.bind_addr());
-    axum::serve(listener, app::router())
+    axum::serve(listener, app::router(config.request_timeout))
         .with_graceful_shutdown(shutdown())
         .await
         .map_err(|e| format!("server error: {e}"))

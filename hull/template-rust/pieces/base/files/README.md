@@ -5,6 +5,18 @@ Generated from hull's `template-rust`
 workspace with a pinned toolchain, cargo-deny, cargo-nextest, one CI job, releases through hoist
 and an AI layer (`AGENTS.md`, `CLAUDE.md`, `.claude/`). No Node toolchain is needed to build.
 
+## Develop
+
+`rustup` installs the pinned toolchain; CI also needs cargo-deny and cargo-nextest (`pins.toml`).
+
+```bash
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
+Agents start at `AGENTS.md`.
+
 ## After `splice new`
 
 Add the org decisions as a splice channel (D-004), then refresh the index:
