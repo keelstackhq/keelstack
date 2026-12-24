@@ -36,7 +36,8 @@ fn the_action_takes_what_hull_passes_and_keeps_inputs_out_of_scripts() {
             "app-id",
             "app-key",
             "age-key",
-            "workflow-run-path"
+            "workflow-run-path",
+            "sha256"
         ]
     );
     for s in steps(&a) {
@@ -129,4 +130,154 @@ fn the_exec_step_passes_the_inputs_as_arguments_never_as_code() {
         args[6..8],
         ["--workflow-run-path", ".github/workflows/preview.yml"]
     );
+}
+
+/// Runs the install step against stubs: `curl` serves a fake npm package whose `hoist` leaves a
+/// marker when executed. Returns the output, the curl command lines and whether it ran.
+fn install(sha256: &str) -> (std::process::Output, Vec<String>, bool) {
+    let script = steps(&action())[0]["run"].as_str().unwrap().to_string();
+    let t = tempfile::tempdir().unwrap();
+    let d = t.path();
+    for sub in ["stubs", "pkg/package/bin", "temp"] {
+        std::fs::create_dir_all(d.join(sub)).unwrap();
+    }
+    common::write_script(&d.join("pkg/package/bin/hoist"), FAKE_HOIST, 0o755);
+    let tar = Command::new("tar")
+        .arg("-czf")
+        .arg(d.join("hoist.tgz"))
+        .arg("-C")
+        .arg(d.join("pkg"))
+        .arg("package/bin/hoist")
+        .status()
+        .unwrap();
+    assert!(tar.success());
+    let integrity = Command::new("bash")
+        .arg("-c")
+        .arg("openssl dgst -sha512 -binary \"$1\" | base64 -w 0")
+        .arg("_")
+        .arg(d.join("hoist.tgz"))
+        .output()
+        .unwrap();
+    let pkg = if cfg!(target_arch = "aarch64") {
+        "hoist-linux-arm64"
+    } else {
+        "hoist-linux-x64"
+    };
+    let version = env!("CARGO_PKG_VERSION");
+    std::fs::write(
+        d.join("meta.json"),
+        format!(
+            r#"{{"dist":{{"tarball":"https://registry.npmjs.org/@keelstackhq/{pkg}/-/{pkg}-{version}.tgz","integrity":"sha512-{}"}}}}"#,
+            String::from_utf8(integrity.stdout).unwrap()
+        ),
+    )
+    .unwrap();
+    common::write_script(
+        &d.join("stubs/curl"),
+        br#"#!/bin/bash
+printf '%s\n' "$*" >> "$STUB/curl.log"
+out=/dev/stdout
+url=${!#}
+while [ $# -gt 0 ]; do
+  case "$1" in -*o) out=$2; shift ;; esac
+  shift
+done
+case "$url" in
+  *.tgz) cat "$STUB/hoist.tgz" > "$out" ;;
+  *registry.npmjs.org*) cat "$STUB/meta.json" > "$out" ;;
+  *) echo sops > "$out" ;;
+esac
+"#,
+        0o755,
+    );
+    // The fake sops cannot match its pin: `-c` passes, hashing stays real.
+    common::write_script(
+        &d.join("stubs/sha256sum"),
+        b"#!/bin/sh\n[ \"$1\" = -c ] && { cat >/dev/null; exit 0; }\nexec /usr/bin/sha256sum \"$@\"\n",
+        0o755,
+    );
+    let out = Command::new("bash")
+        .arg("-c")
+        .arg(&script)
+        .env(
+            "PATH",
+            format!(
+                "{}:{}",
+                d.join("stubs").display(),
+                std::env::var("PATH").unwrap()
+            ),
+        )
+        .env("STUB", d)
+        .env("MARKER", d.join("ran"))
+        .env("RUNNER_OS", "Linux")
+        .env(
+            "RUNNER_ARCH",
+            if cfg!(target_arch = "aarch64") {
+                "ARM64"
+            } else {
+                "X64"
+            },
+        )
+        .env("RUNNER_TEMP", d.join("temp"))
+        .env("GITHUB_OUTPUT", d.join("output"))
+        .env(
+            "ACTION_PATH",
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("secrets"),
+        )
+        .env("INPUT_SHA256", sha256)
+        .output()
+        .unwrap();
+    let log = std::fs::read_to_string(d.join("curl.log")).unwrap_or_default();
+    let ran = d.join("ran").exists();
+    (out, log.lines().map(str::to_string).collect(), ran)
+}
+
+const FAKE_HOIST: &[u8] = b"#!/bin/sh\n: > \"$MARKER\"\n";
+
+fn sha256_of(bytes: &[u8]) -> String {
+    use sha2::Digest;
+    sha2::Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_wrong_sha256_fails_before_the_binary_runs() {
+    let (out, _, ran) = install(&"0".repeat(64));
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    assert!(!out.status.success(), "{stdout}");
+    assert!(
+        stdout.contains("::error::the sha256 input does not match"),
+        "{stdout}"
+    );
+    assert!(!ran, "the unverified binary was executed");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_matching_sha256_installs_and_an_empty_one_warns() {
+    for (sha, warns) in [(sha256_of(FAKE_HOIST), false), (String::new(), true)] {
+        let (out, curls, ran) = install(&sha);
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success(),
+            "{stdout}{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        assert_eq!(
+            stdout.contains("::warning::the sha256 input is empty"),
+            warns,
+            "{stdout}"
+        );
+        assert!(ran);
+        assert_eq!(curls.len(), 3, "{curls:?}");
+        for c in curls {
+            assert!(
+                c.contains("--retry 3 --connect-timeout 15 --max-time 180"),
+                "{c}"
+            );
+        }
+    }
 }

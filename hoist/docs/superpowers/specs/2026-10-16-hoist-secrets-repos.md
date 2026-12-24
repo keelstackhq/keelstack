@@ -256,11 +256,14 @@ get `kind = "kms"` recipients; `check` treats them like `ci` recipients. Not bui
     app-key: ${{ secrets.SECRETS_READ_APP_KEY }}
     age-key: ${{ secrets.SOPS_AGE_KEY }}
     workflow-run-path: .github/workflows/preview.yml   # only in a workflow_run job
+    sha256: <sha256>                   # optional: the hoist binary of the runner's architecture
 ```
 
 Consumers pin it by full commit SHA of a release tag with the tag in a comment (`@<sha> # v0.x.y`;
 Renovate bumps it); a hull test fails on a tag-only reference in a decrypting job. Linux x64 and
-arm64 runners only. It installs sops 3.13.3 (SHA-256 pinned: amd64 as in hoist's CI, arm64 from
+arm64 runners only. The optional `sha256` input pins the hoist binary of the runner's architecture: a
+mismatch fails before it runs, and an empty input warns (npm's integrity alone guards against
+corruption, not a tampered release). Every download retries and times out. It installs sops 3.13.3 (SHA-256 pinned: amd64 as in hoist's CI, arm64 from
 `sops-v3.13.3.checksums.txt`) and the
 hoist release named by the `version` in the action's own `Cargo.toml`, from the public npm
 platform package `@keelstackhq/hoist-linux-<arch>` (anonymous: hoist's repository and its release
