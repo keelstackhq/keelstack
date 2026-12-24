@@ -138,7 +138,7 @@ Bound to `127.0.0.1` only. Every route except `/_hoard/health` requires
 | `POST /v8/artifacts` | Body `{"hashes":[…]}` → `200` JSON object mapping each found hash to `{"size":<u64>,"taskDurationMs":<u64\|null>}`; missing hashes are left out (`{}` with `mode=off` or `no-reads`) |
 | `GET /_hoard/health` | `200 ok` (no auth) |
 | `GET /_hoard/stats` | `200` JSON `Stats` (§9) |
-| `POST /_hoard/shutdown` | Drain the write-behind queue, run prune (R2), write summary, respond `200` with the final `Stats` JSON (§9; after the drain, so it includes background uploads), exit 0. All of this is bounded by one 270 s shutdown budget (the action waits 300 s): the drain gets at most 120 s, the prune at most 5 minutes but never more than what is left of the budget. A shutdown request while shutdown is already under way answers `200` with the current stats. |
+| `POST /_hoard/shutdown` | Drain the write-behind queue, run prune (R2), write summary, respond `200` with the final `Stats` JSON (§9; after the drain, so it includes background uploads), exit 0. All of this is bounded by one 270 s shutdown budget (the action waits 300 s): the drain gets at most 120 s, the prune at most 5 minutes but never more than what is left of the budget. A shutdown request while shutdown is already under way answers `200` with the current stats. After the reply, open connections get 10 s to finish; then they are dropped. |
 
 Validation: `{hash}` must match `^[a-fA-F0-9]{1,128}$` → otherwise `400`. Query params `teamId`
 and `slug` are accepted and ignored.
