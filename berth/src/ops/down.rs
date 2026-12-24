@@ -339,6 +339,24 @@ pub(crate) fn down_task(
     let worktree = find_worktree(main, &path)?;
     let registered = worktree.is_some();
 
+    // The whole root away looks like an unmounted disk, not a deleted task. An `up` killed before
+    // it made the root left nothing git knows of, and still heals.
+    if mode == Mode::Repair
+        && (registered || entry.state == State::Ready)
+        && !path.exists()
+        && let Some(root) = path.parent().filter(|root| !root.exists())
+    {
+        let reason = format!(
+            "worktree root {} is missing (an unmounted disk?); bring it back, or run berth down \
+             {task} if it is gone for good",
+            root.display()
+        );
+        return Ok(refused(
+            vec![Item::new("worktree", task, Action::Refused, reason)],
+            &entry,
+        ));
+    }
+
     // 3 and 4. Refusals change nothing.
     let mut refusals = Vec::new();
     if !force
@@ -557,7 +575,13 @@ pub(crate) fn down_task(
             ));
         }
     }
-    if let Some(root) = path.parent() {
+    // Kept while another task lives in it: `Mode::Repair` takes a missing root for a lost disk.
+    if let Some(root) = path.parent()
+        && !manifest
+            .worktrees
+            .iter()
+            .any(|e| e.path.parent() == Some(root))
+    {
         // Only succeeds when empty.
         let _ = std::fs::remove_dir(root);
     }

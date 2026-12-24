@@ -699,3 +699,57 @@ fn work_beside_a_submodule_checkout_is_kept() {
     assert!(item(&v, "a").1.contains("submodule mod"), "{v}");
     assert!(sub.join("loose.txt").exists());
 }
+
+/// The whole worktree root is away: more likely an unmounted disk than a deleted task.
+#[test]
+fn repair_keeps_tasks_whose_root_is_missing() {
+    for state in ["ready", "creating", "removing"] {
+        let fx = world();
+        interrupt(&fx, state);
+        let root = fx.root.path().join("repo.berth");
+        let away = fx.root.path().join("unmounted");
+        fs::rename(&root, &away).unwrap();
+        let out = berth(&fx, &["doctor", "--fix", "--json"]);
+        let v = json(&out);
+        assert_eq!(out.status.code(), Some(1), "{v}");
+        let (action, reason) = item(&v, "a");
+        assert_eq!(action, "drift", "{v}");
+        assert!(
+            reason.contains(&wt(&fx, "a").parent().unwrap().display().to_string())
+                && reason.contains("berth down a"),
+            "{reason}"
+        );
+        fs::rename(&away, &root).unwrap();
+        git(&wt(&fx, "a"), &["status"]);
+        // Really gone: the user says so with a plain `down`.
+        fs::remove_dir_all(&root).unwrap();
+        let out = berth(&fx, &["down", "a"]);
+        assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    }
+}
+
+/// A kill before `git worktree add` made anything: no root, and nothing git knows about.
+#[test]
+fn an_up_killed_before_its_worktree_heals() {
+    let fx = world();
+    let path = wt(&fx, "a").display().to_string();
+    git(&fx.repo, &["worktree", "remove", &path]);
+    fs::remove_dir(fx.root.path().join("repo.berth")).unwrap();
+    interrupt(&fx, "creating");
+    up(&fx, "a");
+    assert!(wt(&fx, "a").exists());
+}
+
+/// Removing one task must not make the others look unmounted.
+#[test]
+fn down_keeps_the_root_while_other_tasks_have_entries() {
+    let fx = world();
+    up(&fx, "b");
+    fs::remove_dir_all(wt(&fx, "b")).unwrap();
+    let out = berth(&fx, &["down", "a"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    let out = berth(&fx, &["doctor", "--fix", "--json"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+    assert_eq!(item(&json(&out), "b").0, "remove");
+    assert!(!fx.root.path().join("repo.berth").exists());
+}

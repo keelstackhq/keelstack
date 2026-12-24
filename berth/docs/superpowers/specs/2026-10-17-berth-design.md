@@ -438,7 +438,9 @@ by --force)").
 **Repair** (`up` on an interrupted task, `doctor --fix`) is `down` that ignores a failed teardown
 or database drop, but not work: everything plain `down` refuses for the sake of work is refused
 here too, and git gets `--force` only for checked submodules (above). Under the repo lock it first checks that the entry is still broken; if another berth
-repaired it meanwhile it is refused. Only the user's own `--force` deletes work.
+repaired it meanwhile it is refused. It is also refused when the worktree root itself is missing (an
+unmounted disk?) and the task is `ready` or git still lists its worktree; plain `berth down <task>`
+drops it. For this `down` removes the empty root only with the last task in it. Only the user's own `--force` deletes work.
 "Uncommitted" ignores `status.showUntrackedFiles` and `diff.ignoreSubmodules`, includes edits to
 files marked skip-worktree or assume-unchanged (compared with the index by content; a missing one,
 as in a sparse checkout, is no edit), and is checked again after teardown. `ls` shows such a
