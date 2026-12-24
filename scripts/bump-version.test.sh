@@ -317,6 +317,9 @@ else
   fail "member name rejected without the expected message: $out"
 fi
 
+# set -u with bash < 4.4 (macOS 3.2) fails on "${empty[@]}": every optional array is guarded.
+check "no unguarded sha_expr expansion" grep -qF '${sha_expr[@]+"${sha_expr[@]}"}' "$root/scripts/bump-version.sh"
+
 # --- shell hygiene -------------------------------------------------------------------------------
 for s in scripts/bump-version.sh scripts/bump-version.test.sh; do
   check "bash -n $s" bash -n "$root/$s"

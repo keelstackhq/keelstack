@@ -268,7 +268,7 @@ set_adopt_pin() {
   local sha_expr=()
   [ -z "$assess_sha" ] || sha_expr=(-e "s#^echo \"[0-9a-f]{64}  /tmp/assess\.mjs\"#echo \"$assess_sha  /tmp/assess.mjs\"#")
   sed -E -e "s#keelstack\.dev/assess/v[0-9]+\.[0-9]+\.[0-9]+\.mjs#keelstack.dev/assess/v$ver.mjs#g" \
-    -e "s#hull v[0-9]+\.[0-9]+\.[0-9]+'s #hull v$ver's #g" "${sha_expr[@]}"
+    -e "s#hull v[0-9]+\.[0-9]+\.[0-9]+'s #hull v$ver's #g" ${sha_expr[@]+"${sha_expr[@]}"}
 }
 [ ! -f hull/docs/adopt.md ] || apply hull/docs/adopt.md set_adopt_pin
 

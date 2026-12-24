@@ -21,6 +21,12 @@
 # 7. No checkout is a blobless partial clone (`filter: blob:none`): the checkout step's lazy blob
 #    fetch is not retried, so one failed connection fails the run.
 # 8. ci.yml ci-repo runs `pnpm audit --prod` for hull, hoard/action and site, affected ones only.
+# 9. release.yml plan: only "release not found" means unreleased; any other gh error fails.
+# 10. release.yml draft: an incomplete draft is deleted only when no lockstep crate and no npm
+#     package has the version (curl with a timeout and retries); an unclear answer deletes nothing.
+# 11. cargo-deny-npm.yml requires the expected sha256 of each tarball; system-check.yml's table
+#     cells neutralise markdown links and HTML.
+# 12. dependabot.yml: monthly, grouped, 3 days cooldown, every dependency directory.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 wf="$here/../workflows"
@@ -402,5 +408,143 @@ for pair in hull:hull hoard/action:hoard site:site; do
   grep -qF "needs.detect.outputs.${pair#*:} == 'true'" <<<"$blk" || bad "ci.yml ci-repo: audit of $dir is not gated on ${pair#*:}"
 done
 [ "$fail" = 1 ] || ok "ci.yml: ci-repo audits the affected pnpm projects"
+
+# --- 9. release.yml plan: is the version released already? ------------------------------------
+mkdir "$tmp/gh9"
+cat >"$tmp/gh9/gh" <<'SH'
+#!/usr/bin/env bash
+case "$FAKE_VIEW" in
+  published) echo false ;;
+  draft) echo true ;;
+  none) echo "release not found" >&2; exit 1 ;;
+  *) echo "HTTP 502: Bad Gateway" >&2; exit 1 ;;
+esac
+SH
+chmod +x "$tmp/gh9/gh"
+# released_case <FAKE_VIEW> <want released=|error>
+released_case() {
+  local d="$tmp/released-$1" out head
+  mkdir -p "$d"
+  git -C "$d" init -q
+  head="$(mkcommit "$d" Cargo.toml $'[workspace.package]\nversion = "0.22.0"\n')"
+  git -C "$d" update-ref HEAD "$head"
+  git -C "$d" update-ref refs/remotes/origin/main "$head"
+  out="$d.out"
+  : >"$out"
+  if (cd "$d" && PATH="$tmp/gh9:$PATH" FAKE_VIEW="$1" EVENT=workflow_dispatch REF=refs/heads/main SHA=HEAD INPUT_VERSION='' \
+    GH_TOKEN=x GH_REPO=o/r GITHUB_OUTPUT="$out" bash -e -c "$plan") >"$d.stdout" 2>&1; then
+    [ "$2" != error ] || { bad "released $1: passed, want a failure: $(cat "$d.stdout")"; return; }
+    [ "$(sed -n 's/^released=//p' "$out")" = "$2" ] || bad "released $1: want released=$2: $(cat "$d.stdout")"
+  else
+    [ "$2" = error ] || bad "released $1 failed: $(cat "$d.stdout")"
+  fi
+}
+released_case published true
+released_case draft false
+released_case none false
+released_case broken error
+[ "$fail" = 1 ] || ok "release plan: only 'release not found' means unreleased"
+
+# --- 10. release.yml draft: deleting an incomplete draft ---------------------------------------
+repo="$here/../.."
+cat >"$tmp/gh9/curl" <<'SH'
+#!/usr/bin/env bash
+url="${*: -1}"
+echo "$*" >>"$CURL_LOG"
+if [ -n "${FAKE_PUBLISHED:-}" ] && [[ $url == *"$FAKE_PUBLISHED"* ]]; then printf 200; else printf '%s' "${FAKE_CODE:-404}"; fi
+SH
+cat >"$tmp/draftgh" <<'SH'
+#!/usr/bin/env bash
+case "$*" in
+  *"-X DELETE"*) echo delete >>"$GH_LOG" ;;
+  "release create"*) ;;
+  *"/assets"*) ;;
+  *) echo "1 draft $SHA github-actions[bot]" ;;
+esac
+SH
+mkdir "$tmp/draftbin"
+cp "$tmp/gh9/curl" "$tmp/draftbin/curl"
+cp "$tmp/draftgh" "$tmp/draftbin/gh"
+chmod +x "$tmp/draftbin/"*
+draft_run="$(step_run "$rel" draft "The draft release (created, or an earlier run's reused)")"
+# delete_case <name> <published url part> <other code> <want: delete|keep>
+delete_case() {
+  local d="$tmp/draft-$1"
+  mkdir -p "$d/release"
+  (cd "$repo" && tar -cf - Cargo.toml ./*/Cargo.toml ./*/npm/*/package.json splice/npm/splice/platforms.json) | tar -xf - -C "$d"
+  echo SHA256SUMS >"$d/expected-all.txt"
+  : >"$d/release/x"
+  : >"$d/gh.log"
+  : >"$d/curl.log"
+  (cd "$d" && PATH="$tmp/draftbin:$PATH" FAKE_PUBLISHED="$2" FAKE_CODE="$3" GH_LOG="$d/gh.log" CURL_LOG="$d/curl.log" \
+    TAG=v9.9.9 VERSION=9.9.9 SHA=abc GH_REPO=o/r BUILD_OK=true PREVIOUS='' bash -e -c "$draft_run") >"$d/stdout" 2>&1 || true
+  if grep -q delete "$d/gh.log"; then got=delete; else got=keep; fi
+  [ "$got" = "$4" ] || bad "draft $1: $got, want $4: $(cat "$d/stdout")"
+}
+delete_case none-published "" 404 delete
+delete_case crate-published crates/keelstack-cli/ 404 keep
+delete_case npm-published %2Fkeel-win32-x64/ 404 keep
+delete_case splice-platform-published %2Fsplice-linux-arm64/ 404 keep
+delete_case unclear "" 500 keep
+log="$tmp/draft-none-published/curl.log"
+# 6 crates; bosun, hoist, berth, keel with 5 platforms each; splice with its platforms.
+want=$((6 + 4 * 6 + 1 + $(jq length "$repo/splice/npm/splice/platforms.json")))
+[ "$(wc -l <"$log")" -eq "$want" ] || bad "draft: asked $(wc -l <"$log") packages, want $want"
+! grep -vq -- '--max-time 30 --retry 3' "$log" || bad "draft: a registry curl without --max-time 30 --retry 3"
+[ "$fail" = 1 ] || ok "release draft: deleted only when no crate or npm package has the version"
+
+# --- 11. cargo-deny-npm sha256 inputs, system-check cells --------------------------------------
+cd_wf="$wf/cargo-deny-npm.yml"
+for i in sha256_x64 sha256_arm64; do
+  blk="$(awk -v n="      $i:" '$0 == n { on = 1; next } on && /^      [^ ]/ { exit } on' "$cd_wf")"
+  grep -qx '        required: true' <<<"$blk" || bad "cargo-deny-npm.yml: no required input $i"
+done
+dl="$(step_run "$cd_wf" publish "Download upstream's tarballs and check them against the expected sha256")"
+cat >"$tmp/dlcurl" <<'SH'
+#!/usr/bin/env bash
+while [ "$#" -gt 1 ]; do [ "$1" != -o ] || out=$2; shift; done
+echo data >"$out"
+SH
+mkdir "$tmp/dlbin"
+cp "$tmp/dlcurl" "$tmp/dlbin/curl"
+chmod +x "$tmp/dlbin/curl"
+good="$(echo data | sha256sum | cut -d' ' -f1)"
+# sha_case <name> <x64 sha> <arm64 sha> <want: pass|fail>
+sha_case() {
+  local d="$tmp/sha-$1" got=pass
+  mkdir -p "$d"
+  (cd "$d" && PATH="$tmp/dlbin:$PATH" VERSION=1.0.0 SHA256_X64="$2" SHA256_ARM64="$3" bash -e -o pipefail -c "$dl") >"$d/stdout" 2>&1 || got=fail
+  [ "$got" = "$4" ] || bad "cargo-deny sha $1: $got, want $4: $(cat "$d/stdout")"
+}
+sha_case match "$good" "$good" pass
+sha_case wrong-arm "$good" "${good//[0-9]/a}" fail
+sha_case empty "" "$good" fail
+[ "$fail" = 1 ] || ok "cargo-deny-npm: the expected sha256 are required and checked"
+
+sc="$wf/system-check.yml"
+while IFS= read -r def; do
+  got="$(jq -nr "$def"' "a|b`c<img>[x](u)@y" | cell')"
+  ! grep -q '[][<>|`]' <<<"$got" || bad "system-check.yml cell leaves markdown: $got"
+done < <(grep -o 'def cell: .*gsub("@"; "@[^"]*");' "$sc")
+[ "$(grep -c 'def cell: ' "$sc")" = 2 ] || bad "system-check.yml: expected two cell definitions"
+[ "$fail" = 1 ] || ok "system-check.yml: table cells are neutralised"
+
+# --- 12. dependabot ---------------------------------------------------------------------------
+db="$repo/.github/dependabot.yml"
+if [ -f "$db" ]; then
+  [ "$(grep -c 'package-ecosystem:' "$db")" = 3 ] || bad "dependabot.yml: not cargo, npm and github-actions"
+  for key in 'interval: monthly' 'default-days: 3' 'groups:'; do
+    [ "$(grep -c "$key" "$db")" = 3 ] || bad "dependabot.yml: '$key' not in all three updates"
+  done
+  for dir in /hull /site /hoard/action; do grep -qF -- "- $dir" "$db" || bad "dependabot.yml: no $dir"; done
+  # Every composite action of this repo.
+  while IFS= read -r a; do
+    dir="/$(dirname "$a")"
+    grep -qx -- "      - $dir" "$db" || bad "dependabot.yml: github-actions misses $dir"
+  done < <(cd "$repo" && git ls-files '*action.yml' | grep -vE '^(hull/|.*/tests/)')
+else
+  bad "no .github/dependabot.yml"
+fi
+[ "$fail" = 1 ] || ok "dependabot.yml: monthly, grouped, cooldown, all directories"
 
 exit "$fail"
