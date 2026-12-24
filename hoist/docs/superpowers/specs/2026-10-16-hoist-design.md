@@ -93,8 +93,12 @@ hoist release publish --only crates,npm [--npm-dir DIR]... [--npm-tag T] [--prov
                                                     registry-only publish of every package (§9.3.1)
 hoist release check                                 read-only: per package published?, newest vs workspace, trust (§9.6.1)
 hoist release bootstrap [--dry-run] [--yes]       first publish + trusted publishers (local, once; §9.6)
+hoist completions <shell>              bash, zsh, fish, elvish or powershell script on stdout
 hoist export --tofu <dir>              M4
 ```
+
+`completions` needs no repo, config or token and sends nothing. It is the one command whose stdout
+is not a report: with `--json` it is a usage error (exit 3, the usual error object).
 
 Areas: `github`, `cloudflare`, `npm`, `crates`, `release`. Global flags: `-C <dir>`, `--json`,
 `--no-color`, `-v`.
@@ -1236,8 +1240,9 @@ credentials: `npm` and `cargo` use their own login state, and their output goes 
 Read-only, GET requests only. For every registry package (the §9.6 set: model packages, launcher
 platform packages, `[registry.*]` entries) it reads the registry anonymously and reports
 `release/registry` `<name>@<version>`: `ok` when that version is on the registry ("on npm at X
-(newest Y)"), `update` when the package exists but not at the workspace version (the release
-workflow publishes it; exit 1), `pending` when the package is not on the registry at all (the
+(newest Y)"), `pending` when the workspace version is ahead of the registry's newest (the release
+workflow publishes it; exit 2), `drift` when the registry is ahead of the workspace (exit 1),
+`pending` when the package is not on the registry at all (the
 `first-publish:<name>` human step, "run `hoist release bootstrap`"; exit 2), `unknown` when the
 registry cannot be read (when every package is `unknown`, nothing was checked: exit 3). Existing packages also get a `release/trusted_publisher` item,
 `unknown`: npm lists them only with a login (`npm trust list <pkg>`) and crates.io has no API

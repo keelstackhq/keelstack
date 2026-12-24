@@ -97,7 +97,7 @@ fn repo_init_creates_a_private_repo_and_its_ruleset() {
 }
 
 #[test]
-fn repo_init_without_a_check_says_to_add_one_and_prints_the_template() {
+fn repo_init_without_a_check_says_to_add_one_and_prints_the_manual_steps() {
     let api = new_repo();
     let mut cmd = hoist();
     cmd.env_remove("CLAUDECODE")
@@ -112,10 +112,11 @@ fn repo_init_without_a_check_says_to_add_one_and_prints_the_template() {
     );
     assert_eq!(out.status.code(), Some(2), "{stdout}{err}");
     assert!(stdout.contains("required check"), "{stdout}");
-    assert!(
-        err.contains("splice new gh:keelstackhq/keelstack//hull/template-secrets"),
-        "{err}"
-    );
+    // There is no secrets template to render: the hint gives the manual steps.
+    assert!(!err.contains("splice new"), "{err}");
+    for step in ["access.toml", "README.md", "§15.1", "hoist secrets sync"] {
+        assert!(err.contains(step), "{step}: {err}");
+    }
     let ruleset = body(&api, ADD);
     let kinds: Vec<&str> = ruleset["rules"]
         .as_array()

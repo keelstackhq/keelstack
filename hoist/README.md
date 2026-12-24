@@ -47,6 +47,7 @@ hoist release plan            # next versions from .changeset/ (if config.json) 
 hoist release prepare         # open/update the release PR on branch hoist/release, or close it
 hoist release publish [--assets DIR] [--dry-run]  # tags, GitHub Releases, npm, crates.io, deploys (CI only)
 hoist release publish --only crates,npm [--npm-dir D] [--npm-tag T] [--provenance]  # registries only, no tags (CI; idempotent, exit 2: a package is not on its registry yet)
+hoist completions bash|zsh|fish|elvish|powershell  # completion script on stdout (no --json)
 hoist release check           # read-only: per package, published?, newest vs workspace, trusted publisher (unknown)
 hoist release bootstrap [--dry-run] [--yes]  # first publish + trusted publishers, locally with your logins
 ```

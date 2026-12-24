@@ -273,6 +273,9 @@ pub fn run(cli: Cli) -> Result<Report, HoistError> {
         } => Err(HoistError::Usage(
             "`secrets exec` has no report; run it through `exec`".into(),
         )),
+        Command::Completions { .. } => Err(HoistError::Usage(
+            "`completions` prints a shell script; it has no --json".into(),
+        )),
     }
 }
 
