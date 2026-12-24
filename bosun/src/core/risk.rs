@@ -1610,6 +1610,49 @@ pub fn is_bot_session(session: &str) -> bool {
     session.starts_with(BOT_SESSION)
 }
 
+/// The session of the records `bosun review-ci` writes (review mode b).
+pub const CI_SESSION: &str = "review-ci";
+
+/// Whether `session` is, or reads as, [`CI_SESSION`] (a wave agent of it too). Reserved: a verdict
+/// comment names its session freely, so no comment may carry this one.
+pub fn is_ci_session(session: &str) -> bool {
+    let root = session.split('/').next().unwrap_or_default();
+    root.eq_ignore_ascii_case(CI_SESSION)
+}
+
+/// What `review-ci` says about `head`: whether it approves, and its confidence; `None` without a
+/// record. `comments` are `(author, body, unedited)`, bound and oldest first. The newest record
+/// decides, but an approval that is not bound ([`UNVERIFIED_AUTHOR`]) is skipped, so it never
+/// clears a rejection; an unbound rejection and any edited record block (fail closed).
+pub fn ci_verdict<'a>(
+    comments: impl IntoIterator<Item = (&'a str, &'a str, bool)>,
+    head: &str,
+) -> Option<(bool, f64)> {
+    let mut newest = None;
+    for (author, body, unedited) in comments {
+        let bound = author.eq_ignore_ascii_case(VERDICT_AUTHOR);
+        if !bound && !author.eq_ignore_ascii_case(UNVERIFIED_AUTHOR) {
+            continue;
+        }
+        if let Some(Record::Verdict {
+            session,
+            head_sha,
+            approved,
+            confidence,
+            ..
+        }) = apply_record(body)
+            && head_sha == head
+            && is_ci_session(&session)
+        {
+            let approves = approved && unedited;
+            if bound || !approves {
+                newest = Some((approves, confidence.unwrap_or(0.0)));
+            }
+        }
+    }
+    newest
+}
+
 /// How many verdicts of distinct sessions the two-verdicts class needs.
 pub const VERDICTS_NEEDED: usize = 2;
 

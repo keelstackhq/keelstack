@@ -24,7 +24,7 @@ use crate::registry;
 use crate::sessions::usage;
 
 /// The session named in the verdict record and the spend record.
-const SESSION: &str = "review-ci";
+const SESSION: &str = crate::core::risk::CI_SESSION;
 
 const ROLE: &str = "You are the code reviewer of a pull request. The user message holds the review pack of the PR as JSON between the lines BEGIN REVIEW PACK and END REVIEW PACK. Files in not_shown_binary are binary or empty: their content is not shown to you; say so in a finding if that matters.
 

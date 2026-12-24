@@ -15,8 +15,8 @@ use crate::core::carry::{
 };
 use crate::core::records::{Record, parse_record};
 use crate::core::risk::{
-    OwnerView, UNVERIFIED_AUTHOR, VERDICT_AUTHOR, apply_record, distinct_roots, is_bot_session,
-    relayer_excluded,
+    OwnerView, UNVERIFIED_AUTHOR, VERDICT_AUTHOR, apply_record, ci_verdict, distinct_roots,
+    is_bot_session, relayer_excluded,
 };
 use crate::github::{Comment, Compare, GitCommit, Github, PrFile, Pull, Review, Status};
 
@@ -456,6 +456,11 @@ pub fn carry_verdict_in(
         let Some(id) = approved_by_independent(&comments, &excluded, models.as_deref(), h) else {
             return false;
         };
+        // The newest record may approve a head that review-ci rejected: that head was red.
+        let all = (comments.iter()).map(|c| (c.user.as_str(), c.body.as_str(), c.unedited()));
+        if ci_verdict(all, h).is_some_and(|(approves, _)| !approves) {
+            return false;
+        }
         if let Some(flow) = strict {
             let clean = autonomous_clean(&comments, h, &excluded, models.as_deref(), flow);
             if distinct_roots(clean).len() < flow.verdicts_needed {

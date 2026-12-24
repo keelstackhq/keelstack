@@ -123,6 +123,15 @@ fn under_the_unattended_policy_only_a_clean_head_carries() {
 }
 
 #[test]
+fn a_ci_rejection_of_the_older_head_is_not_carried_over() {
+    let fake = world(); verdict(&fake, H, "review-ci", false);
+    verdict(&fake, H, "session_r", true); // the newest record approves, the head itself was red
+    assert!(!carried(&fake));
+    let fake = world(); verdict(&fake, H, "review-ci", true); // CI's own approval carries
+    assert!(carried(&fake));
+}
+
+#[test]
 fn a_verdict_relayed_by_the_lease_holder_is_not_carried() {
     for relayer in ["session_a", "session_a/task-7"] {
         let fake = world();

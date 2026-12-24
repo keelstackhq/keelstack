@@ -15,7 +15,7 @@ use crate::config::{CONFIG_FILE, Config};
 use crate::core::meta::linked_issues;
 use crate::core::mode::ModeName;
 use crate::core::records::Record;
-use crate::core::risk::BOT_SESSION;
+use crate::core::risk::{BOT_SESSION, CI_SESSION, ci_verdict, is_ci_session};
 use crate::core::state::{State, state_of, transition_allowed};
 use crate::core::verdict::{
     COMMENT_MARKER, Verdict, bot_verdict_json, comment_chunks, comment_json, comment_model,
@@ -61,6 +61,7 @@ pub fn run(dir: Option<&Path>, cmd: &VerdictCmd) -> CmdResult {
                     "post the verdict with `bosun verdict comment --from <file>`; the verdict workflow applies it",
                 ));
             }
+            refuse_ci_session(&app.ctx.session)?;
             let verdict = parse(&read_input(from)?)?;
             let pull = current_pull(gh, &verdict)?;
             require_all_chunks(gh, &app.ctx.repo.to_string(), &verdict)?;
@@ -91,6 +92,7 @@ pub fn run(dir: Option<&Path>, cmd: &VerdictCmd) -> CmdResult {
                 ),
                 None => (text.as_str(), me, None),
             };
+            refuse_ci_session(reviewer)?;
             let mut verdict = parse(json)?;
             // The chunks line belongs to a comment body; plain JSON lists its own.
             if relay.is_some() && verdict.chunks_reviewed.is_empty() {
@@ -129,6 +131,19 @@ pub fn run(dir: Option<&Path>, cmd: &VerdictCmd) -> CmdResult {
         VerdictCmd::Apply(a) => apply(&app, a.comment_id, (a.check, a.require)),
     }
 }
+
+/// Exit 2 for a session name only `bosun review-ci` records may carry.
+fn refuse_ci_session(session: &str) -> Result<(), BosunError> {
+    if !is_ci_session(session) {
+        return Ok(());
+    }
+    Err(BosunError::usage(
+        format!("{RESERVED}: {session}"),
+        "set BOSUN_SESSION to the reviewer's own session id",
+    ))
+}
+
+const RESERVED: &str = "the session name review-ci is reserved for `bosun review-ci`";
 
 /// `body` plus the `bosun-sig` line of the enrolled key at `path` (spec §4, no-CI trust).
 fn signed(app: &App, v: &Verdict, body: String, path: &Path) -> Result<String, BosunError> {
@@ -394,7 +409,10 @@ fn neutral_refusal_as<'c>(
     let bot_verdict = !writer || (bot && marked.is_none());
     let text = marked.or_else(|| bot.then(|| bot_verdict_json(&c.body)).flatten());
     if !bot_verdict {
-        return Ok((None, text, bot_verdict, cfg));
+        // The comment names its session freely; the workflow would write that name in a trusted
+        // record. (A bot verdict is recorded under `bot:<login>`, whatever it names.)
+        let ci = comment_session(&c.body).is_some_and(is_ci_session);
+        return Ok((ci.then(|| RESERVED.to_string()), text, bot_verdict, cfg));
     }
     let bots = cfg.approvals.verdict_bots.as_deref().unwrap_or_default();
     let listed = bots.iter().any(|b| b.eq_ignore_ascii_case(&c.user));
@@ -653,8 +671,8 @@ pub(crate) fn record(
 /// The record line with the verdict workflow run that wrote it and the verdict comment it applied
 /// (`"run"`, `"attempt"`, `"applied"` from `BOSUN_RUN_ID`, `BOSUN_RUN_ATTEMPT` and the comment id,
 /// spec section 8): readers count a record only if that run is the verdict workflow's and the
-/// comment it names yields this record. Without the variables the record names no run and never
-/// counts.
+/// comment it names yields this record. A `review-ci` record names no comment. Without the
+/// variables the record names no run and never counts.
 fn bound_line(record: &Record, applied: Option<u64>) -> String {
     let line = record.to_line();
     let num = |k: &str| {
@@ -665,11 +683,11 @@ fn bound_line(record: &Record, applied: Option<u64>) -> String {
     match (
         num("BOSUN_RUN_ID"),
         num("BOSUN_RUN_ATTEMPT"),
-        applied,
         line.strip_suffix('}'),
     ) {
-        (Some(run), Some(attempt), Some(applied), Some(head)) => {
-            format!(r#"{head},"run":{run},"attempt":{attempt},"applied":{applied}}}"#)
+        (Some(run), Some(attempt), Some(head)) => {
+            let applied = applied.map_or(String::new(), |a| format!(r#","applied":{a}"#));
+            format!(r#"{head},"run":{run},"attempt":{attempt}{applied}}}"#)
         }
         _ => line,
     }
@@ -681,6 +699,17 @@ fn bound_line(record: &Record, applied: Option<u64>) -> String {
 /// with no blocker neither counts nor blocks.
 fn blocks(v: &Verdict) -> bool {
     v.verdict != "approve" || v.count("blocker") > 0 || v.escalate_risk
+}
+
+/// What `review-ci` says about `head` of PR `n`, read from its trusted records ([`ci_verdict`]).
+pub(crate) fn ci_verdict_on(
+    gh: &dyn Github,
+    n: u64,
+    head: &str,
+) -> Result<Option<(bool, f64)>, BosunError> {
+    let (comments, _) = super::risk_check::verdict_inputs(gh, n, &[])?;
+    let all = (comments.iter()).map(|c| (c.user.as_str(), c.body.as_str(), c.unedited()));
+    Ok(ci_verdict(all, head))
 }
 
 /// The other reviewer sessions' latest verdicts on `head` (#52).
@@ -696,7 +725,8 @@ struct Others {
 
 /// Every other session's latest verdict comment on the PR for `head`, read as `verdict apply`
 /// reads one: unedited, not refused by [`neutral_refusal`], keyed by its session (a bot's verdicts
-/// are one session). `session` is the verdict being recorded, which replaces its own earlier ones.
+/// are one session), and the `review-ci` verdict on it, which has no comment, only its record.
+/// `session` is the verdict being recorded, which replaces its own earlier ones.
 fn other_sessions(
     gh: &dyn Github,
     repo: &str,
@@ -742,6 +772,17 @@ fn other_sessions(
         }
     }
     let mut out = Others::default();
+    if session != CI_SESSION
+        && let Some((approves, confidence)) = ci_verdict_on(gh, pull.number, head)?
+    {
+        if approves {
+            out.approve = true;
+        } else {
+            out.blocks
+                .push(format!("{CI_SESSION} (no approval, {confidence:.2})"));
+        }
+        out.sessions.push(CI_SESSION.to_string());
+    }
     for (key, (_, v)) in latest {
         if blocks(&v) {
             out.blocks.push(format!("session {key}: {}", v.summary()));

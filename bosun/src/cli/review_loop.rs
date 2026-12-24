@@ -7,10 +7,13 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::ReviewLoopArgs;
-use super::verdict::{require_all_chunks, trusted_config};
+use super::verdict::{ci_verdict_on, require_all_chunks, trusted_config};
 use crate::app::{App, kill_switch};
 use crate::core::review_loop::{Loop, Seen, Step, plan};
-use crate::core::verdict::{Verdict, closes_issue, comment_chunks, comment_json, comment_session};
+use crate::core::risk::is_ci_session;
+use crate::core::verdict::{
+    Finding, Verdict, closes_issue, comment_chunks, comment_json, comment_session,
+};
 use crate::github::{Github, IssueState, Pull};
 use crate::output::{BosunError, CmdResult, Outcome};
 
@@ -95,7 +98,8 @@ restart), then post it with `bosun verdict comment --from -` (JSON on stdin) or 
 
 /// The verdict comments of the PR that `verdict apply` would accept: unedited, on this PR, by a
 /// writer (or a bot). A newer comment of the same reviewer session (a bot: the same login) for
-/// the same head replaces an older one. A bot verdict is never independent.
+/// the same head replaces an older one. A bot verdict is never independent. The verdict of
+/// `review-ci` on the head has no such comment: it is read from its trusted record.
 fn seen(
     gh: &dyn Github,
     repo: &str,
@@ -127,7 +131,7 @@ fn seen(
             let ok = matches!(gh.permission(&c.user)?.as_deref(), Some("admin" | "write"));
             writers.insert(c.user.clone(), ok);
         }
-        if !bot && !writers[&c.user] {
+        if !bot && (!writers[&c.user] || comment_session(&c.body).is_some_and(is_ci_session)) {
             continue;
         }
         // As `verdict apply`: an approval of the head must list every chunk of the pack.
@@ -146,5 +150,36 @@ fn seen(
         out.retain(|(k, _)| *k != key);
         out.push((key, Seen { bot, verdict }));
     }
-    Ok(out.into_iter().map(|(_, s)| s).collect())
+    let mut out: Vec<Seen> = out.into_iter().map(|(_, s)| s).collect();
+    if let Some((approves, confidence)) = ci_verdict_on(gh, n, &pull.head_sha)? {
+        let finding = Finding {
+            severity: "major".into(),
+            file: "(PR comment)".into(),
+            line: None,
+            claim: "review-ci does not approve this head".into(),
+            evidence: format!(
+                "its findings are in the PR comment `bosun review-ci findings for {}`",
+                pull.head_sha
+            ),
+        };
+        out.push(Seen {
+            bot: false,
+            verdict: Verdict {
+                pr: n,
+                head_sha: pull.head_sha.clone(),
+                verdict: if approves {
+                    "approve"
+                } else {
+                    "request-changes"
+                }
+                .into(),
+                confidence,
+                findings: if approves { vec![] } else { vec![finding] },
+                lessons_hit: vec![],
+                escalate_risk: false,
+                chunks_reviewed: vec![],
+            },
+        });
+    }
+    Ok(out)
 }

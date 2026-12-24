@@ -574,6 +574,9 @@ pub struct WorkflowRun {
     pub event: String,
     #[serde(default)]
     pub head_branch: String,
+    /// The head of the PR for a `pull_request_target` run.
+    #[serde(default, deserialize_with = "text_or_empty")]
+    pub head_sha: String,
     #[serde(default)]
     pub status: String,
     #[serde(default)]
