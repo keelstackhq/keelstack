@@ -408,9 +408,17 @@ pub fn worktree_list(main: &Path) -> Result<Vec<WorktreeInfo>, BerthError> {
     Ok(list)
 }
 
-/// True when `wt` has staged, unstaged or untracked changes; ignored files do not count.
+/// True when `wt` has staged, unstaged or untracked changes; ignored files do not count. The
+/// flags override `status.showUntrackedFiles` and `diff.ignoreSubmodules`, which could hide work.
 pub fn dirty(wt: &Path) -> Result<bool, BerthError> {
-    Ok(!run(wt, &["status", "--porcelain", "-z"])?.is_empty())
+    let args = [
+        "status",
+        "--porcelain",
+        "-z",
+        "--untracked-files=normal",
+        "--ignore-submodules=none",
+    ];
+    Ok(!run(wt, &args)?.is_empty())
 }
 
 /// The subset of `paths` (relative to `main`) that git ignores.

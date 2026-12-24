@@ -183,7 +183,7 @@ fn worktree_remove(cli: &Cli, payload: &Value) -> Result<i32, BerthError> {
         verbose: cli.verbose,
         json: false,
     };
-    let report = down::down_task(&ctx, &task, false, false)?;
+    let report = down::down_task(&ctx, &task, down::Mode::Normal, false)?;
     log_report(&report);
     Ok(report.exit_code)
 }

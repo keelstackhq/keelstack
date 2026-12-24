@@ -15,6 +15,7 @@ use crate::git::{self, Repo};
 use crate::hooks::run_hooks;
 use crate::lock::{self, LockGuard};
 use crate::manifest::{DbEntry, Entry, Manifest, Owner, PortBlock, SetupStatus, State};
+use crate::ops::down::Mode;
 use crate::ports::{self, BindProber};
 use crate::registry::{self, Block, Registry};
 use crate::report::{Action, Item, Report};
@@ -89,8 +90,8 @@ pub fn up(ctx: &Ctx, args: &UpArgs) -> Result<Report, BerthError> {
     up_once(ctx, args, true)
 }
 
-/// `heal`: an entry left `creating` by a dead `up` is removed (`down --force`) and created anew,
-/// once. The old worktree was never ready, so nothing of value is lost.
+/// `heal`: an entry left `creating` by a dead `up` is removed (`Mode::Repair`) and created anew,
+/// once. A worktree someone already worked in is refused, never deleted.
 fn up_once(ctx: &Ctx, args: &UpArgs, heal: bool) -> Result<Report, BerthError> {
     let repo = &ctx.repo;
     let main = &repo.main;
@@ -139,8 +140,9 @@ fn up_once(ctx: &Ctx, args: &UpArgs, heal: bool) -> Result<Report, BerthError> {
             && !sys::pid_alive(entry.owner.pid, &entry.owner.host)
         {
             drop(repo_guard);
-            let down = super::down::down_task(ctx, task, true, false)?;
+            let mut down = super::down::down_task(ctx, task, Mode::Repair, false)?;
             if down.exit_code != 0 {
+                down.command = "up".into();
                 return Ok(down);
             }
             return up_once(ctx, args, false);

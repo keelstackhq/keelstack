@@ -53,7 +53,7 @@ refuses (exit 1) a second name that maps onto the same task.
   database tools, the sqlite template, turbo seeding and the hoard server when configured.
   `ls`, `env` and `doctor` take no locks and write nothing. After a crash (`kill -9` mid-`up`),
   `berth up <task>` again, or `berth doctor --fix` for everything: it removes interrupted tasks and
-  stale port blocks.
+  stale port blocks. Both keep a worktree with uncommitted changes (exit 1) and say how to go on.
 - `gc` runs `down` for every `ready` task whose worktree is clean and whose branch has commits
   that are all merged into `[worktree].base` (fast-forward, merge, or, with git 2.38+, squash or
   rebase). Fresh, dirty and unmerged tasks are kept. berth never fetches: `git pull` first.

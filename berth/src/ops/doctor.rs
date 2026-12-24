@@ -10,6 +10,7 @@ use crate::config::{Config, Provider, Remote, Seed};
 use crate::copy::plan_copy;
 use crate::db;
 use crate::manifest::{Manifest, State, manifest_path};
+use crate::ops::down::Mode;
 use crate::ops::up::worktree_path;
 use crate::ports::{BindProber, Prober};
 use crate::registry::{self, Registry};
@@ -116,7 +117,7 @@ pub fn doctor(ctx: &Ctx, fix: bool) -> Result<Report, BerthError> {
 
 /// `--fix`: what a killed `up`, `down` or deleted directory leaves behind, repaired in the same
 /// order every command uses (repo lock inside `down_task`, then the user lock; never both held).
-/// Tasks go through `down_task --force`, which removes only a never-finished or vanished worktree.
+/// Tasks go through `down_task` in `Mode::Repair`: uncommitted work is kept and stays drift.
 fn repair(ctx: &Ctx) -> Result<Vec<Item>, BerthError> {
     let main = &ctx.repo.main;
     let mut out = Vec::new();
@@ -149,7 +150,7 @@ fn repair(ctx: &Ctx) -> Result<Vec<Item>, BerthError> {
         }
         for (task, why) in broken {
             // A failed removal (a locked worktree, say) is drift for that task; the rest still gets fixed.
-            let item = match crate::ops::down::down_task(ctx, &task, true, false) {
+            let item = match crate::ops::down::down_task(ctx, &task, Mode::Repair, false) {
                 Ok(report) if report.exit_code == 0 => {
                     Item::new("worktree", &task, Action::Remove, format!("{why}: removed"))
                 }

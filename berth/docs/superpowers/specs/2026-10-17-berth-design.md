@@ -335,8 +335,9 @@ holder recorded in the sidecar `<lock>.holder` (`pid=… host=… cmd=…`, writ
 taken, emptied before release; a sidecar because Windows locks are mandatory and a second handle
 cannot read the locked file). Process liveness and hostname are per OS (Windows: `tasklist`,
 `COMPUTERNAME`). A `creating` entry whose owner pid is gone is shown by `ls`
-and `doctor` as `drift: interrupted`. Running `up <task>` again removes it (`down --force`) and creates the
-task anew, once; `doctor --fix` removes it too. Locks need no cleanup: the OS frees a flock when
+and `doctor` as `drift: interrupted`. Running `up <task>` again repairs it (§11 "Repair") and creates the
+task anew, once; `doctor --fix` removes it too. Both refuse (exit 1, nothing changed) when the
+worktree has uncommitted changes: the reason names the path and `berth down --force <task>`. Locks need no cleanup: the OS frees a flock when
 the process dies, and the holder sidecar is overwritten by the next holder.
 
 ## 9. Port allocation
@@ -407,6 +408,13 @@ nothing (the file lives in the worktree). A failed drop exits 3 and keeps the en
 and, if the drop still fails, warns and continues (item `db <name> drift`, "not dropped (ignored
 by --force)").
 
+**Repair** (`up` on an interrupted task, `doctor --fix`) is `down` that ignores a failed teardown
+or database drop, but not work: uncommitted changes refuse as in plain `down`, and git never gets
+`--force`. Under the repo lock it first checks that the entry is still broken; if another berth
+repaired it meanwhile it is refused. Only the user's own `--force` deletes uncommitted work.
+"Uncommitted" ignores `status.showUntrackedFiles` and `diff.ignoreSubmodules`, and is checked
+again after teardown.
+
 **gc** `[--dry-run] [--delete-branch]`: removes finished tasks, each exactly as `berth down <task>`
 (same locks, refusals, teardown and database drop; never `--force`; `--delete-branch` is passed
 through and the branch is merged by definition). The scan takes no lock. A task is removed only
@@ -434,7 +442,7 @@ manifest path ignored; worktree root not inside a tracked directory; stale regis
 reserved ports re-probed; `creating` entries with dead owners. Exit 1 on any drift, 3 on errors.
 Lock-free and file-free like `ls`, unless `--fix`: then it first repairs what a crash leaves (a
 `creating` entry with a dead owner, a `removing` entry, a `ready` entry whose directory is gone: each
-`down --force`; stale registry blocks of any repo: removed under the user lock), reports each as a
+repaired as below; stale registry blocks of any repo: removed under the user lock), reports each as a
 `remove` item; a live same-host owner is in progress (`down` records itself as owner of a `removing`
 entry), and an owner on another host is never removed (drift: `berth down --force <task>`), and re-checks; exit 1 only for drift it could not fix. A removal that fails (a locked worktree, say) is that task's `drift` item with git's reason, not an abort: the other repairs still run. Without `--fix` it writes nothing. Manifest, exclude, port and owner checks run only when
 `.agents/worktrees.json` exists. A listening port is drift only when its task is not `ready` or

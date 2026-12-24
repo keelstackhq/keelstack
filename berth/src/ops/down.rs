@@ -23,16 +23,44 @@ pub fn down(ctx: &Ctx, args: &DownArgs) -> Result<Report, BerthError> {
             .task
             .clone(),
     };
-    down_task(ctx, &task, args.force, args.delete_branch)
+    let mode = if args.force {
+        Mode::Force
+    } else {
+        Mode::Normal
+    };
+    down_task(ctx, &task, mode, args.delete_branch)
 }
 
-/// `berth down <task>` for a task name already validated (also used by `gc`).
+/// How far `down_task` goes when something is in the way.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    /// Any problem refuses or fails.
+    Normal,
+    /// `up` and `doctor --fix` clearing what a crash left: a failed teardown or database drop is
+    /// ignored, but nobody asked to delete work, so work in the worktree still refuses.
+    Repair,
+    /// The user's `--force`: work in the worktree is discarded.
+    Force,
+}
+
+/// Whether `entry` is what `Mode::Repair` may remove: a dead `up` or `down`, or a lost directory.
+fn broken(entry: &Entry) -> bool {
+    match entry.state {
+        State::Creating | State::Removing => !sys::pid_alive(entry.owner.pid, &entry.owner.host),
+        State::Ready => !entry.path.exists(),
+        State::Failed => false,
+    }
+}
+
+/// `berth down <task>` for a task name already validated (also used by `gc`, `up` and `doctor`).
 pub(crate) fn down_task(
     ctx: &Ctx,
     task: &str,
-    force: bool,
+    mode: Mode,
     delete_branch: bool,
 ) -> Result<Report, BerthError> {
+    let force = mode == Mode::Force;
+    let lenient = mode != Mode::Normal;
     let repo = &ctx.repo;
     let main = &repo.main;
     let state = registry::state_dir()?;
@@ -79,6 +107,15 @@ pub(crate) fn down_task(
         }
     }
 
+    // The caller looked without the lock: another berth may have repaired the task since.
+    if mode == Mode::Repair && !broken(&entry) {
+        let reason = "no longer interrupted (another berth changed it); run the command again";
+        return Ok(refused(
+            vec![Item::new("worktree", task, Action::Refused, reason)],
+            &entry,
+        ));
+    }
+
     // Windows cannot delete a directory that is some process's cwd, ours included.
     leave(main, &path);
 
@@ -88,12 +125,15 @@ pub(crate) fn down_task(
     // 3 and 4. Refusals change nothing.
     let mut refusals = Vec::new();
     if registered && path.exists() && !force && git::dirty(&path)? {
-        refusals.push(Item::new(
-            "worktree",
-            task,
-            Action::Refused,
-            "uncommitted changes; commit them or pass --force",
-        ));
+        let reason = match mode {
+            Mode::Repair => format!(
+                "interrupted, but {} has uncommitted changes; commit them, or run berth down \
+                 --force {task} to discard them",
+                path.display()
+            ),
+            _ => "uncommitted changes; commit them or pass --force".into(),
+        };
+        refusals.push(Item::new("worktree", task, Action::Refused, reason));
     }
     let branch_present = git::branch_exists(main, &entry.branch)?;
     if delete_branch && branch_present {
@@ -138,7 +178,7 @@ pub(crate) fn down_task(
         let hoard = cache::hoard(main, &cfg.cache).filter(|_| !cfg.teardown.run.is_empty());
         let hook_env = cache::hook_env(&entry.env, hoard.as_ref());
         if let Err(err) = run_hooks("teardown", &cfg.teardown.run, &path, &hook_env, timeout) {
-            if !force {
+            if !lenient {
                 return Err(err);
             }
             eprintln!("warning: {err}");
@@ -162,9 +202,9 @@ pub(crate) fn down_task(
             .db
             .as_ref()
             .map_or(Duration::from_secs(300), |d| d.timeout());
-        match db::drop(main, cwd, record, force, &entry.env, timeout) {
+        match db::drop(main, cwd, record, lenient, &entry.env, timeout) {
             Ok(item) => items.extend(item),
-            Err(err) if force => {
+            Err(err) if lenient => {
                 eprintln!("warning: {err}");
                 items.push(Item::new(
                     "db",
@@ -196,10 +236,22 @@ pub(crate) fn down_task(
         ));
     } else {
         if path.exists() {
+            let kept = |why: String| {
+                let way_out = match mode {
+                    Mode::Repair => format!("run berth down --force {task}"),
+                    _ => "pass --force".into(),
+                };
+                BerthError::Env(format!(
+                    "{why}; the entry stays `removing`: fix that or {way_out} to remove it anyway"
+                ))
+            };
+            // The teardown hook, or an agent beside it, may have written since step 3.
+            if !force && git::dirty(&path)? {
+                let why = format!("{} has uncommitted changes since teardown", path.display());
+                return Err(kept(why));
+            }
             git::worktree_remove(main, &path, force).map_err(|err| match err {
-                BerthError::Git { .. } if !force => BerthError::Env(format!(
-                    "{err}; the entry stays `removing`: fix that or pass --force to remove it anyway"
-                )),
+                BerthError::Git { .. } if !force => kept(err.to_string()),
                 other => other,
             })?;
         }
