@@ -3,7 +3,8 @@
 An opinionated, AI-native monorepo template (pnpm, Turborepo, TypeScript 7, Vite+, Preact, Astro,
 cascivo as the default UI (D-030), Storybook, docspack, Rust, Tauri, Hono on Cloudflare). It owns
 structure, stack, tool versions and config, never app logic. Consumers render it with `splice` from
-`gh:keelstackhq/keelstack//hull/template`. Until splice v0.1 exists, `scripts/render.mjs` renders it.
+`gh:keelstackhq/keelstack//hull/template`; `scripts/render.mjs` is the dev renderer and conformance
+oracle.
 
 - Design: `docs/superpowers/specs/2026-10-14-hull-design.md` — the source of truth. Read only the
   sections your task touches; change the spec in the same commit when behaviour changes.
