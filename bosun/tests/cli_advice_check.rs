@@ -240,11 +240,17 @@ fn pre_tool_use_caps_the_text_and_names_the_rest() {
         .collect();
     let dir = repo(&rules);
     let text = edit(dir.path(), "s", "a.rs");
-    assert!(text.len() <= 3072, "{}", text.len());
+    assert!(text.len() <= 4096, "{}", text.len());
+    // The specific use case goes first; `any` did not fit and is named.
+    assert!(text.starts_with("Advice for rust "), "{text}");
     assert!(
-        text.contains("also read: `bosun advice show --usecase rust`"),
+        text.contains("also read: `bosun advice show --usecase any`"),
         "{text}"
     );
+    // What did not fit comes with the next edit.
+    let next = edit(dir.path(), "s", "a.rs");
+    assert!(next.starts_with("Advice for any "), "{next}");
+    assert_eq!(edit(dir.path(), "s", "a.rs"), "");
 }
 
 #[test]

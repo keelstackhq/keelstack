@@ -116,9 +116,9 @@ fn new_rules(dir: &Path, input: &Value) -> Option<String> {
         return None;
     }
     // Specific use cases first; the ones that did not fit come with the next edit.
-    let (mut specific, always): (Vec<String>, Vec<String>) = new.into_iter().partition(|id| {
-        !index.usecases.iter().any(|u| u.id == *id && u.always)
-    });
+    let (mut specific, always): (Vec<String>, Vec<String>) = new
+        .into_iter()
+        .partition(|id| !index.usecases.iter().any(|u| u.id == *id && u.always));
     specific.extend(always);
     let (text, pushed) = render(&index, &specific);
     shown.extend(pushed);

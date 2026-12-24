@@ -52,7 +52,7 @@ check = { kind = "review" }
 id = "SEC-FS-006"
 level = "must"
 applies = ["files-proc"]
-rule = "Put `--` before untrusted positional arguments of a subprocess."
+rule = "Put `--` (or the tool's own form, such as `--end-of-options` for git) before untrusted positional arguments of a subprocess."
 why = "Input that starts with `-` becomes an option."
 sources = ["owasp-cheatsheets#OS_Command_Injection_Defense"]
 reviewed = "2026-12-24"

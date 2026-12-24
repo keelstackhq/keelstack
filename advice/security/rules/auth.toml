@@ -42,7 +42,7 @@ check = { kind = "review" }
 id = "SEC-AUTH-005"
 level = "must"
 applies = ["auth"]
-rule = "Never put tokens in URLs or `localStorage`. Browser sessions live in `HttpOnly` cookies."
+rule = "Never put session or access tokens in URLs or `localStorage`. Browser sessions live in `HttpOnly` cookies."
 why = "Script-readable tokens fall to one XSS."
 sources = ["owasp-cheatsheets#Session_Management"]
 reviewed = "2026-12-24"

@@ -36,7 +36,7 @@ rule = "No `pull_request_target` or `workflow_run` job checks out, builds or run
 why = "PR code would run with base-repo secrets."
 sources = ["gh-checkout-v7", "zizmor#dangerous-triggers"]
 reviewed = "2026-12-24"
-check = { kind = "config", file = ".github/workflows/*.yml", absent = "allow-unsafe-pr-checkout" }
+check = { kind = "config", file = ".github/workflows/*.y*ml", absent = "allow-unsafe-pr-checkout" }
 
 [[rule]]
 id = "SEC-CI-005"
