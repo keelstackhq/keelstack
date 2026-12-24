@@ -1,0 +1,1 @@
+- site: CSP with script hashes, HSTS and Permissions-Policy on keelstack.dev; vulnerable npm dependencies updated; pnpm 12.30.1.
