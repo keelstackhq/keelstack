@@ -1379,6 +1379,31 @@ fn merge_names_a_private_repo() {
     assert!(m.contains("private") && f.contains("owner"), "{v}");
 }
 
+/// `BOSUN_REQUIRED_CHECKS` can only add checks: naming only `risk-check` does not hide a red
+/// `ci-ok`, on the github path or the local one.
+#[test]
+fn merge_required_checks_env_never_drops_a_default() {
+    for (cfg, want) in [(None, 5), (Some(LOCAL_CI), 1)] {
+        let (fake, dir) = setup(false, cfg);
+        let head = fake.pull_head(20);
+        if cfg.is_some() {
+            verdict(&fake);
+            assert_eq!(ready(&fake, dir.path()).0, 0);
+        } else {
+            for c in ["risk-check", "review-verdict", "main-open"] {
+                fake.status(&head, c, "success", "");
+            }
+        }
+        fake.check_run(&head, "ci-ok", "completed", Some("failure"));
+        let env = [("BOSUN_REQUIRED_CHECKS", "risk-check")];
+        let (code, v) = merge_with(&fake, dir.path(), &env);
+        assert_eq!(code, want, "{v}");
+        let m = v["error"]["message"].as_str().unwrap();
+        assert!(m.contains("ci-ok failure"), "{v}");
+        assert!(!fake.merged(20));
+    }
+}
+
 /// The identity-trusting commands refuse a `BOSUN_SESSION` that is not the session's own id or
 /// `<own>/<task>` (exit 5, with a fix), before any GitHub call.
 #[test]
