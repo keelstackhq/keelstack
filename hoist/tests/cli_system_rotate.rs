@@ -1624,3 +1624,14 @@ fn stamp_file_edits_the_named_file_only() {
     );
     assert!(!dir.path().join("nope.toml").exists());
 }
+
+#[test]
+fn a_refused_retry_of_an_unanswered_first_write_keeps_both_tokens() {
+    let dir = repo(&system(&[CF_CRED]));
+    let (_, key_json) = keypair();
+    let api = cf_api(&key_json, &[(PUT_REPO, 0, "{}"), (PUT_REPO, 403, "{}")]);
+    rotate(&api, dir.path(), "site-deploy", 1);
+    let w = writes(&api);
+    assert!(!w.iter().any(|x| x.starts_with("DELETE")), "{w:?}");
+    assert!(read(dir.path()).contains(r#"pending_ref = "new-id""#));
+}

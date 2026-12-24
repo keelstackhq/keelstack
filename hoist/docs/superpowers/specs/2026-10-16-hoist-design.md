@@ -609,7 +609,7 @@ without access to it gets an empty result, reported as "zone not visible to this
 
 1. Build the repo model (§4) and merge `hoist.toml` overrides.
 2. Read the live state of every resource in the selected areas. Reads run in parallel per area,
-   respect `Retry-After` and rate-limit headers, and never write.
+   respect `Retry-After` and rate-limit headers (§7.7), and never write.
 3. Diff per resource: `create`, `update` (with field-level before/after, secrets as
    `present/missing`), `ok`, `drift` (live differs from desired and the area is external),
    `pending` (human step), `unknown` (no permission to read; reason quotes the API message).
@@ -749,6 +749,16 @@ key is set; drift is `update`; `apply` writes `PUT` (true) or `DELETE` (false) o
 does not print it.
 `--adopt` with `--prune` is a usage error (exit 3). `hoist plan --adopt` and `hoist check --adopt`
 show and check the same view, GET-only.
+
+### 7.7 Retries
+
+Every `GET`, `PUT`, `PATCH` and `DELETE` gets up to 3 attempts in total after a transport error, a 502, 503
+or 504 (0.5 s, then 1 s apart) or a rate limit (429, or 403 with `Retry-After` or `x-ratelimit-remaining: 0`).
+`POST` is never retried. A rate-limited call waits for `Retry-After`, else until `x-ratelimit-reset`, else 1 s.
+A wait of more than 60 s is not slept: the call fails at once and names the time to try again (RFC 3339).
+`HOIST_MAX_SLEEP_MS` caps every sleep. When an attempt without a clear answer (transport error, 502, 503,
+504) is followed by a 4xx, the call fails with that 4xx but still counts as ambiguous (§8.3): the first
+attempt may have taken effect.
 
 ## 8. Auth and secrets
 

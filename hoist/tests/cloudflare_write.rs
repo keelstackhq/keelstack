@@ -578,3 +578,32 @@ fn an_unreachable_public_key_means_nothing_was_stored() {
     execute_cloudflare(&http(&cf), Some(&gh_http(&gh)), &d, &deploy(&[])).unwrap_err();
     assert!(cf.requests().iter().any(|r| r.method == "DELETE"));
 }
+
+#[test]
+fn a_refused_retry_of_an_unanswered_secret_write_keeps_the_new_token() {
+    // The first attempt may have stored the value: a later refusal does not undo it, not even
+    // after the public key was read again (422).
+    for statuses in [&[0, 403][..], &[503, 422], &[503, 422, 403], &[0, 401]] {
+        let (_dir, d) = desired();
+        let (_sk, key_json) = keypair();
+        let cf = cf_api(&[("DELETE /user/tokens/new-id", 200, OK, &[])]);
+        let mut routes: Vec<RouteSpec> = vec![(KEY_PATH, 200, &key_json, &[])];
+        routes.extend(statuses.iter().map(|s| (PUT_PATH, *s, "{}", &[][..])));
+        let gh = FakeApi::start(&routes);
+        let e = execute_cloudflare(&http(&cf), Some(&gh_http(&gh)), &d, &deploy(&[]))
+            .unwrap_err()
+            .to_string();
+        assert!(
+            cf.requests().iter().all(|r| r.method != "DELETE"),
+            "{statuses:?}: {e}"
+        );
+        assert!(e.contains("may be stored in"), "{e}");
+    }
+}
+
+#[test]
+fn a_revoke_whose_retry_finds_nothing_is_done() {
+    let key = "DELETE /user/tokens/x";
+    let cf = FakeApi::start(&[(key, 503, "{}", &[]), (key, 404, "{}", &[])]);
+    revoke_token(&http(&cf), "x").unwrap();
+}
