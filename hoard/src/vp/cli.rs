@@ -13,7 +13,7 @@ use tracing::warn;
 
 use super::fingerprint::{fingerprint, fingerprint_file};
 use super::{
-    GhaTwirp, RestoreOutcome, SaveOutcome, VpBackend, default_os_arch, default_run_key,
+    GhaTwirp, RestoreOutcome, SaveOutcome, Scope, VpBackend, default_os_arch, default_run_key,
     vp_cache_dir, vp_restore, vp_save,
 };
 use crate::config::{Config, Mode, ServeArgs, Storage, parse_size, valid_segment};
@@ -67,6 +67,7 @@ pub struct VpJob {
     save: bool,
     cfg: Config,
     dir: PathBuf,
+    scope: Scope,
     os_arch: String,
     run_key: String,
     max_size: u64,
@@ -96,6 +97,7 @@ pub fn prepare(cmd: VpCommand) -> anyhow::Result<VpJob> {
         save,
         cfg: Config::try_from(a.serve)?,
         dir,
+        scope: Scope::from_env(lookup),
         os_arch,
         run_key,
         max_size,
@@ -173,7 +175,7 @@ impl VpJob {
                 if unchanged_since_restore(&fp_file, &j.dir).await {
                     return Ok("skipped: unchanged since restore".to_string());
                 }
-                vp_save(&backend, cv, &j.os_arch, &j.run_key, &j.dir, j.max_size)
+                vp_save(&backend, cv, &j.scope, &j.os_arch, &j.run_key, &j.dir, j.max_size)
                     .await
                     .map(|o| match o {
                         SaveOutcome::Saved {
@@ -202,7 +204,7 @@ impl VpJob {
             } else {
                 // Only a successful restore leaves a fingerprint for save.
                 let _ = tokio::fs::remove_file(&fp_file).await;
-                let o = vp_restore(&backend, cv, &j.os_arch, &j.dir).await;
+                let o = vp_restore(&backend, cv, &j.scope, &j.os_arch, &j.dir).await;
                 if matches!(o, Ok(RestoreOutcome::Restored { .. })) {
                     record_fingerprint(&fp_file, &j.dir).await;
                 }

@@ -198,10 +198,17 @@ drop the restored cache.
 
 Details:
 
-- The archive restored is the newest one saved on the same OS and architecture. Matrix legs save
-  one archive each, so legs that run different tasks share only one leg's task cache.
+- Archives belong to one repository and one ref. A job restores the newest archive of its own ref
+  on the same OS and architecture; if there is none, that of the pull request's base branch, then
+  of the default branch. It saves only to its own ref, so a pull request never replaces the cache
+  of `main`, and several repositories can share one bucket.
+- `pull_request_target` and `workflow_run` jobs run on the base or default branch's ref and save
+  there: set `mode: read` when they run pull request code.
+- Outside GitHub Actions (no `GITHUB_REPOSITORY`/`GITHUB_REF`) all runs share one `local` scope.
+- Matrix legs save one archive each, so legs that run different tasks share only one leg's task
+  cache.
 - Nothing is uploaded when the cache did not change since the restore. On r2 and fs, the archive
-  it replaces is deleted.
+  it replaces on the same ref is deleted.
 - A cache larger than `vp-max-size` (default 2 GB) is not saved; run `vp cache clean`.
 - Only tasks run through `vp run` use the task cache. When packages call `vp build`, `vp test` or
   `vp lint` directly (for example under turbo, which then caches them through hoard), the

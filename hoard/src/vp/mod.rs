@@ -1,12 +1,14 @@
 //! Vite+ task-cache restore and save (spec §4.1, §6.1). Vite+ remote caching is unreleased
 //! upstream, so hoard saves and restores Vite Task's cache directory as one archive per run:
-//! `{prefix}vp/{cache_version}/{os}-{arch}/{run_id}-{run_attempt}`. Restore picks the newest
-//! archive for the same OS and architecture (task-cache paths are OS-specific): on r2/fs via
-//! the pointer object `…/latest`, on the GitHub cache via `restore_keys`.
+//! `{prefix}vp2/{cache_version}/{repo}/{ref}/{os}-{arch}/{run_key}`. Restore picks the newest
+//! archive for the same repository, OS and architecture (task-cache paths are OS-specific) of
+//! the run's own ref, else of its base ref, else of the default branch ([`Scope`]): on r2/fs
+//! via each ref's pointer object `…/latest`, on the GitHub cache via `restore_keys`.
 
 pub mod archive;
 pub mod cli;
 pub mod fingerprint;
+pub mod scope;
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -20,6 +22,7 @@ use tracing::warn;
 
 pub use crate::gha_twirp::{GhaTwirp, vp_version};
 pub use archive::{Archived, archive_dir, dir_size, extract_archive, extract_stream};
+pub use scope::Scope;
 
 use crate::envelope::Header;
 use crate::serve::GITHUB_PREFIX;
@@ -76,11 +79,6 @@ pub fn default_run_key(lookup: impl Fn(&str) -> Option<String>) -> String {
         .map(|b| format!("{b:02x}"))
         .collect();
     format!("local-{secs}-{rand}")
-}
-
-/// `{prefix}vp/{cache_version}/{os_arch}/`: every archive of one OS and architecture.
-pub fn key_prefix(prefix: &str, cache_version: &str, os_arch: &str) -> String {
-    format!("{prefix}vp/{cache_version}/{os_arch}/")
 }
 
 /// Where Vite+ archives go.
@@ -291,25 +289,32 @@ fn sweep_debris(dir: &Path) {
     }
 }
 
-/// The archive key a pointer object names, if it is an archive under `pfx` (this OS and cache
-/// version); anything else is ignored with a warning.
+/// True when `key` is an archive directly under `pfx` (one repository, ref, OS and cache
+/// version).
+fn is_archive_of(pfx: &str, key: &str) -> bool {
+    key.strip_prefix(pfx)
+        .is_some_and(|run| crate::config::valid_segment(run) && run != POINTER)
+}
+
+/// The archive key a pointer object names, if it is an archive under `pfx`; anything else is
+/// ignored with a warning.
 fn pointed_key(pfx: &str, raw: &[u8]) -> Option<String> {
     let key = String::from_utf8_lossy(raw).trim().to_string();
-    let valid = key
-        .strip_prefix(pfx)
-        .is_some_and(|run| crate::config::valid_segment(run) && run != POINTER);
-    if !valid {
+    if !is_archive_of(pfx, &key) {
         warn!(pointer = %key, "ignoring a Vite+ cache pointer outside {pfx}");
         return None;
     }
     Some(key)
 }
 
-/// Restores the newest archive for `os_arch` into `dir`, replacing what is there. No archive
-/// (a new branch, another OS, a pointer to a deleted archive) is `NotFound`.
+/// Restores the newest archive for `os_arch` into `dir`, replacing what is there: the one of
+/// `scope`'s own ref, else of the first fallback ref that has a usable one. A ref without a
+/// pointer, or whose pointer is invalid or names a deleted or corrupt archive, has none; when
+/// no ref has one the outcome is `NotFound`.
 pub async fn vp_restore(
     backend: &VpBackend,
     cache_version: &str,
+    scope: &Scope,
     os_arch: &str,
     dir: &Path,
 ) -> anyhow::Result<RestoreOutcome> {
@@ -317,33 +322,35 @@ pub async fn vp_restore(
     tokio::task::spawn_blocking(move || sweep_debris(&owned)).await?;
     match backend {
         VpBackend::Store { store, prefix } => {
-            let pfx = key_prefix(prefix, cache_version, os_arch);
-            let raw = match store.op.read(&format!("{pfx}{POINTER}")).await {
-                Ok(b) => b.to_vec(),
-                Err(e) if e.kind() == ErrorKind::NotFound => return Ok(RestoreOutcome::NotFound),
-                Err(e) => return Err(e.into()),
-            };
-            let Some(key) = pointed_key(&pfx, &raw) else {
-                return Ok(RestoreOutcome::NotFound);
-            };
-            match store.get(&key).await? {
-                GetOutcome::Hit(h, body) => {
-                    restore_into(dir, exact_len(body, h.size)).await?;
-                    Ok(RestoreOutcome::Restored { key, bytes: h.size })
+            for pfx in scope.restore_prefixes(prefix, cache_version, os_arch) {
+                let raw = match store.op.read(&format!("{pfx}{POINTER}")).await {
+                    Ok(b) => b.to_vec(),
+                    Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                    Err(e) => return Err(e.into()),
+                };
+                let Some(key) = pointed_key(&pfx, &raw) else {
+                    continue;
+                };
+                match store.get(&key).await? {
+                    GetOutcome::Hit(h, body) => {
+                        restore_into(dir, exact_len(body, h.size)).await?;
+                        return Ok(RestoreOutcome::Restored { key, bytes: h.size });
+                    }
+                    GetOutcome::Miss | GetOutcome::Corrupt => {}
                 }
-                GetOutcome::Miss | GetOutcome::Corrupt => Ok(RestoreOutcome::NotFound),
             }
+            Ok(RestoreOutcome::NotFound)
         }
         VpBackend::Github(g) => {
-            let pfx = key_prefix(GITHUB_PREFIX, cache_version, os_arch);
+            let prefixes = scope.restore_prefixes(GITHUB_PREFIX, cache_version, os_arch);
             let version = vp_version(cache_version);
             let Some((key, url)) = g
-                .get_download_url(&pfx, std::slice::from_ref(&pfx), &version)
+                .get_download_url(&prefixes[0], &prefixes, &version)
                 .await?
             else {
                 return Ok(RestoreOutcome::NotFound);
             };
-            if !key.starts_with(&pfx) {
+            if !prefixes.iter().any(|pfx| is_archive_of(pfx, &key)) {
                 return Ok(RestoreOutcome::NotFound);
             }
             let (len, body) = g.download(&url).await?;
@@ -365,11 +372,12 @@ pub async fn vp_restore(
     }
 }
 
-/// Archives `dir` and stores it as `{prefix}vp/{cache_version}/{os_arch}/{run_key}`, unless it
-/// is empty or its files add up to more than `max_size`.
+/// Archives `dir` and stores it as `{run_key}` under the prefix of `scope`'s own ref, unless it
+/// is empty or its files add up to more than `max_size`. Other refs' objects are not touched.
 pub async fn vp_save(
     backend: &VpBackend,
     cache_version: &str,
+    scope: &Scope,
     os_arch: &str,
     run_key: &str,
     dir: &Path,
@@ -398,7 +406,7 @@ pub async fn vp_save(
     drop(file);
     match backend {
         VpBackend::Store { store, prefix } => {
-            let pfx = key_prefix(prefix, cache_version, os_arch);
+            let pfx = scope.own_prefix(prefix, cache_version, os_arch);
             let key = format!("{pfx}{run_key}");
             let header = Header {
                 v: 1,
@@ -416,7 +424,7 @@ pub async fn vp_save(
                 Err(_) => None,
             };
             store.op.write(&pointer, key.clone()).await?;
-            // Only the archive the pointer names can be restored: the one it named before is
+            // Only the archive a pointer names can be restored: the one this ref's named before is
             // dead weight under the size cap. A restore that read the old pointer just now
             // gets `no cache found`.
             if let Some(old) = replaced.filter(|old| *old != key)
@@ -433,7 +441,7 @@ pub async fn vp_save(
         VpBackend::Github(g) => {
             let key = format!(
                 "{}{run_key}",
-                key_prefix(GITHUB_PREFIX, cache_version, os_arch)
+                scope.own_prefix(GITHUB_PREFIX, cache_version, os_arch)
             );
             let version = vp_version(cache_version);
             if let Some(url) = g.create_entry(&key, &version).await? {
@@ -501,13 +509,5 @@ mod tests {
         assert!(local.starts_with("local-"), "{local}");
         assert!(crate::config::valid_segment(&local));
         assert_ne!(local, default_run_key(|_| None));
-    }
-
-    #[test]
-    fn keys_follow_the_layout() {
-        assert_eq!(
-            key_prefix("cache/", "v1", "linux-x64"),
-            "cache/vp/v1/linux-x64/"
-        );
     }
 }

@@ -153,28 +153,51 @@ printed storage error is redacted first (the values of the query parameters `sig
 
 ### 6.1 Keys
 
-`{prefix}{tool}/{cache_version}/{hash}` — e.g. `cache/turbo/v1/9f2c…`. `tool` is `turbo` or `vp`.
+`{prefix}{tool}/{cache_version}/{hash}` — e.g. `cache/turbo/v1/9f2c…`. `tool` is `turbo`; Vite+ archives
+use the scoped layout below.
 For `github` storage the prefix is `hoard/` (GitHub keys are flat strings; max 512 chars).
 
 Vite+ (milestone 3). Vite+ remote caching is unreleased upstream, so hoard archives Vite Task's
 cache directory: `VITE_CACHE_PATH` when it is absolute, else `node_modules/.vite/task-cache`
 under the workspace root (the default of Vite+ 1.2.0). One archive per run:
-`{prefix}vp/{cache_version}/{os}-{arch}/{run_key}`, e.g. `cache/vp/v1/linux-x64/123456-1-9f3a0c2e`.
-Task-cache paths are OS-specific, so restore only ever looks at the same `{os}-{arch}`, and
-takes the newest archive there:
+`{prefix}vp2/{cache_version}/{repo}/{ref}/{os}-{arch}/{run_key}`. Task-cache paths are
+OS-specific, so restore only ever looks at the same `{os}-{arch}`. An archive is also scoped to
+the repository and ref that saved it, so a pull request cannot replace the default branch's cache
+and repositories can share a bucket. (The scope separates cooperating runs; it is not access
+control: whoever holds the bucket credentials can write any key.)
+
+- `{repo}` is `GITHUB_REPOSITORY` and `{ref}` is `GITHUB_REF` (`refs/heads/main`,
+  `refs/pull/7/merge`). Each is one segment: the first 40 characters with everything outside
+  `[A-Za-z0-9._-]` replaced by `_`, then `-` and the first 32 hex characters of the SHA-256 of the
+  whole, case-sensitive value; so two values never share a segment. E.g.
+  `cache/vp2/v1/o_r-<hash>/refs_heads_main-<hash>/linux-x64/123456-1-9f3a0c2e`.
+- A variable that is unset or empty (outside GitHub Actions) gives the fixed segment `local`,
+  which no real value encodes to. All such runs share one scope whatever their directory; use
+  `r2-prefix` or `cache-version` to separate them.
+- `vp restore` looks at the own ref, then the pull request's base (`refs/heads/$GITHUB_BASE_REF`),
+  then the default branch (`repository.default_branch` in the `GITHUB_EVENT_PATH` JSON; skipped
+  when unreadable), each once, and takes the newest archive of the first ref that has one.
+  `vp save` writes only under the own ref.
+- `pull_request_target` and `workflow_run` jobs have the base or default branch as `GITHUB_REF`,
+  so they save into that branch's scope; use `mode=read` there when they run pull request code.
+- `vp2` is the layout version. Archives of the older `{prefix}vp/{cache_version}/{os}-{arch}/`
+  layout are never read; the lifecycle rule and the size cap (§7), which cover all of `{prefix}`,
+  remove them on r2/fs, and GitHub evicts them.
 
 - r2/fs: `vp save` writes the archive as an HRD1 envelope (if-not-exists; an existing key is
-  success), then overwrites the pointer object `{prefix}vp/{cache_version}/{os}-{arch}/latest`,
-  whose content is the full archive key. `vp restore` reads the pointer, then the archive; a
-  missing pointer, a pointer naming a key outside that prefix, or a missing archive (pruned or
-  expired) is `no cache found`. Concurrent saves both succeed; the pointer ends on one of them.
-  Only the archive the pointer names can be restored, so after the archive upload `vp save`
-  reads the pointer, overwrites it, and then deletes the archive it named before (when that is
-  another key under the same prefix); a failed delete is only a logged warning. A concurrent
-  `vp restore` that read the old pointer just before gets `no cache found` (a miss), and two
-  saves racing on the pointer can leave one archive unreferenced until the lifecycle rule or the
-  size cap removes it. The archives live under the prefix, so the lifecycle rule and the size
-  cap (§7) bound them too.
+  success), then overwrites the own ref's pointer object
+  `{prefix}vp2/{cache_version}/{repo}/{ref}/{os}-{arch}/latest`, whose content is the full archive
+  key. `vp restore` reads a ref's pointer, then the archive; a missing pointer, a pointer naming a
+  key outside exactly that prefix, or a missing (pruned or expired) or corrupt archive moves on to
+  the next ref, and after the last one it is `no cache found`. Concurrent saves of one ref both
+  succeed; the pointer ends on one of them.
+  Only the archive a pointer names can be restored, so after the archive upload `vp save`
+  reads its pointer, overwrites it, and then deletes the archive it named before (when that is
+  another key under the same prefix, so never another ref's); a failed delete is only a logged
+  warning. A concurrent `vp restore` that read the old pointer just before misses on that ref, and
+  two saves racing on the pointer can leave one archive unreferenced. Those, and the one archive
+  each closed pull request or deleted branch leaves behind, stay until the lifecycle rule or the
+  size cap (§7) removes them.
 - Unchanged caches are not saved again: a successful `vp restore` writes a fingerprint of the
   restored directory (SHA-256 over the sorted relative path, size and mtime of its regular
   files; contents are not read) to `<RUNNER_TEMP, else ./.hoard>/hoard-vp-<os>-<arch>.fingerprint`;
@@ -185,8 +208,10 @@ takes the newest archive there:
   default run key). Restore takes the newest one of them: when the legs run different task
   subsets, the next run restores only one leg's task cache (the other legs' tasks miss once).
 - github: through the cache service v2 directly (§6.4), not OpenDAL: restore asks
-  `GetCacheEntryDownloadURL` with `key` and `restore_keys` both the prefix
-  `hoard/vp/{cache_version}/{os}-{arch}/`; GitHub returns the newest matching entry. Entries
+  `GetCacheEntryDownloadURL` with the refs' prefixes
+  (`hoard/vp2/{cache_version}/{repo}/{ref}/{os}-{arch}/`) as `restore_keys` in the order above and
+  the own ref's as `key`; GitHub returns the newest entry of the first that matches. A returned
+  key that is not an archive under one of them is `no cache found`. Entries
   are immutable and cannot be deleted through the runtime API; GitHub evicts unused ones, so
   here the unchanged-save skip above is what keeps superseded archives from piling up.
 

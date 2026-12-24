@@ -25,7 +25,7 @@ src/               Rust crate (lib + bin "hoard")
   serve.rs, standalone.rs, stats.rs   server loop, `serve --detach`/`stop`, counters
   server/          axum router: Turborepo /v8 API, auth, /_hoard/*
   r2/              lifecycle rule (aws-sdk-s3), size-cap prune, refresh-on-hit
-  vp/              Vite+ task-cache restore/save
+  vp/              Vite+ task-cache restore/save, scoped by repo and ref
 tests/             integration tests (http.rs, http_pack.rs, pack.rs, r2.rs, vp.rs, …), e2e/, fixtures/
 action.yml         GitHub Action entry (repo root)
 action/            TypeScript action source (src/, test/) and committed dist/
