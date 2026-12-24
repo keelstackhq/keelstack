@@ -1258,3 +1258,49 @@ async fn writer_failed_pack_upload_does_not_keep_its_hashes_accepted() {
         "the failed pack's hash is not a duplicate"
     );
 }
+
+#[tokio::test]
+async fn gha_a_slow_url_lookup_does_not_block_other_packs() {
+    let (mock, backend) = gha().await;
+    put_bytes(&backend, "turbo-pack/v1/a", b"alpha")
+        .await
+        .unwrap();
+    put_bytes(&backend, "turbo-pack/v1/b", b"beta")
+        .await
+        .unwrap();
+    let read = |key: &'static str| {
+        let backend = backend.clone();
+        async move { backend.read_range(key, 0, 2).await.map(|s| s.is_some()) }
+    };
+
+    mock.delay_twirp(Duration::from_secs(30));
+    let slow = tokio::spawn(read("turbo-pack/v1/a"));
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    mock.delay_twirp(Duration::ZERO);
+    let other = tokio::time::timeout(WAIT, read("turbo-pack/v1/b")).await;
+    assert!(
+        other
+            .expect("blocked by the lookup of another pack")
+            .unwrap()
+    );
+
+    // A cancelled lookup leaves its key usable.
+    slow.abort();
+    let _ = slow.await;
+    let again = tokio::time::timeout(WAIT, read("turbo-pack/v1/a")).await;
+    assert!(again.expect("the key stayed locked").unwrap());
+}
+
+#[tokio::test]
+async fn gha_concurrent_reads_of_one_pack_share_one_failed_lookup() {
+    let (mock, backend) = gha().await;
+    mock.delay_twirp(Duration::from_millis(300));
+    mock.fail_with(403);
+    let (a, b, c) = tokio::join!(
+        backend.read_range("turbo-pack/v1/a", 0, 2),
+        backend.read_range("turbo-pack/v1/a", 0, 2),
+        backend.read_range("turbo-pack/v1/a", 0, 2),
+    );
+    assert!(a.is_err() && b.is_err() && c.is_err());
+    assert_eq!(lookups_of(&mock, "turbo-pack/v1/a"), 1);
+}

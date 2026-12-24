@@ -377,7 +377,8 @@ request timeout is 30 s); a load that fails or is not done by then leaves the in
   pack turns out missing, the following `GET` is a miss);
 - `GET` reads `[offset, offset + len)` of the pack with one HTTP Range request. On github the
   pack's signed download URL is resolved once per pack per server (`GetCacheEntryDownloadURL`
-  with the exact key) and reused; a `401`/`403` from the blob resolves it once more. The
+  with the exact key) and reused (concurrent first reads of one pack share that lookup, and
+  lookups of different packs do not wait for each other); a `401`/`403` from the blob resolves it once more. The
   envelope's `hash` and `size` must equal the requested hash and the index entry, else the
   read is `corrupt` (miss) and the hash is remembered as corrupt. A pack the service reports
   as not found (evicted) is marked missing for the rest of the run; a `429` or another error
