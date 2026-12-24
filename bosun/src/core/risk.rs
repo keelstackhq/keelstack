@@ -1621,14 +1621,15 @@ pub fn is_ci_session(session: &str) -> bool {
 }
 
 /// What `review-ci` says about `head`: whether it approves, and its confidence; `None` without a
-/// record. `comments` are `(author, body, unedited)`, bound and oldest first. The newest record
-/// decides, but an approval that is not bound ([`UNVERIFIED_AUTHOR`]) is skipped, so it never
-/// clears a rejection; an unbound rejection and any edited record block (fail closed).
+/// record. `comments` are `(author, body, unedited)`, bound and oldest first. One record that does
+/// not approve decides until the head changes, whatever came before or after it: a repeated review
+/// cannot re-roll it. An unbound rejection ([`UNVERIFIED_AUTHOR`]) and any edited record block too
+/// (fail closed); an unbound approval is skipped.
 pub fn ci_verdict<'a>(
     comments: impl IntoIterator<Item = (&'a str, &'a str, bool)>,
     head: &str,
 ) -> Option<(bool, f64)> {
-    let mut newest = None;
+    let mut out: Option<(bool, f64)> = None;
     for (author, body, unedited) in comments {
         let bound = author.eq_ignore_ascii_case(VERDICT_AUTHOR);
         if !bound && !author.eq_ignore_ascii_case(UNVERIFIED_AUTHOR) {
@@ -1645,12 +1646,12 @@ pub fn ci_verdict<'a>(
             && is_ci_session(&session)
         {
             let approves = approved && unedited;
-            if bound || !approves {
-                newest = Some((approves, confidence.unwrap_or(0.0)));
+            if !approves || (bound && out.is_none_or(|(ok, _)| ok)) {
+                out = Some((approves, confidence.unwrap_or(0.0)));
             }
         }
     }
-    newest
+    out
 }
 
 /// How many verdicts of distinct sessions the two-verdicts class needs.
@@ -1703,6 +1704,21 @@ pub fn lease_sessions<'a>(bodies: impl IntoIterator<Item = &'a str>) -> Vec<Stri
         .filter_map(|b| match parse_record(b) {
             Some(Record::Lease { session, .. } | Record::LeaseEnd { session, .. }) => Some(session),
             _ => None,
+        })
+        .collect()
+}
+
+/// The sessions named by a `claude.ai/code/session_...` URL anywhere in `text` (a PR body, where
+/// the agent's tooling links the session that wrote it). Anyone writes a body, so a name here can
+/// only exclude a reviewer.
+pub fn linked_sessions(text: &str) -> Vec<String> {
+    const URL: &str = "claude.ai/code/session_";
+    let id = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    (text.to_ascii_lowercase().match_indices(URL))
+        .map(|(at, _)| {
+            let rest = &text[at + URL.len()..];
+            let end = rest.find(|c| !id(c)).unwrap_or(rest.len());
+            format!("session_{}", &rest[..end])
         })
         .collect()
 }

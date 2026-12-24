@@ -27,10 +27,11 @@ on:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
 
-# A new head replaces the review of the old one.
+# A new head replaces the review of the old one. Any other event waits: closing and reopening the PR
+# must not cut off a review of the same head before its verdict is recorded.
 concurrency:
   group: review-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event.action == 'synchronize' }}
 
 # Each job asks for its own.
 permissions: {}

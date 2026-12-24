@@ -280,3 +280,135 @@ fn review_ci_is_told_to_block_instead_of_escalating() {
     assert!(!s.contains("unattended"), "{s}");
     assert!(s.contains("a finding with severity major, and you set escalate_risk to true"));
 }
+
+#[test]
+fn a_session_the_pr_body_links_is_not_independent() {
+    let url = "https://claude.ai/code/session_01Au";
+    for body in [
+        format!("no task\n\n{url}"),
+        format!("[log]({url}?x=1), more"),
+        "HTTPS://Claude.ai/code/session_01Au".to_string(),
+    ] {
+        let fake = setup(UNATTENDED, &body);
+        for who in ["session_01Au", "session_01Au/r1"] {
+            post(&fake, who, &verdict("approve", 0.95, false));
+            red(&fake, "own session");
+        }
+        // Text only excludes: a session it does not name is judged as before.
+        post(&fake, "session_01Aux", &verdict("approve", 0.95, false));
+        green(&fake);
+    }
+}
+
+#[test]
+fn a_linked_issue_that_is_gone_does_not_hold_the_verdict() {
+    let go = |setup_9: &dyn Fn(&FakeGithub)| {
+        // Linked where no edit of the body can take it back.
+        let fake = setup(UNATTENDED, "Closes #7");
+        fake.pull_commit_shas(42, &["c1"]);
+        fake.git_commit_message("c1", "feat: x\n\nCloses #9");
+        setup_9(&fake);
+        post(&fake, "rev", &verdict("approve", 0.95, false));
+        last(&fake)
+    };
+    let comments = |fake: &FakeGithub, code| fake.fail_path("/issues/9/comments", code);
+    // Missing, or deleted.
+    assert_eq!(go(&|f| comments(f, 404)).0, "success");
+    assert_eq!(
+        go(&|f| {
+            comments(f, 410);
+            f.fail_path("/issues/9", 410);
+        })
+        .0,
+        "success"
+    );
+    // Any other answer holds it: transferred, forbidden, broken, or an issue without its comments.
+    for code in [301, 403, 500] {
+        let (state, d) = go(&|f| {
+            comments(f, code);
+            f.fail_path("/issues/9", code);
+        });
+        assert_eq!(state, "failure", "{code}: {d}");
+        assert!(d.contains("cannot check"), "{code}: {d}");
+    }
+    let (state, d) = go(&|f| {
+        f.issue(9, "other", &[], "x");
+        comments(f, 404);
+    });
+    assert_eq!(state, "failure", "{d}");
+    // The leases of the other links still count.
+    let fake = setup(UNATTENDED, "Closes #7, closes #9");
+    comments(&fake, 404);
+    post(&fake, "author", &verdict("approve", 0.95, false));
+    red(&fake, "own session");
+}
+
+/// `bosun review-ci 42 --record` of an outcome file that is missing (`None`) or holds `text`.
+fn record_outcome(fake: &FakeGithub, text: Option<&str>) -> (i32, Value) {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join(".bosun")).unwrap();
+    let config = "[review]\nmode = \"ci\"\n";
+    std::fs::write(dir.path().join(".bosun/bosun.toml"), config).unwrap();
+    let file = dir.path().join("outcome.json");
+    if let Some(t) = text {
+        std::fs::write(&file, t).unwrap();
+    }
+    let out = bosun()
+        .current_dir(dir.path())
+        .env("BOSUN_GITHUB_API", fake.url())
+        .args(["review-ci", "42", "--head", HEAD, "--record"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    (out.status.code().unwrap(), one_object(&out.stdout))
+}
+
+#[test]
+fn a_review_without_a_verdict_leaves_a_met_gate_green() {
+    let refused = Some(r#"{"refused":"too large"}"#);
+    for text in [None, refused] {
+        let fake = setup(UNATTENDED, "Closes #7");
+        post(&fake, "rev", &verdict("approve", 0.95, false));
+        seed(&fake, "rev", HEAD, 0.95);
+        green(&fake);
+        let (code, v) = record_outcome(&fake, text);
+        assert_eq!(code, 1, "{v}");
+        assert_eq!(v["data"]["status"], Value::Null, "{v}");
+        green(&fake);
+    }
+    // Red as before: too few, another head, the author's, or unbound records.
+    for (session, head, confidence, raw) in [
+        ("rev", HEAD, 0.87, false),
+        ("rev", "old", 0.95, false),
+        ("author", HEAD, 0.95, false),
+        ("rev", HEAD, 0.95, true),
+    ] {
+        let fake = setup(UNATTENDED, "Closes #7");
+        if raw {
+            fake.raw_verdict_records();
+        }
+        seed(&fake, session, head, confidence);
+        assert_eq!(record_outcome(&fake, refused).0, 1);
+        red(&fake, "too large");
+    }
+    // A verdict against the head, of a session or of review-ci.
+    let fake = setup(UNATTENDED, "Closes #7");
+    post(&fake, "rev2", &verdict("request-changes", 0.9, false));
+    seed(&fake, "rev", HEAD, 0.95);
+    record_outcome(&fake, refused);
+    red(&fake, "too large");
+    let fake = setup(UNATTENDED, "Closes #7");
+    fake.comment_by(42, BOT, "Review verdict: x.\n\n{\"bosun\":\"verdict\",\"session\":\"review-ci\",\"head_sha\":\"sha42\",\"approved\":false,\"confidence\":0.9,\"major\":0}");
+    seed(&fake, "rev", HEAD, 0.95);
+    record_outcome(&fake, refused);
+    red(&fake, "too large");
+    // Other policies are unchanged.
+    let fake = setup(
+        &UNATTENDED.replace("\"unattended\"", "\"quorum\""),
+        "Closes #7",
+    );
+    post(&fake, "rev", &verdict("approve", 0.95, false));
+    seed(&fake, "rev", HEAD, 0.95);
+    record_outcome(&fake, refused);
+    red(&fake, "too large");
+}

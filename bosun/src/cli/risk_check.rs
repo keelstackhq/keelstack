@@ -2120,7 +2120,8 @@ pub fn verdict_inputs(gh: &dyn Github, n: u64, ls: &[u64]) -> Result<(Vec<Commen
 }
 
 /// [`verdict_inputs`] with every author session the PR shows: the lease holders of the issues its
-/// body, title and commits close, and the sessions its commit trailers name.
+/// body, title and commits close, and the sessions its commit trailers and the session URLs in its
+/// body name. A closed number that holds no issue has no lease, so it is skipped.
 pub(crate) fn independent_inputs(
     gh: &dyn Github,
     pull: &Pull,
@@ -2133,9 +2134,20 @@ pub(crate) fn independent_inputs(
     }
     linked.sort_unstable();
     linked.dedup();
+    linked.retain(|i| !absent(gh, *i));
     let (comments, mut excluded) = verdict_inputs(gh, pull.number, &linked)?;
+    excluded.extend(risk::linked_sessions(&pull.body));
     excluded.extend(messages.iter().flat_map(|m| author_sessions(m)));
     Ok((comments, excluded))
+}
+
+/// Whether GitHub confirms that `issue` does not exist (404) or was deleted (410). A transferred
+/// one (301) may hold a lease, and any other failure says nothing: not absent.
+fn absent(gh: &dyn Github, issue: u64) -> bool {
+    match gh.get_issue(issue) {
+        Ok(found) => found.is_none(),
+        Err(e) => e.message.contains(&format!("/issues/{issue}: 410")),
+    }
 }
 
 /// The review flow of a PR under the unattended policy (D-033), `None` under any other. Read at
@@ -2159,6 +2171,33 @@ pub(crate) fn unattended_flow(gh: &dyn Github, pull: &Pull) -> Result<Option<ris
     Ok(out)
 }
 
+/// What the head of `pull` lacks under the unattended `flow`: the bound verdict records on it plus
+/// `extra`, `(comment id, record)` not written yet, hold too few clean verdicts of independent
+/// sessions. `None`: enough. The sessions that are not independent come with it.
+pub(crate) fn unattended_short(
+    gh: &dyn Github,
+    pull: &Pull,
+    flow: risk::Flow,
+    extra: &[(u64, Record)],
+) -> Result<(Option<String>, Vec<String>)> {
+    let (comments, excluded) = independent_inputs(gh, pull)?;
+    let models = review_models(gh, &pull.base_sha)?;
+    let own: Vec<(u64, String)> = (extra.iter())
+        .map(|(id, r)| (*id, format!("Review verdict: x.\n\n{}", r.to_line())))
+        .collect();
+    let mut all: Vec<(u64, &str, &str)> = (comments.iter())
+        .map(|c| (c.id, c.user.as_str(), c.body.as_str()))
+        .chain((own.iter()).map(|(id, b)| (*id, risk::VERDICT_AUTHOR, b.as_str())))
+        .collect();
+    all.sort_by_key(|(id, ..)| *id);
+    let all = all.into_iter().map(|(_, user, body)| (user, body));
+    let clean = clean_verdicts_in(all, &pull.head_sha, &excluded, models.as_deref(), flow);
+    let (clean, need) = (risk::distinct_roots(clean).len(), flow.verdicts_needed);
+    let short = (clean < need)
+        .then(|| format!("{clean}/{need} independent clean verdicts (unattended, D-033)"));
+    Ok((short, excluded))
+}
+
 /// Why `review-verdict` may not go green under the unattended policy, where it is the only review
 /// gate: the bound verdict records on the head plus `record` (the one being written) hold too few
 /// clean verdicts of independent sessions. `None`: enough of them, or another policy. What cannot
@@ -2166,7 +2205,6 @@ pub(crate) fn unattended_flow(gh: &dyn Github, pull: &Pull) -> Result<Option<ris
 pub(crate) fn unattended_hold(gh: &dyn Github, n: u64, record: &Record) -> Option<String> {
     let Record::Verdict {
         session,
-        head_sha,
         confidence,
         relayed_by,
         ..
@@ -2182,16 +2220,10 @@ pub(crate) fn unattended_hold(gh: &dyn Github, n: u64, record: &Record) -> Optio
         let Some(flow) = unattended_flow(gh, &pull)? else {
             return Ok(None);
         };
-        let (comments, excluded) = independent_inputs(gh, &pull)?;
-        let models = review_models(gh, &pull.base_sha)?;
-        let own = format!("Review verdict: this one.\n\n{}", record.to_line());
-        let all = (comments.iter().map(|c| (c.user.as_str(), c.body.as_str())))
-            .chain([(risk::VERDICT_AUTHOR, own.as_str())]);
-        let clean = clean_verdicts_in(all, head_sha, &excluded, models.as_deref(), flow);
-        let clean = risk::distinct_roots(clean).len();
-        if clean >= flow.verdicts_needed {
+        let own = [(u64::MAX, record.clone())];
+        let (Some(short), excluded) = unattended_short(gh, &pull, flow, &own)? else {
             return Ok(None);
-        }
+        };
         let mine = |s: &str| excluded.iter().any(|e| risk::same_session(e, s));
         let why = if mine(session) || relayed_by.as_deref().is_some_and(mine) {
             "own session of the PR's author; ".to_string()
@@ -2203,10 +2235,7 @@ pub(crate) fn unattended_hold(gh: &dyn Github, n: u64, record: &Record) -> Optio
         } else {
             String::new()
         };
-        Ok(Some(format!(
-            "{why}{clean}/{} independent clean verdicts (unattended, D-033)",
-            flow.verdicts_needed
-        )))
+        Ok(Some(format!("{why}{short}")))
     };
     judge().unwrap_or_else(|e| Some(format!("cannot check independence: {}", e.message)))
 }

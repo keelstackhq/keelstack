@@ -47,6 +47,11 @@ impl Env {
     }
 
     fn call(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, Value) {
+        let (code, v, _) = self.call_log(args, env);
+        (code, v)
+    }
+
+    fn call_log(&self, args: &[&str], env: &[(&str, &str)]) -> (i32, Value, String) {
         let out = bosun()
             .current_dir(self.dir.path())
             .env("BOSUN_GITHUB_API", self.gh.url())
@@ -58,7 +63,8 @@ impl Env {
             .output()
             .unwrap();
         assert!(!String::from_utf8_lossy(&out.stdout).contains(APP_TOKEN));
-        (out.status.code().unwrap(), one_object(&out.stdout))
+        let log = String::from_utf8(out.stderr).unwrap();
+        (out.status.code().unwrap(), one_object(&out.stdout), log)
     }
 
     fn emit(&self) -> (i32, Value) {
@@ -115,7 +121,11 @@ fn emit_writes_the_outcome_and_the_spend_and_no_verdict() {
     let e = setup(CHECKS, &verdict("approve", ""));
     let (code, v) = e.emit();
     assert_eq!(code, 0, "{v}");
-    assert_eq!(v["data"]["verdict"]["verdict"], "approve");
+    // The log of the job says that an outcome was written, not which.
+    let mut keys: Vec<_> = v["data"].as_object().unwrap().keys().collect();
+    keys.sort();
+    assert_eq!(keys, ["head_sha", "outcome", "pr", "usage"]);
+    assert_eq!(v["data"]["outcome"], "written");
     assert!(e.state().is_none() && e.gh.check_runs_of("sha42").is_empty());
     assert!(e.gh.comments_of(42).is_empty(), "no record, no findings");
     // The spend does not depend on the post job.
@@ -332,4 +342,18 @@ fn a_run_cut_at_the_verdict_record_leaves_no_green_status() {
     assert_ne!(code, 0, "{v}");
     assert_eq!(reads(&e), n, "it failed at the record");
     assert!(e.state().is_none());
+}
+
+#[test]
+fn a_stopped_review_says_why_as_a_one_line_notice() {
+    let e = setup(CI, "");
+    std::fs::write(e.file(), r#"{"stopped":"over budget\n::error::x"}"#).unwrap();
+    let file = e.file();
+    let args = ["--record", file.to_str().unwrap(), "--head", "sha42"];
+    let (code, v, log) = e.call_log(&args, &[]);
+    assert_eq!(code, 1, "{v}");
+    let notice: Vec<&str> = log.lines().filter(|l| l.starts_with("::")).collect();
+    assert_eq!(notice.len(), 1, "{log}");
+    let want = "::notice::no review-verdict status was posted for PR #42: over budget ::error::x";
+    assert_eq!(notice[0], want);
 }

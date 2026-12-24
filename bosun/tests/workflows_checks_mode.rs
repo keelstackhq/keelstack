@@ -87,6 +87,11 @@ fn review_ci_splits_the_model_key_from_the_app_token() {
         job(&yaml, "review"),
         job(&yaml, "post"),
     );
+    // Only a new head cancels a review: closing and reopening the PR cannot cut one off.
+    assert!(
+        yaml.contains("  cancel-in-progress: ${{ github.event.action == 'synchronize' }}\n"),
+        "{yaml}"
+    );
     // Preflight: a token or exit 3, before `review` starts. It runs no repo code.
     assert!(pre.contains("name: bosun-app") && pre.contains("exit 3"));
     assert!(pre.contains("MINTED: ${{ steps.app.outcome }}"));

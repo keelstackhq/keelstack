@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 use super::ReviewCiArgs;
 use super::review_pack::{UNATTENDED_NOTE, build};
 use super::risk_check::unattended_at;
-use super::verdict::{CONTEXT, current_pull, pull_at, record, require_all_chunks};
+use super::verdict::{CONTEXT, current_pull, pull_at, record, require_all_chunks, stands};
 use crate::anthropic::Anthropic;
 use crate::app::{App, kill_switch, limits_from_default};
 use crate::config::ReviewMode;
@@ -148,22 +148,35 @@ fn record_outcome(app: &App, n: u64, file: &Path, head: &str) -> CmdResult {
     let w = GateWriter::for_ctx(gh, &app.ctx);
     w.can_post()?;
     let mut pull = pull_at(gh, n, head)?;
+    let (repo, judged) = (app.ctx.repo.to_string(), pull.clone());
     let red = |why: &str| -> CmdResult {
         // The text may come from the file: one flat line.
         let why = flat(why, DESCRIPTION);
-        w.post(head, CONTEXT, "failure", &why)?;
+        // No verdict takes nothing away from the ones that already meet the gate.
+        let (status, note) = if stands(gh, &repo, &judged) {
+            (
+                None,
+                "; review-verdict stays, the verdicts on the head meet it",
+            )
+        } else {
+            w.post(head, CONTEXT, "failure", &why)?;
+            (Some("failure"), "")
+        };
         Err(BosunError::error(
-            format!("no CI verdict for PR #{n}: {why}"),
+            format!("no CI verdict for PR #{n}: {why}{note}"),
             "see the log of the `review` job, then re-run the workflow or review in a session (mode a)",
         )
-        .with_data(json!({"pr": n, "head_sha": head, "status": "failure"})))
+        .with_data(json!({"pr": n, "head_sha": head, "status": status})))
     };
     let verdict = match read_outcome(file) {
         Ok(Handoff::Verdict(v)) => v,
         Ok(Handoff::Refused(why)) | Err(why) => return red(&why),
         Ok(Handoff::Stopped(why)) => {
+            // An annotation of the run: one flat line, so the text cannot start another command.
+            let why = flat(&why, 300);
+            eprintln!("::notice::no {CONTEXT} status was posted for PR #{n}: {why}");
             return Err(BosunError::error(
-                format!("the review stopped without a verdict: {}", flat(&why, 300)),
+                format!("the review stopped without a verdict: {why}"),
                 "re-run the workflow once the cause is gone, or review in a session (mode a)",
             ));
         }
@@ -171,7 +184,7 @@ fn record_outcome(app: &App, n: u64, file: &Path, head: &str) -> CmdResult {
     if verdict.pr != n || verdict.head_sha != head {
         return red("the outcome names another PR or head");
     }
-    if let Err(e) = require_all_chunks(gh, &app.ctx.repo.to_string(), &verdict) {
+    if let Err(e) = require_all_chunks(gh, &repo, &verdict) {
         return red(&e.message);
     }
     if !links_task(gh, &pull.body)? {
@@ -449,19 +462,21 @@ pub fn run(dir: Option<&Path>, args: &ReviewCiArgs) -> CmdResult {
         )
     };
     let reviewed = verdict.chunks_reviewed.len();
-    if dry || sink.emit.is_some() {
-        let mut data = json!({"pr": n, "head_sha": head_sha,
-            "since_sha": pack["since_sha"], "model": cfg.model, "usage": usage_json,
-            "chunk_count": chunk_count, "chunks_reviewed": reviewed,
-            "approved": approved(&verdict), "verdict": verdict});
-        match sink.emit {
-            Some(file) => {
-                data["spend"] = spend;
-                emit(file, &Handoff::Verdict(verdict))?;
-            }
-            None => data["dry_run"] = json!(true),
+    if let Some(file) = sink.emit {
+        // The job log says nothing of the verdict: read before the post job records it, a
+        // rejection could be cancelled away.
+        emit(file, &Handoff::Verdict(verdict))?;
+        if let Some(e) = spend["error"].as_str() {
+            eprintln!("bosun: the spend is not recorded: {e}");
         }
-        return Ok(Outcome::data(data));
+        return Ok(Outcome::data(json!({"pr": n, "head_sha": head_sha,
+            "outcome": "written", "usage": usage_json})));
+    }
+    if dry {
+        return Ok(Outcome::data(json!({"pr": n, "head_sha": head_sha,
+            "since_sha": pack["since_sha"], "model": cfg.model, "usage": usage_json,
+            "chunk_count": chunk_count, "chunks_reviewed": reviewed, "dry_run": true,
+            "approved": approved(&verdict), "verdict": verdict})));
     }
     let mut pull = current_pull(gh, &verdict)?;
     if task.is_none() {

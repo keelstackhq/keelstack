@@ -1,5 +1,5 @@
 //! A `review-ci` record (review mode b) counts for the other verdict readers: its rejection of
-//! the head stands until review-ci itself approves, and nobody else can write or clear one.
+//! the head stands until the head changes, and nobody can write or clear one.
 mod common;
 
 use common::anthropic::FakeAnthropic;
@@ -75,15 +75,16 @@ fn a_ci_rejection_blocks_a_later_session_approval() {
 }
 
 #[test]
-fn only_a_bound_ci_approval_clears_a_ci_rejection() {
-    let fake = setup();
-    ci(&fake, false);
-    ci(&fake, true);
-    assert_eq!(after_approve(&fake), "success");
-    // The newest one decides.
-    ci(&fake, false);
-    assert_eq!(after_approve(&fake), "failure");
-    // An approval that names no run never clears it.
+fn no_ci_approval_clears_a_ci_rejection_of_the_same_head() {
+    // In any order: a second review of the head cannot re-roll the first.
+    for order in [[false, true], [true, false]] {
+        let fake = setup();
+        for approved in order {
+            ci(&fake, approved);
+        }
+        assert_eq!(after_approve(&fake), "failure", "{order:?}");
+    }
+    // Nor one that names no run.
     let fake = setup();
     ci(&fake, false);
     fake.raw_verdict_records();
@@ -129,16 +130,19 @@ fn a_ci_record_of_a_stranger_is_ignored() {
 #[test]
 fn a_ci_approval_binds_only_to_the_review_run_that_wrote_it() {
     let step = "bosun review-ci record 42";
-    // A rejection, then an approval whose run is changed: green only if the approval binds.
+    let low = approve("session_a").replace("0.95", "0.8");
+    // An approval whose run is changed, then a session's that is too weak alone: green only if
+    // the CI approval binds.
     let go = |f: &dyn Fn(&mut Value), jobs: Value| {
         let fake = setup();
-        ci(&fake, false);
         let mut v = review_run_json(5, HEAD);
         f(&mut v);
         fake.verdict_run(5, v);
         fake.verdict_jobs(5, 1, jobs);
         fake.comment_by(42, BOT, &ci_line(true, ",\"run\":5,\"attempt\":1"));
-        after_approve(&fake) == "success"
+        let id = fake.comment(42, &low).to_string();
+        run(&fake, "session_ci", NOW, &["verdict", "apply", &id]);
+        last(&fake).0 == "success"
     };
     let good = || review_jobs_with(step, "success", WIDE.0, WIDE.1);
     assert!(go(&|_| {}, good()));
@@ -239,15 +243,24 @@ fn review_ci(fake: &FakeGithub, verdict: &str) {
 }
 
 #[test]
-fn review_ci_writes_a_record_that_binds_and_supersedes_its_own_rejection() {
-    let fake = setup();
-    ci(&fake, false);
-    fake.verdict_run(5, review_run_json(5, HEAD));
-    let jobs = review_jobs_with("bosun review-ci record 42", "success", WIDE.0, WIDE.1);
-    fake.verdict_jobs(5, 1, jobs);
-    review_ci(&fake, "approve");
-    assert_eq!(last(&fake).0, "success");
-    assert_eq!(after_approve(&fake), "success");
+fn review_ci_writes_a_record_that_binds_and_never_supersedes_its_own_rejection() {
+    for (rejected, state) in [(false, "success"), (true, "failure")] {
+        let fake = setup();
+        if rejected {
+            ci(&fake, false);
+        }
+        fake.verdict_run(5, review_run_json(5, HEAD));
+        let jobs = review_jobs_with("bosun review-ci record 42", "success", WIDE.0, WIDE.1);
+        fake.verdict_jobs(5, 1, jobs);
+        review_ci(&fake, "approve");
+        let (got, d) = last(&fake);
+        assert_eq!(got, state, "{d}");
+        assert_eq!(d.contains("review-ci (no approval"), rejected, "{d}");
+        // The record binds: with it a session's weak approval is enough, unless one rejects.
+        let id = (fake.comment(42, &approve("session_a").replace("0.95", "0.8"))).to_string();
+        run(&fake, "session_ci", NOW, &["verdict", "apply", &id]);
+        assert_eq!(last(&fake).0, state);
+    }
 }
 
 #[test]

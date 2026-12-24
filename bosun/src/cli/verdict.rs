@@ -8,6 +8,7 @@ use std::path::Path;
 use serde_json::json;
 
 use super::review_ci::flat;
+use super::risk_check::{unattended_flow, unattended_short};
 use super::{CommentArgs, FromArg, VerdictCmd};
 use crate::app::default_branch;
 use crate::app::{App, kill_switch, set_state};
@@ -581,15 +582,8 @@ pub(crate) fn record(
     let agreed = (eff.approve || others.approve) && !blocks_self && others.blocks.is_empty();
     // Only the escalation keeps this one from approving: the owner can clear it (risk-check).
     let clearable = verdict.escalate_risk && eff.reasons.len() == 1 && others.blocks.is_empty();
-    let mut record = Record::Verdict {
-        session: session.to_string(),
-        head_sha: verdict.head_sha.clone(),
-        approved: eff.approve || clearable,
-        confidence: Some(verdict.confidence),
-        major: Some(verdict.count("major") as u32),
-        model: model.map(str::to_string),
-        relayed_by: relayed_by.map(str::to_string),
-    };
+    let approved = eff.approve || clearable;
+    let mut record = record_of(verdict, approved, session, model, relayed_by);
     // D-033: the unattended policy also wants enough clean independent verdicts.
     let hold = (agreed || clearable)
         .then(|| super::risk_check::unattended_hold(gh, n, &record))
@@ -681,6 +675,53 @@ pub(crate) fn record(
     Ok(Outcome::data(data))
 }
 
+/// The verdict record of `v` by `session`.
+pub(crate) fn record_of(
+    v: &Verdict,
+    approved: bool,
+    session: &str,
+    model: Option<&str>,
+    relayed_by: Option<&str>,
+) -> Record {
+    Record::Verdict {
+        session: session.to_string(),
+        head_sha: v.head_sha.clone(),
+        approved,
+        confidence: Some(v.confidence),
+        major: Some(v.count("major") as u32),
+        model: model.map(str::to_string),
+        relayed_by: relayed_by.map(str::to_string),
+    }
+}
+
+/// Whether the verdicts on the head of `pull` keep `review-verdict` green with no new one, by the
+/// rules of [`record`]. Only under the unattended policy; what cannot be read is a no.
+pub(crate) fn stands(gh: &dyn Github, repo: &str, pull: &Pull) -> bool {
+    let judge = || -> Result<bool, BosunError> {
+        let Some(flow) = unattended_flow(gh, pull)? else {
+            return Ok(false);
+        };
+        Ok(blocks_on_head(gh, repo, pull)?.is_empty()
+            && unattended_short(gh, pull, flow, &[])?.0.is_none())
+    };
+    judge().unwrap_or_else(|e| {
+        eprintln!(
+            "bosun: cannot judge the verdicts on the head: {}",
+            e.message
+        );
+        false
+    })
+}
+
+/// Why each session, listed bot or `review-ci` verdict on the head of `pull` blocks the gate.
+pub(crate) fn blocks_on_head(
+    gh: &dyn Github,
+    repo: &str,
+    pull: &Pull,
+) -> Result<Vec<String>, BosunError> {
+    Ok(other_sessions(gh, repo, pull, &pull.head_sha, "")?.blocks)
+}
+
 /// The record line with the verdict workflow run that wrote it and the verdict comment it applied
 /// (`"run"`, `"attempt"`, `"applied"` from `BOSUN_RUN_ID`, `BOSUN_RUN_ATTEMPT` and the comment id,
 /// spec section 8): readers count a record only if that run is the verdict workflow's and the
@@ -739,7 +780,8 @@ struct Others {
 /// Every other session's latest verdict comment on the PR for `head`, read as `verdict apply`
 /// reads one: unedited, not refused by [`neutral_refusal`], keyed by its session (a bot's verdicts
 /// are one session), and the `review-ci` verdict on it, which has no comment, only its record.
-/// `session` is the verdict being recorded, which replaces its own earlier ones.
+/// `session` is the verdict being recorded, which replaces its own earlier ones; only an earlier
+/// rejection by `review-ci` stands against its own later verdict of the head too.
 fn other_sessions(
     gh: &dyn Github,
     repo: &str,
@@ -785,16 +827,17 @@ fn other_sessions(
         }
     }
     let mut out = Others::default();
-    if session != CI_SESSION
-        && let Some((approves, confidence)) = ci_verdict_on(gh, pull.number, head)?
-    {
-        if approves {
-            out.approve = true;
-        } else {
+    if let Some((approves, confidence)) = ci_verdict_on(gh, pull.number, head)? {
+        let own = session == CI_SESSION;
+        if !approves {
             out.blocks
                 .push(format!("{CI_SESSION} (no approval, {confidence:.2})"));
+        } else if !own {
+            out.approve = true;
         }
-        out.sessions.push(CI_SESSION.to_string());
+        if !own {
+            out.sessions.push(CI_SESSION.to_string());
+        }
     }
     for (key, (_, v)) in latest {
         if blocks(&v) {
