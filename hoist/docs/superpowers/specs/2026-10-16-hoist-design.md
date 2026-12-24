@@ -2299,8 +2299,9 @@ wave, a duplicate name, or an unknown placeholder exit 3 naming the file and key
 - First failure (deploy exit != 0, gate timeout, or previous image unknown, which deploys
   nothing): stop, roll the failed cell back to its previous image and gate it for 2xx, skip the rest.
 - Command deadline: each `deploy`, `rollback` and `current`/`fly releases` command runs in its own
-  process group for at most `command_timeout_secs`. On expiry hoist kills the group (non-unix: the
-  command only) and counts it as failed, with a message naming the deadline; so a hung deploy is
+  process group for at most `command_timeout_secs`. On expiry hoist sends the group SIGTERM, so flyctl
+  can release its machine leases, and SIGKILL after 5s (non-unix: kills the command only, at
+  once) and counts it as failed, with a message naming the deadline; so a hung deploy is
   rolled back. Output is read for at most 1s after the command ends, even if a child keeps the pipe
   open. SIGINT and SIGTERM are passed on to the group; hoist kills what is left, then ends.
 - Secrets: never in `cells.toml`, never printed. Subprocesses inherit the caller's environment
