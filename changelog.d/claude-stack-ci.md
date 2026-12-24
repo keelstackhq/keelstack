@@ -1,6 +1,1 @@
-- CI: full checkouts instead of `filter: blob:none` (its unretried lazy blob fetch turned main red), `pnpm audit --prod` for hull, the hoard action and site, and newer pinned actions and tools (pnpm 10.34.10, npm 12.2.3, zig 0.17.1, Go 1.27.5, age 1.4.0).
-- release: only "release not found" counts as unreleased; a draft is deleted only when no lockstep crate or npm package has the version.
-- cargo-deny-npm: the expected sha256 of both tarballs are required inputs.
-- system-check: the issue table neutralises HTML and markdown links.
-- bump-version.sh works with `set -u` on bash < 4.4.
-- Dependabot: monthly grouped updates for cargo, npm and GitHub Actions, 3 days cooldown.
+- CI: full checkouts instead of `filter: blob:none` (its unretried lazy blob fetch turned main red), `pnpm audit --prod` for hull, the hoard action and site, and newer pinned actions and tools (pnpm 10.34.10, npm 12.2.3, zig 0.17.1, Go 1.27.5, age 1.4.0); release: only "release not found" counts as unreleased; a draft is deleted only when no lockstep crate or npm package has the version; cargo-deny-npm: the expected sha256 of both tarballs are required inputs; system-check: the issue table neutralises HTML and markdown links; bump-version.sh works with `set -u` on bash < 4.4; Dependabot: monthly grouped updates for cargo, npm and GitHub Actions, 3 days cooldown; docs: manual secrets-repo steps, halt and `keel migrate` flags match the CLIs.

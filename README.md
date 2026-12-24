@@ -12,6 +12,7 @@ The keelstackhq tools in one repository (decision D-023).
 | `berth/` | An isolated, ready workspace for each parallel coding agent |
 | `keel/` | Bootstrap a repo with the keelstackhq tools |
 | `decisions/` | Settled decisions that apply across keelstackhq repos |
+| `site/` | Landing page (keelstack.dev), own pnpm workspace |
 
 The Rust crates form one Cargo workspace:
 

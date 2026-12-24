@@ -92,11 +92,27 @@ Consumer side: hull piece `secrets` renders `secrets.toml` (the needs per enviro
 `keelstackhq/keelstack/hoist/secrets`), which uses `SOPS_AGE_KEY` and refuses agents, pull
 requests, forks and non-default branches.
 
-Gap: D-010 names `gh:keelstackhq/hull//template-secrets` (`hoist secrets repo init` prints `gh:keelstackhq/keelstack//hull/template-secrets`). Neither exists in the monorepo
-(`hull/` has `template`, `template-rust` and the `secrets` piece only), although
-`hoist secrets repo init` still prints its `splice new` command. Until it lands: run `hoist
-secrets repo init`, then write `access.toml` and the README by hand from spec §15.1 and run
-`hoist secrets sync`.
+`hoist secrets repo init` prints `splice new gh:keelstackhq/keelstack//hull/template-secrets`,
+but that template does not exist: skip that command and write the files by hand. Owner's
+computer only:
+
+1. `hoist secrets repo init OWNER/NAME`. The repo is private, has a `main` branch, and its
+   ruleset wants a PR with one approval (from someone other than the author).
+2. Make your own key once: `age-keygen -o <file>`, keep it offline and safe, and point
+   `SOPS_AGE_KEY_FILE` at it. The printed `age1...` public key goes into `access.toml`.
+3. Clone, make a branch and add:
+   - `access.toml`: `version = 1`; one `[[recipient]]` (`name`, `kind = "human"`, `age`,
+     `expires` at most 13 months ahead); one `[[rule]]` per environment (`path = "prod/**"`,
+     `recipients = [...]`). Every rule needs a human recipient. Fields: spec §15.2.
+   - `README.md`: what is here, who may decrypt what, how to rotate.
+   - `CODEOWNERS`: `* @<owner>`.
+   - `.github/workflows/check.yml`: run `hoist secrets check` on `pull_request` and weekly.
+4. `hoist secrets sync` (writes `.sops.yaml`), then `hoist secrets check`.
+5. Push the branch, open the PR, have it approved and merged.
+6. Add the check to the ruleset: run step 1 again with `--require-check <job name>` on a new
+   repo, or add it under Settings, Rules (an existing ruleset is not edited by `repo init`).
+7. Add values with `hoist secrets edit <env>/<bundle>.sops.yaml`, and give consumers a key with
+   `hoist secrets grant OWNER/REPO --env E`.
 
 ## Free private repos (no GitHub Team): no protected environments
 
