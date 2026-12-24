@@ -489,7 +489,7 @@ fn review_runs_base_code_with_the_secret_and_skips_without_review_ci() {
             .replace(head, "");
         assert!(!text.contains(bad), "review.yml mentions {bad}");
     }
-    // Unless review CI is switched off, non-draft, same-repo PRs by the repo's own people: exactly these.
+    // Unless review CI is switched off, non-draft, same-repo PRs by people (no bot): exactly these.
     // On every job; `post` also runs after a failed review (a red gate), not after a cancel.
     let (jobs, _) = jobs_of(&yaml);
     let ids: Vec<&str> = jobs.iter().map(|(id, _)| id.as_str()).collect();
@@ -516,7 +516,7 @@ fn review_runs_base_code_with_the_secret_and_skips_without_review_ci() {
                 "vars.BOSUN_REVIEW_CI != 'false'",
                 "github.event.pull_request.draft == false",
                 "github.event.pull_request.head.repo.full_name == github.repository",
-                "contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.pull_request.author_association)",
+                "github.event.pull_request.user.type != 'Bot'",
             ],
             "{id}"
         );

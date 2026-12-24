@@ -38,13 +38,14 @@ permissions: {}
 
 jobs:
   preflight:
-    # Same-repo PRs by the repo's own people only: anyone else's PR would spend the API budget;
-    # it is reviewed in a session.
+    # Same-repo PRs by people only: a branch here needs write access, so nobody else can spend the
+    # API budget. Not author_association: the event says CONTRIBUTOR for a private org member, and
+    # the review would never run. Fork and bot PRs are reviewed in a session.
     if: >-
       vars.BOSUN_REVIEW_CI != 'false' &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      github.event.pull_request.user.type != 'Bot'
     permissions: {}
     environment:
       name: bosun-app
@@ -79,7 +80,7 @@ jobs:
       vars.BOSUN_REVIEW_CI != 'false' &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      github.event.pull_request.user.type != 'Bot'
     # Read only, but for the spend record on the registry and task issues: written here, where the
     # cost is known at first hand, it also counts when the post job fails.
     permissions:
@@ -165,7 +166,7 @@ jobs:
       vars.BOSUN_REVIEW_CI != 'false' &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+      github.event.pull_request.user.type != 'Bot'
     # As verdict.yml: pull-requests write for the findings comment, issues write for the task's
     # state labels, statuses write for the modes before `checks`.
     permissions:
