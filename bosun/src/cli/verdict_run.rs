@@ -16,13 +16,18 @@
 //! A record that fails any check (no run, unreadable run, missing field, mismatch) gets
 //! [`UNVERIFIED_AUTHOR`]: it counts for nothing, but a rejection or a newer record of it still
 //! blocks or withdraws.
+//!
+//! A `review-ci` record (review mode b) applies no comment. It binds by the same rules to a run of
+//! the review workflow: event `pull_request_target` (base code) for exactly the record's head, job
+//! `post`, step `bosun review-ci record <pr>`; it must also be unedited, as there is no comment to
+//! check its content against.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use crate::cli::verdict::derive;
 use crate::core::records::Record;
-use crate::core::risk::{UNVERIFIED_AUTHOR, VERDICT_AUTHOR, apply_record, record_u64};
+use crate::core::risk::{CI_SESSION, UNVERIFIED_AUTHOR, VERDICT_AUTHOR, apply_record, record_u64};
 use crate::core::verdict::{Verdict, comment_model, comment_relayed_by, effective};
 use crate::github::{Comment, Github, RunJob, WorkflowRun};
 use crate::time::parse_rfc3339;
@@ -33,6 +38,11 @@ pub const VERDICT_WORKFLOW: &str = ".github/workflows/verdict.yml";
 const JOB: &str = "verdict";
 /// The step that writes the record; its evaluated name is `<STEP> <pr> <comment id>`.
 const STEP: &str = "bosun verdict record";
+/// The workflow file whose runs write `review-ci` records, its job and its step
+/// (`<CI_STEP> <pr>`), which succeeds only if it wrote the record.
+pub const REVIEW_WORKFLOW: &str = ".github/workflows/review.yml";
+const CI_JOB: &str = "post";
+const CI_STEP: &str = "bosun review-ci record";
 
 #[derive(Default)]
 struct Cache {
@@ -73,12 +83,24 @@ fn repo_key(gh: &dyn Github) -> String {
 
 /// Whether `run` is the verdict workflow's `issue_comment` run on `default_branch`.
 pub fn run_binds(run: &WorkflowRun, default_branch: &str) -> bool {
-    let path_ok = run.path == VERDICT_WORKFLOW
-        || run.path == format!("{VERDICT_WORKFLOW}@refs/heads/{default_branch}");
-    path_ok
+    path_binds(run, VERDICT_WORKFLOW, default_branch)
         && run.event == "issue_comment"
         && !default_branch.is_empty()
         && run.head_branch == default_branch
+}
+
+fn path_binds(run: &WorkflowRun, workflow: &str, default_branch: &str) -> bool {
+    run.path == workflow || run.path == format!("{workflow}@refs/heads/{default_branch}")
+}
+
+/// Whether `run` is the review workflow's `pull_request_target` run for `head`. GitHub reports the
+/// PR's branch and head for that event, so `head_branch` proves nothing here.
+fn review_run_binds(run: &WorkflowRun, default_branch: &str, head: &str) -> bool {
+    path_binds(run, REVIEW_WORKFLOW, default_branch)
+        && run.event == "pull_request_target"
+        && !default_branch.is_empty()
+        && !head.is_empty()
+        && run.head_sha == head
 }
 
 /// Whether the attempt was live at `at` (RFC 3339): `in_progress` (no end yet, the start is the
@@ -165,11 +187,11 @@ fn applied_yields(
         && relayed_by.as_deref() == comment_relayed_by(&a.body)
 }
 
-/// Whether the verdict job's step `name` is not finished in this job list: it has no
+/// Whether the recording step `name` is not finished in this job list: it has no
 /// `completed_at` yet (still running), or the list has no such step at all (read before the
 /// step started). Either way the list may change, so it is never kept in the cache.
 fn step_pending(jobs: &[RunJob], name: &str) -> bool {
-    let steps = || (jobs.iter().filter(|j| j.name == JOB)).flat_map(|j| j.steps.iter());
+    let steps = || jobs.iter().flat_map(|j| j.steps.iter());
     steps().any(|s| s.name == name && s.completed_at.trim().is_empty())
         || !steps().any(|s| s.name == name)
 }
@@ -236,8 +258,19 @@ fn verify(
     (branch, applied): (&str, Option<u64>),
 ) -> bool {
     let repo = repo_key(gh);
-    let Some(applied) = applied else {
+    // The head of a review-ci record; every other record names the comment it applied.
+    let ci_head = match rec {
+        Record::Verdict {
+            session, head_sha, ..
+        } if session == CI_SESSION => Some(head_sha.as_str()),
+        _ => None,
+    };
+    if applied.is_none() && !ci_head.is_some_and(|_| c.unedited()) {
         return false;
+    }
+    let binds = |r: &WorkflowRun| match ci_head {
+        Some(head) => review_run_binds(r, branch, head),
+        None => run_binds(r, branch),
     };
     let read_run = cached(
         |m| &mut m.runs,
@@ -245,7 +278,7 @@ fn verify(
         &format!("verdict run {run}"),
         || gh.workflow_run(run),
     );
-    if !read_run.is_some_and(|r| run_binds(&r, branch)) {
+    if !read_run.is_some_and(|r| binds(&r)) {
         return false;
     }
     let at = cached(
@@ -254,7 +287,7 @@ fn verify(
         &format!("verdict run {run} attempt {attempt}"),
         || gh.workflow_run_attempt(run, attempt),
     );
-    let Some(at) = at.filter(|a| run_binds(a, branch) && attempt_live(a, &c.created_at)) else {
+    let Some(at) = at.filter(|a| binds(a) && attempt_live(a, &c.created_at)) else {
         return false;
     };
     let jobs = cached(
@@ -264,7 +297,11 @@ fn verify(
         || gh.run_attempt_jobs(run, attempt).map(Some),
     );
     let pr = c.issue_url.rsplit('/').next().unwrap_or("");
-    let step = format!("{STEP} {pr} {applied}");
+    let (job, step) = match (ci_head, applied) {
+        (Some(_), None) => (CI_JOB, format!("{CI_STEP} {pr}")),
+        (None, Some(applied)) => (JOB, format!("{STEP} {pr} {applied}")),
+        _ => return false,
+    };
     // A step still running has no `completed_at`, and a list read before the step started has
     // no such step: the record may be fresh, read too early. It is pending, not unverified: do
     // not keep this job list in the cache (it still does not count now: fail closed).
@@ -274,7 +311,7 @@ fn verify(
     }
     let ran = jobs.is_some_and(|js| {
         js.iter().any(|j| {
-            j.name == JOB
+            j.name == job
                 && j.steps.iter().any(|s| {
                     s.name == step && s.conclusion == "success" && in_step(s, &c.created_at)
                 })
@@ -283,6 +320,9 @@ fn verify(
     if !ran {
         return false;
     }
+    let Some(applied) = applied else {
+        return true;
+    };
     match gh.get_comment(applied) {
         Ok(Some(a)) => applied_yields(gh, &a, rec, pr, &at.run_started_at),
         Ok(None) => false,

@@ -223,6 +223,23 @@ pub fn verdict_jobs_json(step: &str) -> Value {
     )
 }
 
+/// A review workflow run the verdict binding accepts for a `review-ci` record of `head`.
+pub fn review_run_json(id: u64, head: &str) -> Value {
+    let mut run = verdict_run_json(id);
+    run["path"] = json!(".github/workflows/review.yml");
+    run["event"] = json!("pull_request_target");
+    run["head_branch"] = json!("feature");
+    run["head_sha"] = json!(head);
+    run
+}
+
+/// Its job list: job `post` ran the recording step `step` with this conclusion and window.
+pub fn review_jobs_with(step: &str, conclusion: &str, from: &str, to: &str) -> Value {
+    let mut jobs = verdict_jobs_with(step, conclusion, from, to);
+    jobs[0]["name"] = json!("post");
+    jobs
+}
+
 /// A job list with the recording step `step`, its conclusion and its window.
 pub fn verdict_jobs_with(step: &str, conclusion: &str, from: &str, to: &str) -> Value {
     json!([{"name": "verdict", "steps": [
@@ -251,6 +268,17 @@ fn bind_seeded(s: &mut State, issue: u64, id: u64, body: &str) -> String {
     };
     if bosun::core::risk::record_run(body).is_some() {
         return body.to_string();
+    }
+    if session == "review-ci" {
+        // Mode b: the review workflow wrote it, and it applies no comment.
+        let run = DEFAULT_RUN + id;
+        let step = format!("bosun review-ci record {issue}");
+        let (from, to) = ("2000-01-01T00:00:00Z", "2099-12-31T00:00:00Z");
+        s.verdict_runs.insert(run, review_run_json(run, &head_sha));
+        s.verdict_jobs
+            .insert((run, 1), review_jobs_with(&step, "success", from, to));
+        let at = body.rfind('}').expect("a record ends with }");
+        return format!("{},\"run\":{run},\"attempt\":1{}", &body[..at], &body[at..]);
     }
     let findings = (0..major.unwrap_or(0))
         .map(|_| Finding {

@@ -7,10 +7,19 @@ use std::path::Path;
 use serde_json::{Value, json};
 
 use super::ReviewLoopArgs;
-use super::verdict::{require_all_chunks, trusted_config};
-use crate::app::{App, kill_switch};
+use super::risk_check::{unattended_flow, unattended_short};
+use super::verdict::{
+    blocks_on_head, ci_verdict_on, record_of, require_all_chunks, trusted_config,
+};
+use crate::app::{App, default_branch, kill_switch};
+use crate::config::{Config, ReviewMode};
+use crate::core::records::Record;
 use crate::core::review_loop::{Loop, Seen, Step, plan};
-use crate::core::verdict::{Verdict, closes_issue, comment_chunks, comment_json, comment_session};
+use crate::core::risk::is_ci_session;
+use crate::core::verdict::{
+    Finding, Verdict, closes_issue, comment_chunks, comment_json, comment_model,
+    comment_relayed_by, comment_session, effective,
+};
 use crate::github::{Github, IssueState, Pull};
 use crate::output::{BosunError, CmdResult, Outcome};
 
@@ -29,15 +38,13 @@ pub fn run(dir: Option<&Path>, args: &ReviewLoopArgs) -> CmdResult {
             "pass a round limit of 1 or more",
         ));
     }
-    let bots = cfg.approvals.verdict_bots.clone().unwrap_or_default();
     let repo = app.ctx.repo.to_string();
     if args.report {
         let mut rows = Vec::new();
         for pull in gh.list_pulls(None, IssueState::Open)? {
-            let seen = seen(gh, &repo, &pull, &bots)?;
-            let l = plan(&pull.head_sha, &seen, max);
+            let (l, separate) = judge(gh, &repo, &pull, &cfg, max)?;
             if l.step != Step::Ready {
-                rows.push(row(&pull, &l));
+                rows.push(row(&pull, &l, separate.as_deref()));
             }
         }
         return Ok(Outcome::data(json!({"max": max, "prs": rows})));
@@ -46,8 +53,8 @@ pub fn run(dir: Option<&Path>, args: &ReviewLoopArgs) -> CmdResult {
     let pull = gh.get_pull(n)?.ok_or_else(|| {
         BosunError::error(format!("PR #{n} does not exist"), "check the PR number")
     })?;
-    let l = plan(&pull.head_sha, &seen(gh, &repo, &pull, &bots)?, max);
-    let mut data = row(&pull, &l);
+    let (l, separate) = judge(gh, &repo, &pull, &cfg, max)?;
+    let mut data = row(&pull, &l, separate.as_deref());
     data["max"] = json!(max);
     match &l.step {
         Step::AskOwner(why) => Err(BosunError::needs_human(
@@ -58,6 +65,13 @@ pub fn run(dir: Option<&Path>, args: &ReviewLoopArgs) -> CmdResult {
             },
         )
         .with_data(data)),
+        Step::SpawnReviewer if separate.is_some() => Ok(Outcome::data(data).with_next(
+            "create_session",
+            json!({"title": format!("review PR #{n}"),
+                "prompt": format!("{} {SEPARATE}", reviewer_prompt(n, &pull.head_sha)),
+                "source_url": format!("https://github.com/{repo}"),
+                "source_revision": default_branch(gh)?}),
+        )),
         Step::SpawnReviewer => Ok(Outcome::data(data).with_next(
             "Agent",
             json!({"subagent_type": "general-purpose", "description": format!("review PR #{n}"),
@@ -79,10 +93,43 @@ pub fn run(dir: Option<&Path>, args: &ReviewLoopArgs) -> CmdResult {
     }
 }
 
-fn row(pull: &Pull, l: &Loop) -> Value {
+/// What the reviewer of a PR under the unattended policy must know.
+const SEPARATE: &str = "Review in a session of your own: under the unattended policy (D-033) a verdict of the PR author's session, or of a subagent of it, does not count, nor does one under confidence 0.9.";
+
+/// The loop of `pull`, and why its next reviewer must be a separate session (unattended policy
+/// only). There the PR is ready only if the gate goes green on the verdicts it has.
+fn judge(
+    gh: &dyn Github,
+    repo: &str,
+    pull: &Pull,
+    cfg: &Config,
+    max: u32,
+) -> Result<(Loop, Option<String>), BosunError> {
+    let bots = cfg.approvals.verdict_bots.as_deref().unwrap_or_default();
+    let read = seen(gh, repo, pull, bots)?;
+    let mut l = plan(&pull.head_sha, &read.seen, max);
+    let Some(flow) = unattended_flow(gh, pull)? else {
+        return Ok((l, None));
+    };
+    if l.step == Step::Ready {
+        let blocks = blocks_on_head(gh, repo, pull)?;
+        let (short, _) = unattended_short(gh, pull, flow, &read.records)?;
+        l = l.gated(blocks, short, read.judged, max);
+    }
+    let separate = (l.step == Step::SpawnReviewer).then(|| {
+        let mut why = "the reviewer must be a separate session: the PR author's session does not count (unattended, D-033)".to_string();
+        if cfg.review.mode == ReviewMode::Ci && !read.ci {
+            why.push_str("; review-ci has no verdict on this head, so re-running .github/workflows/review.yml for the PR is the other way");
+        }
+        why
+    });
+    Ok((l, separate))
+}
+
+fn row(pull: &Pull, l: &Loop, separate: Option<&str>) -> Value {
     json!({"pr": pull.number, "head_sha": pull.head_sha, "step": l.step.name(),
         "rounds": l.rounds, "findings": l.findings, "reasons": l.reasons,
-        "reason": match &l.step { Step::AskOwner(w) => json!(w), _ => Value::Null }})
+        "reason": match &l.step { Step::AskOwner(w) => json!(w), _ => json!(separate) }})
 }
 
 fn reviewer_prompt(n: u64, head: &str) -> String {
@@ -93,18 +140,26 @@ restart), then post it with `bosun verdict comment --from -` (JSON on stdin) or 
     )
 }
 
+/// The verdicts of a PR.
+struct Read {
+    seen: Vec<Seen>,
+    /// Every verdict comment on the head that counts, the replaced ones too, and `review-ci`'s.
+    judged: u32,
+    /// Whether `review-ci` has a verdict on the head.
+    ci: bool,
+    /// The records `verdict apply` writes for the comments on the head, by comment id.
+    records: Vec<(u64, Record)>,
+}
+
 /// The verdict comments of the PR that `verdict apply` would accept: unedited, on this PR, by a
 /// writer (or a bot). A newer comment of the same reviewer session (a bot: the same login) for
-/// the same head replaces an older one. A bot verdict is never independent.
-fn seen(
-    gh: &dyn Github,
-    repo: &str,
-    pull: &Pull,
-    bots: &[String],
-) -> Result<Vec<Seen>, BosunError> {
+/// the same head replaces an older one. A bot verdict is never independent. The verdict of
+/// `review-ci` on the head has no such comment: it is read from its trusted record.
+fn seen(gh: &dyn Github, repo: &str, pull: &Pull, bots: &[String]) -> Result<Read, BosunError> {
     let n = pull.number;
     let mut writers: HashMap<String, bool> = HashMap::new();
     let mut out: Vec<(String, Seen)> = Vec::new();
+    let (mut judged, mut records) = (0, Vec::new());
     for c in gh.list_comments(n)? {
         let Some(text) = comment_json(&c.body) else {
             continue;
@@ -127,7 +182,7 @@ fn seen(
             let ok = matches!(gh.permission(&c.user)?.as_deref(), Some("admin" | "write"));
             writers.insert(c.user.clone(), ok);
         }
-        if !bot && !writers[&c.user] {
+        if !bot && (!writers[&c.user] || comment_session(&c.body).is_some_and(is_ci_session)) {
             continue;
         }
         // As `verdict apply`: an approval of the head must list every chunk of the pack.
@@ -142,9 +197,53 @@ fn seen(
         } else {
             comment_session(&c.body).unwrap_or("unknown").to_string()
         };
+        if !bot && verdict.head_sha == pull.head_sha {
+            judged += 1;
+            let approved = effective(&verdict).approve && !verdict.escalate_risk;
+            let (model, by) = (comment_model(&c.body), comment_relayed_by(&c.body));
+            records.push((c.id, record_of(&verdict, approved, &who, model, by)));
+        }
         let key = format!("{who}@{}", verdict.head_sha);
         out.retain(|(k, _)| *k != key);
         out.push((key, Seen { bot, verdict }));
     }
-    Ok(out.into_iter().map(|(_, s)| s).collect())
+    let mut out: Vec<Seen> = out.into_iter().map(|(_, s)| s).collect();
+    let ci = ci_verdict_on(gh, n, &pull.head_sha)?;
+    if let Some((approves, confidence)) = ci {
+        judged += 1;
+        let finding = Finding {
+            severity: "major".into(),
+            file: "(PR comment)".into(),
+            line: None,
+            claim: "review-ci does not approve this head".into(),
+            evidence: format!(
+                "its findings are in the PR comment `bosun review-ci findings for {}`",
+                pull.head_sha
+            ),
+        };
+        out.push(Seen {
+            bot: false,
+            verdict: Verdict {
+                pr: n,
+                head_sha: pull.head_sha.clone(),
+                verdict: if approves {
+                    "approve"
+                } else {
+                    "request-changes"
+                }
+                .into(),
+                confidence,
+                findings: if approves { vec![] } else { vec![finding] },
+                lessons_hit: vec![],
+                escalate_risk: false,
+                chunks_reviewed: vec![],
+            },
+        });
+    }
+    Ok(Read {
+        seen: out,
+        judged,
+        ci: ci.is_some(),
+        records,
+    })
 }

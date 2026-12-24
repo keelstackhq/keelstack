@@ -78,12 +78,12 @@ Human-only items, in order. Each has the exact action.
    Owner steps, in order H1-H4, H6, H7, H5 of
    `docs/superpowers/plans/2026-10-28-app-checks-team-owners.md` (App, key, environment,
    variable and secret, release, agent credential check, then `hoist apply --area github`).
-6. **Review mode b (M8): off, no API key.** The owner decided (2026-10-24) not to add an Anthropic
-   API key. Reviews stay mode a: a session runs `bosun review-pack`, posts the verdict with `bosun
-   verdict comment`, and `verdict.yml` applies it. `.github/workflows/review.yml` (PR #183) stays
-   dormant: the job still runs on eligible PRs and skips, setting no status and making no API call,
-   while `[review] mode = "subagent"`. There is no owner step.
-   UC-M8-3 (#145) stays blocked and is not planned: recording mode b needs the key.
+6. **Review mode b (M8): configured, waits for the owner.** `.bosun/bosun.toml` has `[review] mode
+   = "ci"`, but `.github/workflows/review.yml` starts no job until the owner sets the repository
+   variable `BOSUN_REVIEW_CI` to `true` and `ANTHROPIC_API_KEY` in the `review` environment (it
+   posts with the App key of the `bosun-app` environment, as `verdict.yml` does). Until then reviews stay mode
+   a: a session runs `bosun review-pack`, posts the verdict with `bosun verdict comment`, and
+   `verdict.yml` applies it. UC-M8-3 (#145) stays blocked: recording mode b needs the key.
 7. **Pending UC tests in CI (#179): done.** The owner chose (b): no pending UC tests; UC tests
    land with their code (PR #199). Nothing left to do.
 8. **Slack (M6).** The code is on main; bosun holds no Slack token (S1). These steps turn it on.

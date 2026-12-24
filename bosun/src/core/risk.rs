@@ -1610,6 +1610,50 @@ pub fn is_bot_session(session: &str) -> bool {
     session.starts_with(BOT_SESSION)
 }
 
+/// The session of the records `bosun review-ci` writes (review mode b).
+pub const CI_SESSION: &str = "review-ci";
+
+/// Whether `session` is, or reads as, [`CI_SESSION`] (a wave agent of it too). Reserved: a verdict
+/// comment names its session freely, so no comment may carry this one.
+pub fn is_ci_session(session: &str) -> bool {
+    let root = session.split('/').next().unwrap_or_default();
+    root.eq_ignore_ascii_case(CI_SESSION)
+}
+
+/// What `review-ci` says about `head`: whether it approves, and its confidence; `None` without a
+/// record. `comments` are `(author, body, unedited)`, bound and oldest first. One record that does
+/// not approve decides until the head changes, whatever came before or after it: a repeated review
+/// cannot re-roll it. An unbound rejection ([`UNVERIFIED_AUTHOR`]) and any edited record block too
+/// (fail closed); an unbound approval is skipped.
+pub fn ci_verdict<'a>(
+    comments: impl IntoIterator<Item = (&'a str, &'a str, bool)>,
+    head: &str,
+) -> Option<(bool, f64)> {
+    let mut out: Option<(bool, f64)> = None;
+    for (author, body, unedited) in comments {
+        let bound = author.eq_ignore_ascii_case(VERDICT_AUTHOR);
+        if !bound && !author.eq_ignore_ascii_case(UNVERIFIED_AUTHOR) {
+            continue;
+        }
+        if let Some(Record::Verdict {
+            session,
+            head_sha,
+            approved,
+            confidence,
+            ..
+        }) = apply_record(body)
+            && head_sha == head
+            && is_ci_session(&session)
+        {
+            let approves = approved && unedited;
+            if !approves || (bound && out.is_none_or(|(ok, _)| ok)) {
+                out = Some((approves, confidence.unwrap_or(0.0)));
+            }
+        }
+    }
+    out
+}
+
 /// How many verdicts of distinct sessions the two-verdicts class needs.
 pub const VERDICTS_NEEDED: usize = 2;
 
@@ -1660,6 +1704,21 @@ pub fn lease_sessions<'a>(bodies: impl IntoIterator<Item = &'a str>) -> Vec<Stri
         .filter_map(|b| match parse_record(b) {
             Some(Record::Lease { session, .. } | Record::LeaseEnd { session, .. }) => Some(session),
             _ => None,
+        })
+        .collect()
+}
+
+/// The sessions named by a `claude.ai/code/session_...` URL anywhere in `text` (a PR body, where
+/// the agent's tooling links the session that wrote it). Anyone writes a body, so a name here can
+/// only exclude a reviewer.
+pub fn linked_sessions(text: &str) -> Vec<String> {
+    const URL: &str = "claude.ai/code/session_";
+    let id = |c: char| c.is_ascii_alphanumeric() || c == '_' || c == '-';
+    (text.to_ascii_lowercase().match_indices(URL))
+        .map(|(at, _)| {
+            let rest = &text[at + URL.len()..];
+            let end = rest.find(|c| !id(c)).unwrap_or(rest.len());
+            format!("session_{}", &rest[..end])
         })
         .collect()
 }
@@ -1756,7 +1815,7 @@ pub(crate) fn relayer_excluded(relayer: Option<&str>, excluded: &[String]) -> bo
 }
 
 /// Whether two session ids share a root (`S` and `S/task` are one session, spec §4).
-fn same_session(a: &str, b: &str) -> bool {
+pub(crate) fn same_session(a: &str, b: &str) -> bool {
     a.split('/').next() == b.split('/').next()
 }
 

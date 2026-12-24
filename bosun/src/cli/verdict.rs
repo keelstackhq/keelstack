@@ -8,6 +8,7 @@ use std::path::Path;
 use serde_json::json;
 
 use super::review_ci::flat;
+use super::risk_check::{unattended_flow, unattended_short};
 use super::{CommentArgs, FromArg, VerdictCmd};
 use crate::app::default_branch;
 use crate::app::{App, kill_switch, set_state};
@@ -15,7 +16,7 @@ use crate::config::{CONFIG_FILE, Config};
 use crate::core::meta::linked_issues;
 use crate::core::mode::ModeName;
 use crate::core::records::Record;
-use crate::core::risk::BOT_SESSION;
+use crate::core::risk::{BOT_SESSION, CI_SESSION, ci_verdict, is_ci_session};
 use crate::core::state::{State, state_of, transition_allowed};
 use crate::core::verdict::{
     COMMENT_MARKER, Verdict, bot_verdict_json, comment_chunks, comment_json, comment_model,
@@ -61,6 +62,7 @@ pub fn run(dir: Option<&Path>, cmd: &VerdictCmd) -> CmdResult {
                     "post the verdict with `bosun verdict comment --from <file>`; the verdict workflow applies it",
                 ));
             }
+            refuse_ci_session(&app.ctx.session)?;
             let verdict = parse(&read_input(from)?)?;
             let pull = current_pull(gh, &verdict)?;
             require_all_chunks(gh, &app.ctx.repo.to_string(), &verdict)?;
@@ -91,6 +93,7 @@ pub fn run(dir: Option<&Path>, cmd: &VerdictCmd) -> CmdResult {
                 ),
                 None => (text.as_str(), me, None),
             };
+            refuse_ci_session(reviewer)?;
             let mut verdict = parse(json)?;
             // The chunks line belongs to a comment body; plain JSON lists its own.
             if relay.is_some() && verdict.chunks_reviewed.is_empty() {
@@ -129,6 +132,19 @@ pub fn run(dir: Option<&Path>, cmd: &VerdictCmd) -> CmdResult {
         VerdictCmd::Apply(a) => apply(&app, a.comment_id, (a.check, a.require)),
     }
 }
+
+/// Exit 2 for a session name only `bosun review-ci` records may carry.
+fn refuse_ci_session(session: &str) -> Result<(), BosunError> {
+    if !is_ci_session(session) {
+        return Ok(());
+    }
+    Err(BosunError::usage(
+        format!("{RESERVED}: {session}"),
+        "set BOSUN_SESSION to the reviewer's own session id",
+    ))
+}
+
+const RESERVED: &str = "the session name review-ci is reserved for `bosun review-ci`";
 
 /// `body` plus the `bosun-sig` line of the enrolled key at `path` (spec §4, no-CI trust).
 fn signed(app: &App, v: &Verdict, body: String, path: &Path) -> Result<String, BosunError> {
@@ -200,18 +216,22 @@ const COUNTED_FIX: &str =
 
 /// The verdict's PR; exit 3 when the verdict is for another head than the current one.
 pub(crate) fn current_pull(gh: &dyn Github, verdict: &Verdict) -> Result<Pull, BosunError> {
-    let n = verdict.pr;
+    pull_at(gh, verdict.pr, &verdict.head_sha)
+}
+
+/// PR `n`, exit 3 unless `head` is its head.
+pub(crate) fn pull_at(gh: &dyn Github, n: u64, head: &str) -> Result<Pull, BosunError> {
     let pull = gh.get_pull(n)?.ok_or_else(|| {
         BosunError::error(
             format!("PR #{n} does not exist"),
             "check the number in the verdict",
         )
     })?;
-    if pull.head_sha != verdict.head_sha {
+    if pull.head_sha != head {
         return Err(BosunError::conflict(
             format!(
-                "stale verdict for {}; PR #{n} is now at {}",
-                verdict.head_sha, pull.head_sha
+                "stale verdict for {head}; PR #{n} is now at {}",
+                pull.head_sha
             ),
             format!("review the new head: run `bosun review-pack {n}` again"),
         ));
@@ -394,7 +414,10 @@ fn neutral_refusal_as<'c>(
     let bot_verdict = !writer || (bot && marked.is_none());
     let text = marked.or_else(|| bot.then(|| bot_verdict_json(&c.body)).flatten());
     if !bot_verdict {
-        return Ok((None, text, bot_verdict, cfg));
+        // The comment names its session freely; the workflow would write that name in a trusted
+        // record. (A bot verdict is recorded under `bot:<login>`, whatever it names.)
+        let ci = comment_session(&c.body).is_some_and(is_ci_session);
+        return Ok((ci.then(|| RESERVED.to_string()), text, bot_verdict, cfg));
     }
     let bots = cfg.approvals.verdict_bots.as_deref().unwrap_or_default();
     let listed = bots.iter().any(|b| b.eq_ignore_ascii_case(&c.user));
@@ -556,14 +579,28 @@ pub(crate) fn record(
         session,
     )?;
     let blocks_self = blocks(verdict);
-    let aggregate = (eff.approve || others.approve) && !blocks_self && others.blocks.is_empty();
+    let agreed = (eff.approve || others.approve) && !blocks_self && others.blocks.is_empty();
+    // Only the escalation keeps this one from approving: the owner can clear it (risk-check).
+    let clearable = verdict.escalate_risk && eff.reasons.len() == 1 && others.blocks.is_empty();
+    let approved = eff.approve || clearable;
+    let mut record = record_of(verdict, approved, session, model, relayed_by);
+    // D-033: the unattended policy also wants enough clean independent verdicts.
+    let hold = (agreed || clearable)
+        .then(|| super::risk_check::unattended_hold(gh, n, &record))
+        .flatten();
+    if let Record::Verdict { approved, .. } = &mut record {
+        *approved = eff.approve;
+    }
+    let aggregate = agreed && hold.is_none();
     let state = if aggregate { "success" } else { "failure" };
     // Only an otherwise approving escalation reads [`APPROVABLE`]: the owner can
     // clear that one (risk-check); a failing one stays red.
-    let description = if verdict.escalate_risk && eff.reasons.len() == 1 {
+    let description = if clearable && hold.is_none() {
         format!("{APPROVABLE}{}", verdict.summary())
     } else if verdict.escalate_risk {
         format!("{ESCALATED} (not approving): {}", verdict.summary())
+    } else if let Some(why) = &hold {
+        format!("{why}: {}", verdict.summary())
     } else if aggregate && !eff.approve {
         format!(
             "approved by another session; this one: {}",
@@ -579,26 +616,27 @@ pub(crate) fn record(
         verdict.summary()
     };
     let w = GateWriter::for_ctx(gh, &app.ctx);
-    w.post(&verdict.head_sha, CONTEXT, state, &description)?;
-    let record = Record::Verdict {
-        session: session.to_string(),
-        head_sha: verdict.head_sha.clone(),
-        approved: eff.approve,
-        confidence: Some(verdict.confidence),
-        major: Some(verdict.count("major") as u32),
-        model: model.map(str::to_string),
-        relayed_by: relayed_by.map(str::to_string),
-    };
     let human = format!("Review verdict: {}.", verdict.summary());
-    w.add_record(n, &format!("{human}\n\n{}", bound_line(&record, applied)))?;
+    let line = format!("{human}\n\n{}", bound_line(&record, applied));
+    // A newer push cancels the review workflow at any point: its record comes first, so a cut run
+    // leaves no green status without one. (`risk-check` withdraws a failed `apply`.)
+    let ci = session == CI_SESSION;
+    if ci {
+        w.add_record(n, &line)?;
+    }
+    w.post(&verdict.head_sha, CONTEXT, state, &description)?;
+    if !ci {
+        w.add_record(n, &line)?;
+    }
 
     let target = if verdict.escalate_risk {
         Some(State::NeedsHuman)
-    } else if !aggregate {
+    } else if !agreed {
         Some(State::Fixing)
     } else {
         None
     };
+    eff.reasons.extend(hold);
     // A bundle: every linked task moves with the PR, not only the first.
     let mut task_state = None;
     let mut moved = Vec::new();
@@ -637,11 +675,58 @@ pub(crate) fn record(
     Ok(Outcome::data(data))
 }
 
+/// The verdict record of `v` by `session`.
+pub(crate) fn record_of(
+    v: &Verdict,
+    approved: bool,
+    session: &str,
+    model: Option<&str>,
+    relayed_by: Option<&str>,
+) -> Record {
+    Record::Verdict {
+        session: session.to_string(),
+        head_sha: v.head_sha.clone(),
+        approved,
+        confidence: Some(v.confidence),
+        major: Some(v.count("major") as u32),
+        model: model.map(str::to_string),
+        relayed_by: relayed_by.map(str::to_string),
+    }
+}
+
+/// Whether the verdicts on the head of `pull` keep `review-verdict` green with no new one, by the
+/// rules of [`record`]. Only under the unattended policy; what cannot be read is a no.
+pub(crate) fn stands(gh: &dyn Github, repo: &str, pull: &Pull) -> bool {
+    let judge = || -> Result<bool, BosunError> {
+        let Some(flow) = unattended_flow(gh, pull)? else {
+            return Ok(false);
+        };
+        Ok(blocks_on_head(gh, repo, pull)?.is_empty()
+            && unattended_short(gh, pull, flow, &[])?.0.is_none())
+    };
+    judge().unwrap_or_else(|e| {
+        eprintln!(
+            "bosun: cannot judge the verdicts on the head: {}",
+            e.message
+        );
+        false
+    })
+}
+
+/// Why each session, listed bot or `review-ci` verdict on the head of `pull` blocks the gate.
+pub(crate) fn blocks_on_head(
+    gh: &dyn Github,
+    repo: &str,
+    pull: &Pull,
+) -> Result<Vec<String>, BosunError> {
+    Ok(other_sessions(gh, repo, pull, &pull.head_sha, "")?.blocks)
+}
+
 /// The record line with the verdict workflow run that wrote it and the verdict comment it applied
 /// (`"run"`, `"attempt"`, `"applied"` from `BOSUN_RUN_ID`, `BOSUN_RUN_ATTEMPT` and the comment id,
 /// spec section 8): readers count a record only if that run is the verdict workflow's and the
-/// comment it names yields this record. Without the variables the record names no run and never
-/// counts.
+/// comment it names yields this record. A `review-ci` record names no comment. Without the
+/// variables the record names no run and never counts.
 fn bound_line(record: &Record, applied: Option<u64>) -> String {
     let line = record.to_line();
     let num = |k: &str| {
@@ -652,11 +737,11 @@ fn bound_line(record: &Record, applied: Option<u64>) -> String {
     match (
         num("BOSUN_RUN_ID"),
         num("BOSUN_RUN_ATTEMPT"),
-        applied,
         line.strip_suffix('}'),
     ) {
-        (Some(run), Some(attempt), Some(applied), Some(head)) => {
-            format!(r#"{head},"run":{run},"attempt":{attempt},"applied":{applied}}}"#)
+        (Some(run), Some(attempt), Some(head)) => {
+            let applied = applied.map_or(String::new(), |a| format!(r#","applied":{a}"#));
+            format!(r#"{head},"run":{run},"attempt":{attempt}{applied}}}"#)
         }
         _ => line,
     }
@@ -668,6 +753,17 @@ fn bound_line(record: &Record, applied: Option<u64>) -> String {
 /// with no blocker neither counts nor blocks.
 fn blocks(v: &Verdict) -> bool {
     v.verdict != "approve" || v.count("blocker") > 0 || v.escalate_risk
+}
+
+/// What `review-ci` says about `head` of PR `n`, read from its trusted records ([`ci_verdict`]).
+pub(crate) fn ci_verdict_on(
+    gh: &dyn Github,
+    n: u64,
+    head: &str,
+) -> Result<Option<(bool, f64)>, BosunError> {
+    let (comments, _) = super::risk_check::verdict_inputs(gh, n, &[])?;
+    let all = (comments.iter()).map(|c| (c.user.as_str(), c.body.as_str(), c.unedited()));
+    Ok(ci_verdict(all, head))
 }
 
 /// The other reviewer sessions' latest verdicts on `head` (#52).
@@ -683,7 +779,9 @@ struct Others {
 
 /// Every other session's latest verdict comment on the PR for `head`, read as `verdict apply`
 /// reads one: unedited, not refused by [`neutral_refusal`], keyed by its session (a bot's verdicts
-/// are one session). `session` is the verdict being recorded, which replaces its own earlier ones.
+/// are one session), and the `review-ci` verdict on it, which has no comment, only its record.
+/// `session` is the verdict being recorded, which replaces its own earlier ones; only an earlier
+/// rejection by `review-ci` stands against its own later verdict of the head too.
 fn other_sessions(
     gh: &dyn Github,
     repo: &str,
@@ -729,6 +827,18 @@ fn other_sessions(
         }
     }
     let mut out = Others::default();
+    if let Some((approves, confidence)) = ci_verdict_on(gh, pull.number, head)? {
+        let own = session == CI_SESSION;
+        if !approves {
+            out.blocks
+                .push(format!("{CI_SESSION} (no approval, {confidence:.2})"));
+        } else if !own {
+            out.approve = true;
+        }
+        if !own {
+            out.sessions.push(CI_SESSION.to_string());
+        }
+    }
     for (key, (_, v)) in latest {
         if blocks(&v) {
             out.blocks.push(format!("session {key}: {}", v.summary()));

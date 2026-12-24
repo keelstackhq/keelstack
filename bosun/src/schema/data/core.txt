@@ -144,7 +144,7 @@ main-health = {result: str, changed: bool, opened: bool, closed: bool, main_red:
     lesson: {created: bool, hits: int, issue: int} | null} | {result: str, skipped: str};
 gate-missed = {issue: int, created: bool, key: str};
 review-ci = {pr: int, chunk_count?: int, chunks_reviewed?: int, head_sha?: str, since_sha?: str | null, model?: str, skipped?: str,
-    dry_run?: bool, approved?: bool, status?: str, reasons?: [str], task_state?: str | null,
+    outcome?: str, dry_run?: bool, approved?: bool, status?: str, reasons?: [str], task_state?: str | null,
     tasks_moved?: [int], sessions?: [str],
     findings?: [{severity: str, file: str, line: int | null, claim: str, evidence: str}],
     findings_count?: int, findings_comment?: {id: int} | null, verdict?: {..},

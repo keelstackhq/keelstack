@@ -867,6 +867,21 @@ pub struct ReviewCiArgs {
     /// Run up to the parsed verdict and write nothing to GitHub; print the verdict in data.
     #[arg(long)]
     pub dry_run: bool,
+    /// Review and record the spend, but write the outcome to this new file instead of posting it;
+    /// another job posts it with --record.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["dry_run", "record"])]
+    pub emit: Option<std::path::PathBuf>,
+    /// Make no model call: check the outcome file of --emit (untrusted) and post it.
+    #[arg(
+        long,
+        value_name = "FILE",
+        requires = "head",
+        conflicts_with = "dry_run"
+    )]
+    pub record: Option<std::path::PathBuf>,
+    /// With --record: the head commit the review ran for; it must still be the PR's head.
+    #[arg(long, value_name = "SHA", requires = "record")]
+    pub head: Option<String>,
 }
 
 #[derive(Debug, Args)]

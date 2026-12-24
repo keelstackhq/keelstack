@@ -76,7 +76,17 @@ fn isolated_env(
 
 /// Run `git <args>` in `root`; stdout on success.
 pub(crate) fn git(root: &Path, args: &[&str]) -> Result<String, BosunError> {
+    git_env(root, args, &[])
+}
+
+/// [`git`] with extra variables for this one child only; they are in no error text.
+pub(crate) fn git_env(
+    root: &Path,
+    args: &[&str],
+    env: &[(&str, String)],
+) -> Result<String, BosunError> {
     let out = cmd("git")
+        .envs(env.iter().map(|(k, v)| (k, v)))
         .arg("-C")
         .arg(root)
         .args(["-c", "core.hooksPath=/dev/null"])
