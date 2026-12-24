@@ -31,7 +31,7 @@ function inlineScriptHashes(): string[] {
       hashes.add(`'sha256-${createHash("sha256").update(body!).digest("base64")}'`);
     }
   }
-  return [...hashes].sort();
+  return [...hashes].toSorted();
 }
 
 it("caches hashed assets for a year and keeps the Markdown and assess types", () => {
@@ -46,7 +46,7 @@ it("allows exactly the inline scripts of the built pages, by hash", () => {
   expect(built.length).toBeGreaterThan(0);
   const [self, ...hashes] = csp.get("script-src") ?? [];
   expect(self).toBe("'self'");
-  expect(hashes.sort()).toEqual(built);
+  expect(hashes.toSorted()).toEqual(built);
 });
 
 it("locks down everything else", () => {
