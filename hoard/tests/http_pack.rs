@@ -173,3 +173,26 @@ async fn second_job_adds_to_the_index() {
     assert_eq!(get(&t3, D).await.bytes().await.unwrap().as_ref(), b"delta");
     assert_eq!(get(&t3, A).await.bytes().await.unwrap().as_ref(), b"alpha");
 }
+
+#[tokio::test]
+async fn failing_pack_reads_open_the_read_breaker() {
+    let mock = common::gha_mock::spawn("tok-breaker").await;
+    let client = hoard::gha_twirp::GhaTwirp::new(&mock.url, "tok-breaker").unwrap();
+    let backend = std::sync::Arc::new(hoard::pack::backend::PackBackend::github(client, "v1"));
+    let names = common::pack::names("cache/", &[]);
+    let built = common::pack::build_pack(&[(A, b"alpha")]);
+    let idx = common::pack::put_pack(&backend, &names.pack_key(1), &built, 1000).await;
+    common::pack::put_index(&backend, &names.index_key(1), &idx).await;
+    let t = common::spawn_pack_server_on(backend, names).await;
+    assert_eq!(get(&t, A).await.status(), 200);
+
+    mock.fail_next_blob_get(500, 100);
+    for _ in 0..3 {
+        assert_eq!(get(&t, A).await.status(), 404);
+    }
+    let requests = mock.requests().len();
+    assert_eq!(get(&t, A).await.status(), 404);
+    assert_eq!(mock.requests().len(), requests, "the breaker is open");
+    // HEAD answers from the index: no storage request, so the breaker does not gate it.
+    assert_eq!(head(&t, A).await.status(), 200);
+}

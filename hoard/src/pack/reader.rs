@@ -36,6 +36,9 @@ impl std::fmt::Debug for PackGet {
     }
 }
 
+/// The storage could not be read (not a miss); already logged.
+pub struct ReadFailed;
+
 #[derive(Default)]
 struct State {
     index: PackIndex,
@@ -159,8 +162,13 @@ impl PackReader {
     /// must match the request and the index entry, else it is corrupt. A pack reported not
     /// found is remembered as missing; any other error is a plain miss (warning).
     pub async fn get(&self, hash: &str) -> PackGet {
+        self.try_get(hash).await.unwrap_or(PackGet::Miss)
+    }
+
+    /// [`Self::get`], telling a failed storage read apart from a miss (for the read breaker).
+    pub async fn try_get(&self, hash: &str) -> Result<PackGet, ReadFailed> {
         let Some(entry) = self.lookup(hash).await else {
-            return PackGet::Miss;
+            return Ok(PackGet::Miss);
         };
         let loc = &entry.loc;
         let stream = match self
@@ -175,30 +183,30 @@ impl PackReader {
                     entry.pack
                 );
                 lock(&self.missing).insert(entry.pack.to_string());
-                return PackGet::Miss;
+                return Ok(PackGet::Miss);
             }
             Err(e) => {
                 warn!("cannot read pack {}: {}", entry.pack, redacted(&e));
-                return PackGet::Miss;
+                return Err(ReadFailed);
             }
         };
         let (header, header_len, rest) = match read_header(stream).await {
             Ok(Some(x)) => x,
-            Ok(None) => return self.mark_corrupt(hash),
+            Ok(None) => return Ok(self.mark_corrupt(hash)),
             Err(e) => {
                 warn!("cannot read pack {}: {}", entry.pack, redacted(&e));
-                return PackGet::Miss;
+                return Err(ReadFailed);
             }
         };
         if header.hash.as_deref() != Some(hash)
             || header.size != loc.size
             || (header_len as u64).checked_add(header.size) != Some(loc.len)
         {
-            return self.mark_corrupt(hash);
+            return Ok(self.mark_corrupt(hash));
         }
         lock(&self.touched).insert(entry.pack.to_string(), now_ms());
         let body = ExactLength::new(rest, header.size);
-        PackGet::Hit(header, Box::pin(body))
+        Ok(PackGet::Hit(header, Box::pin(body)))
     }
 
     fn mark_corrupt(&self, hash: &str) -> PackGet {
