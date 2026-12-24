@@ -5,7 +5,8 @@
 //! it, write it to every storage, and only then revoke the old one. Every check that can fail
 //! cheaply runs before the first write and exits 3; after it, failures are report items with
 //! exit 1 and the old token is never revoked unless the new value is stored everywhere. The new
-//! token is revoked only when no storage can hold it.
+//! token is recorded in `rotation.pending_ref` before anything can hold it, so a rotation that is
+//! killed leaves no unknown live token; it is revoked only when no storage can hold it.
 //! A token value lives only in a `Secret`: never argv, stdout, stderr, JSON or a log.
 
 use super::stamp::set_keys;
@@ -382,7 +383,7 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
         .or(c.rotate_every.as_deref())
         .unwrap_or(DEFAULT_TTL);
     let expiry = add_duration(today, ttl).ok_or_else(|| usage(format!("bad duration `{ttl}`")))?;
-    let mut prov = if fly {
+    let prov = if fly {
         fly_token()?;
         let app = c
             .storage
@@ -427,13 +428,28 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
         id: c.id.clone(),
         source: source_of(ctx.text, ctx.shown, &c.id),
     };
-    let new = match prov.create(ctx, expiry - today, expiry) {
+    let new = match prov.create(ctx, expiry - today, expiry, &mut out) {
         Ok(n) => n,
         Err(why) => return Ok(out.fail(&format!("creating the new token: {why}"))),
     };
+    // Record it before anything can hold it: a rotation killed from here on leaves no live token
+    // that system.toml does not name.
+    let record = match &new.id {
+        Some(id) => match Record::write(ctx, &with(&pending, id), pin.as_deref()) {
+            Ok(r) => Some(r),
+            Err(e) => {
+                let note = prov.take_back(ctx, &new, None, &mut out);
+                return Ok(out.fail(&format!(
+                    "recording the new token in {FILE}: {e}; nothing was stored, the old token \
+                     is untouched{note}"
+                )));
+            }
+        },
+        None => None,
+    };
     // Test it before it replaces anything: a dead token is taken back, nothing was stored.
     if let Err(why) = prov.test(&new.value) {
-        let note = prov.revoke_new(ctx, &new, &mut out);
+        let note = prov.take_back(ctx, &new, record.as_ref(), &mut out);
         return Ok(out.fail(&format!("testing the new token: {why}{note}")));
     }
     // Set it everywhere.
@@ -441,7 +457,7 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
     for (n, s) in c.storage.iter().enumerate() {
         if let Err(why) = set_storage(ctx, gh.as_ref(), s, &new.value) {
             if written.is_empty() && !why.may_be_stored() {
-                let note = prov.revoke_new(ctx, &new, &mut out);
+                let note = prov.take_back(ctx, &new, record.as_ref(), &mut out);
                 return Ok(out.fail(&format!(
                     "writing {}: {why}; nothing was written, the old token is untouched{note}",
                     s.label()
@@ -507,10 +523,21 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
         ("created_via", via.as_str()),
     ];
     pairs.extend(new_ref.as_deref().map(|r| ("provider_ref", r)));
+    // The new token is the current one now: the record goes back to the earlier pending ids.
+    let earlier: Vec<&str> = pending
+        .iter()
+        .map(String::as_str)
+        .filter(|p| Some(*p) != new.id.as_deref())
+        .collect();
+    let earlier = (!earlier.is_empty()).then(|| earlier.join(" "));
     // Re-read just before stamping: the file may have changed during the rotation.
     let stamped = std::fs::read_to_string(ctx.path)
         .map_err(|e| HoistError::Io(format!("cannot read: {e}")))
         .and_then(|fresh| set_keys(&fresh, ctx.shown, &c.id, &pairs))
+        .and_then(|t| match &record {
+            Some(_) => set_pending(&t, ctx.shown, &c.id, earlier.as_deref()),
+            None => Ok(t),
+        })
         .and_then(|t| {
             write_atomic(ctx.path, &t).map_err(|e| HoistError::Io(format!("cannot write: {e}")))
         });
@@ -641,10 +668,69 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
     Ok(out.r)
 }
 
-/// The new token is stored, or may be, in some storages (`place` says where): it stays
-/// live. Record its id in `rotation.pending_ref` (so the next rotation revokes it instead of
-/// leaving it behind) and add a human step naming it and the storages; the returned note says what happened to the record.
-/// `pin` (`token id OLD`) replaces a name `provider_ref`, which the new token now shares.
+/// `pending` with `id`, once each, as `rotation.pending_ref` holds them.
+fn with(pending: &[String], id: &str) -> String {
+    let mut ids: Vec<&str> = pending.iter().map(String::as_str).collect();
+    if !ids.contains(&id) {
+        ids.push(id);
+    }
+    ids.join(" ")
+}
+
+fn read_system(ctx: &Ctx) -> Result<String, HoistError> {
+    std::fs::read_to_string(ctx.path).map_err(|e| HoistError::Io(format!("cannot read: {e}")))
+}
+
+fn write_system(ctx: &Ctx, text: &str) -> Result<(), HoistError> {
+    write_atomic(ctx.path, text).map_err(|e| HoistError::Io(format!("cannot write: {e}")))
+}
+
+/// `system.toml` before and after the new token was recorded in it.
+struct Record {
+    before: String,
+    after: String,
+    pinned: bool,
+}
+
+impl Record {
+    /// Set `rotation.pending_ref` to `ids` and, with `pin` (`token id OLD`), a name `provider_ref`
+    /// to it, since the new token shares that name.
+    fn write(ctx: &Ctx, ids: &str, pin: Option<&str>) -> Result<Record, HoistError> {
+        let id = &ctx.cred.id;
+        let before = read_system(ctx)?;
+        let mut after = set_pending(&before, ctx.shown, id, Some(ids))?;
+        if let Some(r) = pin {
+            after = set_keys(&after, ctx.shown, id, &[("provider_ref", r)])?;
+        }
+        write_system(ctx, &after)?;
+        Ok(Record {
+            before,
+            after,
+            pinned: pin.is_some(),
+        })
+    }
+
+    /// Take the record back once the new token is revoked: the bytes from before it, or only its
+    /// two keys when something else changed the file meanwhile.
+    fn undo(&self, ctx: &Ctx) -> Result<(), HoistError> {
+        let now = read_system(ctx)?;
+        if now == self.after {
+            return write_system(ctx, &self.before);
+        }
+        let c = ctx.cred;
+        let had = c.rotation.as_ref().and_then(|r| r.pending_ref.as_deref());
+        let mut text = set_pending(&now, ctx.shown, &c.id, had)?;
+        if let Some(r) = c.provider_ref.as_deref().filter(|_| self.pinned) {
+            text = set_keys(&text, ctx.shown, &c.id, &[("provider_ref", r)])?;
+        }
+        write_system(ctx, &text)
+    }
+}
+
+/// The new token is stored, or may be, in some storages (`place` says where): it stays live.
+/// Make sure its id is in `rotation.pending_ref` (so the next rotation revokes it instead of
+/// leaving it behind) and add a human step naming it and the storages; the returned note says
+/// what happened to the record. `pin`: see [`Record::write`].
 fn partial(
     ctx: &Ctx,
     out: &mut Out,
@@ -655,29 +741,14 @@ fn partial(
 ) -> String {
     let c = ctx.cred;
     let rerun = format!("hoist secrets rotate {}", c.id);
-    let joined = new.id.as_ref().map(|id| {
-        let mut ids: Vec<&str> = pending.iter().map(String::as_str).collect();
-        if !ids.contains(&id.as_str()) {
-            ids.push(id);
-        }
-        ids.join(" ")
-    });
-    let recorded = if joined.is_none() && pin.is_none() {
-        Ok(())
-    } else {
-        std::fs::read_to_string(ctx.path)
-            .map_err(|e| HoistError::Io(format!("cannot read: {e}")))
-            .and_then(|t| match &joined {
-                Some(j) => set_pending(&t, ctx.shown, &c.id, Some(j)),
-                None => Ok(t),
-            })
-            .and_then(|t| match pin {
-                Some(r) => set_keys(&t, ctx.shown, &c.id, &[("provider_ref", r)]),
-                None => Ok(t),
-            })
-            .and_then(|t| {
-                write_atomic(ctx.path, &t).map_err(|e| HoistError::Io(format!("cannot write: {e}")))
-            })
+    let joined = new.id.as_ref().map(|id| with(pending, id));
+    // Written before the first storage; again here, since the file may have changed since.
+    let recorded = match (&joined, pin) {
+        (Some(j), _) => Record::write(ctx, j, pin).map(|_| ()),
+        (None, Some(r)) => read_system(ctx)
+            .and_then(|t| set_keys(&t, ctx.shown, &c.id, &[("provider_ref", r)]))
+            .and_then(|t| write_system(ctx, &t)),
+        (None, None) => Ok(()),
     };
     let mut fix: Vec<String> = Vec::new();
     if let Some(j) = &joined {
@@ -954,7 +1025,9 @@ impl Prov {
         }
     }
 
-    fn create(&mut self, ctx: &Ctx, days: i64, expiry: i64) -> Result<New, String> {
+    /// Create the new token. A failure that may have left one says so, and adds a human step when
+    /// its id is known.
+    fn create(&self, ctx: &Ctx, days: i64, expiry: i64, out: &mut Out) -> Result<New, String> {
         match self {
             Prov::Cloudflare {
                 http,
@@ -1003,10 +1076,8 @@ impl Prov {
                         value,
                     }),
                     (Some(id), None) => {
-                        let _ = cf_revoke(http, base, &id);
-                        Err(format!(
-                            "Cloudflare returned no token value (token {id} revoked)"
-                        ))
+                        let (_, note) = self.revoke_new(ctx, Some(&id), out);
+                        Err(format!("Cloudflare returned no token value{note}"))
                     }
                     _ => Err(
                         "Cloudflare returned no token id; a token named like the old one \
@@ -1016,9 +1087,8 @@ impl Prov {
                 }
             }
             Prov::Fly { app, before, .. } => {
-                let before = before.clone();
                 let expiry = format!("{}h", days * 24);
-                let out = fly_command(
+                let made = fly_command(
                     &["tokens", "create", "deploy", "-a", app, "--expiry", &expiry],
                     ctx.dir,
                 )
@@ -1026,23 +1096,49 @@ impl Prov {
                 .stderr(Stdio::null())
                 .output()
                 .map_err(|e| format!("could not run `fly tokens create`: {e}"))?;
-                if !out.status.success() {
-                    return Err(format!("`fly tokens create` failed ({})", out.status));
-                }
-                let value = String::from_utf8(out.stdout)
-                    .map_err(|_| "`fly tokens create` printed no text".to_string())?;
-                let value = Secret::from(value.trim().to_string());
-                if value.expose().is_empty() {
-                    return Err("`fly tokens create` printed no token".into());
-                }
-                let id = match (before, fly_list(app, ctx.dir)) {
-                    (Some(b), Some(a)) => {
-                        let added: Vec<&String> = a.difference(&b).collect();
-                        (added.len() == 1).then(|| added[0].clone())
-                    }
-                    _ => None,
+                let value = if made.status.success() {
+                    String::from_utf8(made.stdout)
+                        .map(|v| Secret::from(v.trim().to_string()))
+                        .ok()
+                        .filter(|v| !v.expose().is_empty())
+                        .ok_or_else(|| "`fly tokens create` printed no token".to_string())
+                } else {
+                    Err(format!("`fly tokens create` failed ({})", made.status))
                 };
-                Ok(New { id, value })
+                let mut added: Vec<String> = match (before, fly_list(app, ctx.dir)) {
+                    (Some(b), Some(a)) => a.difference(b).cloned().collect(),
+                    _ => Vec::new(),
+                };
+                let why = match value {
+                    Ok(value) => {
+                        let id = (added.len() == 1).then(|| added.remove(0));
+                        return Ok(New { id, value });
+                    }
+                    Err(why) => why,
+                };
+                // It may have made a token before it failed. Only named, never revoked: with no
+                // value to go by, it could be one somebody else just made.
+                if added.is_empty() {
+                    return Err(format!(
+                        "{why}; a new token may exist all the same: look for one in `fly tokens \
+                         list -a {app}` and revoke it"
+                    ));
+                }
+                for id in &added {
+                    out.r.human_steps.push(HumanStep {
+                        id: format!("revoke-token:{id}"),
+                        title: format!(
+                            "revoke Fly token {id} (`fly tokens revoke {id}`) unless you made it: \
+                             it appeared during the failed `fly tokens create`"
+                        ),
+                        url: String::new(),
+                        status: "pending".into(),
+                    });
+                }
+                Err(format!(
+                    "{why}; a new token is listed since: {} (revoke it by hand)",
+                    added.join(", ")
+                ))
             }
         }
     }
@@ -1088,25 +1184,43 @@ impl Prov {
         ))
     }
 
-    /// Take the new token back after a failure; the returned note says what to do if that failed.
-    fn revoke_new(&self, ctx: &Ctx, new: &New, out: &mut Out) -> String {
-        let Some(id) = &new.id else {
+    /// Revoke the new token, which nothing holds, and take back its `record`; when it cannot be
+    /// revoked the record stays, so the next rotation does it. The note says what is left to do.
+    fn take_back(&self, ctx: &Ctx, new: &New, record: Option<&Record>, out: &mut Out) -> String {
+        let (gone, mut note) = self.revoke_new(ctx, new.id.as_deref(), out);
+        match record {
+            Some(r) if gone => {
+                if let Err(e) = r.undo(ctx) {
+                    note.push_str(&format!(
+                        ", but {FILE} still lists it in rotation.pending_ref ({e}): the next \
+                         rotation drops it"
+                    ));
+                }
+            }
+            Some(_) => note.push_str(&format!(
+                ", or let the next `hoist secrets rotate {}` do it ({FILE} rotation.pending_ref \
+                 names it)",
+                ctx.cred.id
+            )),
+            None => {}
+        }
+        note
+    }
+
+    /// Revoke the new token `id`: whether it is gone, and a note that says what to do if not.
+    fn revoke_new(&self, ctx: &Ctx, id: Option<&str>, out: &mut Out) -> (bool, String) {
+        let Some(id) = id else {
             out.r.human_steps.push(HumanStep {
                 id: format!("revoke-new:{}", ctx.cred.id),
                 title: "revoke the newly created token in the provider console".into(),
                 url: String::new(),
                 status: "pending".into(),
             });
-            return "; the new token's id is unknown: revoke it by hand".into();
+            let note = "; the new token's id is unknown: revoke it by hand";
+            return (false, note.into());
         };
-        let done = match self {
-            Prov::Cloudflare { http, base, .. } => {
-                cf_revoke(http, base, id).map_err(|e| e.to_string())
-            }
-            Prov::Fly { .. } => fly_revoke(ctx, id),
-        };
-        match done {
-            Ok(()) => format!("; the new token {id} was revoked"),
+        match self.revoke(ctx, id) {
+            Ok(()) => (true, format!("; the new token {id} was revoked")),
             Err(why) => {
                 let url = console(
                     ctx.sys.provider(&ctx.cred.provider),
@@ -1119,7 +1233,9 @@ impl Prov {
                     url,
                     status: "pending".into(),
                 });
-                format!("; revoking the new token {id} failed ({why}): revoke it by hand")
+                let note =
+                    format!("; revoking the new token {id} failed ({why}): revoke it by hand");
+                (false, note)
             }
         }
     }

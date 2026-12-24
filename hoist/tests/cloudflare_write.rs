@@ -540,6 +540,36 @@ fn old_revoke_failure_after_seal_says_the_token_was_written() {
 }
 
 #[test]
+fn every_old_token_is_tried_and_each_failure_named() {
+    let (_dir, d) = desired();
+    let (_sk, key_json) = keypair();
+    let bad = "cloudflare/forbidden.json";
+    let cf = cf_api(&[
+        ("DELETE /user/tokens/old-1", 403, bad, &[]),
+        ("DELETE /user/tokens/old-2", 200, OK, &[]),
+        ("DELETE /user/tokens/old-3", 403, bad, &[]),
+    ]);
+    let gh = FakeApi::start(&[
+        (KEY_PATH, 200, &key_json, &[]),
+        (PUT_PATH, 201, "empty.json", &[]),
+    ]);
+    let change = deploy(&["old-1", "old-2", "old-3"]);
+    let e = execute_cloudflare(&http(&cf), Some(&gh_http(&gh)), &d, &change).unwrap_err();
+    let deleted = cf
+        .requests()
+        .iter()
+        .filter(|r| r.method == "DELETE")
+        .count();
+    assert_eq!(deleted, 3);
+    let text = e.to_string();
+    assert!(
+        text.contains("only the revocation of old-1, old-3 failed"),
+        "{text}"
+    );
+    assert!(!text.contains("old-2"), "{text}");
+}
+
+#[test]
 fn deploy_token_without_github_client_is_usage_before_any_request() {
     let (_dir, d) = desired();
     let cf = cf_api(&[]);

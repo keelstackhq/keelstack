@@ -192,8 +192,9 @@ pub fn revoke_token(http: &Http, id: &str) -> Result<(), HoistError> {
 }
 
 /// Mint, seal into `CLOUDFLARE_API_TOKEN`, then revoke the replaced tokens. A refused seal
-/// revokes the new token first; one that may have stored it revokes nothing. `groups`: permission group ids resolved in apply's preflight,
-/// else resolved here.
+/// revokes the new token first; one that may have stored it revokes nothing. A failed revocation
+/// does not stop the others. `groups`: permission group ids resolved in apply's preflight, else
+/// resolved here.
 fn deploy_token(
     cf: &Http,
     gh: &Http,
@@ -225,16 +226,20 @@ fn deploy_token(
         });
     }
     drop(value);
-    for old in replace_ids {
-        if let Err(err) = revoke_token(cf, old) {
-            return Err(HoistError::Network(format!(
-                "{err}. The new deploy token was written and sealed into \
-                 {API_TOKEN_SECRET}; only the revocation of {old} failed. Revoke it by hand in \
-                 the Cloudflare dashboard"
-            )));
-        }
+    let failed: Vec<(&str, String)> = replace_ids
+        .iter()
+        .filter_map(|old| Some((old.as_str(), revoke_token(cf, old).err()?.to_string())))
+        .collect();
+    if failed.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let (ids, errors): (Vec<&str>, Vec<String>) = failed.into_iter().unzip();
+    Err(HoistError::Network(format!(
+        "{}. The new deploy token was written and sealed into {API_TOKEN_SECRET}; only the \
+         revocation of {} failed. Revoke by hand in the Cloudflare dashboard what is listed there",
+        errors.join("; "),
+        ids.join(", ")
+    )))
 }
 
 /// Apply one Cloudflare change. `Ok(Some(step))` means hoist could not do it and a human must.

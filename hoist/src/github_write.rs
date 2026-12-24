@@ -577,6 +577,18 @@ fn write_tag_key(
             ref message,
             ..
         }) if deploy_keys_disallowed(message) => return Ok(Some(deploy_keys_policy_step(d))),
+        Err(err) if err.is_ambiguous() => {
+            let old = replace.iter().map(u64::to_string).collect::<Vec<_>>();
+            let not = match old.is_empty() {
+                true => String::new(),
+                false => format!(", not the older {}", old.join(", ")),
+            };
+            return Err(HoistError::Network(format!(
+                "{err}. A new write deploy key titled `{TAG_KEY_TITLE}` may exist; nothing holds \
+                 its private key: delete it if it is there (Settings → Deploy keys{not}), then \
+                 run `hoist apply` again"
+            )));
+        }
         Err(err) => return Err(err.into()),
     };
     let id = added
@@ -654,13 +666,15 @@ fn write_tag_key(
     }
     // A key whose private half is lost is useless (and drift): take it back.
     let undone = match id {
-        Some(id) => http
-            .send_json(
+        // A 404 is a key already gone (a retried DELETE whose first answer was lost).
+        Some(id) => matches!(
+            http.send_json(
                 Method::Delete,
                 &format!("{repo}/keys/{}", seg(&id.to_string())),
                 None,
-            )
-            .is_ok(),
+            ),
+            Ok(_) | Err(HttpError::Rejected { status: 404, .. })
+        ),
         None => false,
     };
     let after = if undone {

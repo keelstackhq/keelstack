@@ -12,7 +12,7 @@ use std::path::Path;
 const FILE: &str = ".github/workflows/release.yml";
 const CI_FILE: &str = ".github/workflows/ci.yml";
 const MARK: &str = "# hoist:managed sha256=";
-/// `actions/checkout` v4.4.0, the pin hoist's own CI uses.
+/// `actions/checkout` v7.0.1, the pin hoist's own CI uses.
 const CHECKOUT: &str = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1";
 /// The monorepo that holds the release action and the `v<version>` tags.
 const ACTION_REPO: &str = "keelstackhq/keelstack";

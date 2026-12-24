@@ -1158,6 +1158,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_wait_is_the_time_to_a_reset_that_was_hit() {
+        const NOW: i64 = 1_800_000_000;
+        let wait = |status, retry_after, rate_remaining, reset_in: i64| {
+            let resp = Response {
+                status,
+                body: Vec::new(),
+                link_next: None,
+                retry_after,
+                rate_remaining,
+                rate_reset: Some(NOW + reset_in),
+                wanted: None,
+            };
+            resp.wait_secs(NOW)
+        };
+        assert_eq!(wait(403, None, Some(0), 7), Some(7));
+        assert_eq!(wait(429, None, None, 7), Some(7));
+        assert_eq!(wait(429, None, Some(0), 3600), Some(3600));
+        // A reset that just passed still waits a moment.
+        assert_eq!(wait(429, None, Some(0), -5), Some(1));
+        assert_eq!(wait(429, Some(2), Some(0), 7), Some(2), "Retry-After wins");
+        // The reset of a limit that was not hit says nothing.
+        assert_eq!(wait(429, None, Some(9), 7), None);
+        assert_eq!(wait(503, None, Some(0), 7), None);
+    }
+
+    #[test]
     fn display_and_log_drop_the_query() {
         let path = || "/x?after=SECRETCURSOR".to_string();
         let service = Service::Github;

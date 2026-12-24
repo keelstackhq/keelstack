@@ -4,10 +4,14 @@
 use crate::auth::Secret;
 use crate::error::HoistError;
 use crate::seal::{Outcome, StoreError};
+use regex::Regex;
 use std::ffi::OsString;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
+use std::sync::{LazyLock, mpsc};
+use std::time::{Duration, Instant};
+use zeroize::Zeroizing;
 
 /// A Fly app name: letters, digits, `.`, `_` and `-`, starting with a letter or digit (so it
 /// can never be read as a flag).
@@ -97,37 +101,134 @@ pub const PASSED: [&str; 27] = [
     "ProgramData",
 ];
 
+/// How long one `fly secrets import` or `fly secrets deploy` may take: a deploy waits for the
+/// health checks of every machine.
+const DEADLINE: Duration = Duration::from_secs(600);
+const POLL: Duration = Duration::from_millis(20);
+/// How long pipes are still served after `fly` ended: a child of it may keep them open.
+const DRAIN: Duration = Duration::from_secs(1);
+/// The most of a failed command's stderr that a message quotes, in characters.
+const SAID: usize = 300;
+
+/// How a started `fly` ended.
+struct Ran {
+    /// `Err`: killed at the deadline, or its exit status is unknown.
+    status: Result<ExitStatus, String>,
+    /// Whether it took all of its stdin.
+    sent: Result<(), String>,
+    stderr: Vec<u8>,
+    /// The end of stderr was seen.
+    whole: bool,
+}
+
+/// Run `cmd` with `input` on stdin until it ends or `deadline` passes, then kill and reap it.
+/// The pipes are served on threads, so nothing it leaves running can block hoist. `Err`: it did
+/// not start. (`fleet` has its own runner: it passes the whole env on and closes stdin.)
+fn run(
+    mut cmd: Command,
+    input: Zeroizing<String>,
+    deadline: Duration,
+) -> Result<Ran, std::io::Error> {
+    let started = Instant::now();
+    let mut child = cmd
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let (tell, sent) = mpsc::channel();
+    let mut stdin = child.stdin.take().expect("piped stdin");
+    std::thread::spawn(move || {
+        let _ = tell.send(stdin.write_all(input.as_bytes()));
+    });
+    let (tell, said) = mpsc::channel();
+    let mut from = child.stderr.take().expect("piped stderr");
+    std::thread::spawn(move || {
+        let mut buf = [0; 8192];
+        while let Ok(n @ 1..) = from.read(&mut buf) {
+            if tell.send(buf[..n].to_vec()).is_err() {
+                return;
+            }
+        }
+    });
+    let status = loop {
+        let why = match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) if started.elapsed() < deadline => {
+                std::thread::sleep(POLL);
+                continue;
+            }
+            Ok(None) => format!("did not end within {}s and was killed", deadline.as_secs()),
+            Err(e) => format!("did not finish: {e}"),
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        break Err(why);
+    };
+    let until = Instant::now() + DRAIN;
+    let left = || until.saturating_duration_since(Instant::now());
+    let mut stderr = Vec::new();
+    let whole = loop {
+        match said.recv_timeout(left()) {
+            Ok(chunk) if !left().is_zero() => stderr.extend_from_slice(&chunk),
+            Err(mpsc::RecvTimeoutError::Disconnected) => break true,
+            _ => break false,
+        }
+    };
+    let sent = match sent.recv_timeout(left()) {
+        Ok(sent) => sent.map_err(|e| e.to_string()),
+        Err(_) => Err("it did not read them".into()),
+    };
+    Ok(Ran {
+        status,
+        sent,
+        stderr,
+        whole,
+    })
+}
+
 /// Store `pairs` as secrets of `app` and make its machines use them: `fly secrets import
 /// --stage` (values on stdin, never argv), then `fly secrets deploy`. Two steps, so a failed
-/// deploy is never taken for a value that was not stored.
+/// deploy is never taken for a value that was not stored. Each has [`DEADLINE`].
 pub fn store_secrets(app: &str, dir: &Path, pairs: &[(&str, &Secret)]) -> Result<(), StoreError> {
+    store(app, pairs, DEADLINE, &|args| fly_command(args, dir))
+}
+
+/// [`store_secrets`] with `fly` making the command of some arguments.
+fn store(
+    app: &str,
+    pairs: &[(&str, &Secret)],
+    deadline: Duration,
+    fly: &dyn Fn(&[&str]) -> Command,
+) -> Result<(), StoreError> {
     let place = format!("Fly app {app}");
     let failed =
         |why: String, ambiguous: bool| StoreError::one(HoistError::Io(why), ambiguous, &place);
-    let mut child = fly_command(&["secrets", "import", "--stage", "-a", app], dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| failed(format!("could not run `fly secrets import`: {e}"), false))?;
-    // From here on fly may have stored the values, whatever it answers.
-    let mut stdin = child.stdin.take().expect("piped stdin");
-    let sent = pairs
-        .iter()
-        .try_for_each(|(name, value)| writeln!(stdin, "{name}={}", value.expose()));
-    drop(stdin);
-    let status = child
-        .wait()
-        .map_err(|e| failed(format!("`fly secrets import` did not finish: {e}"), true))?;
-    if !status.success() {
-        let why = format!("`fly secrets import --stage -a {app}` failed ({status})");
-        return Err(failed(why, true));
+    // Sized up front: a grown String would leave copies behind.
+    let size = pairs.iter().map(|(n, v)| n.len() + v.expose().len() + 2);
+    let mut lines = Zeroizing::new(String::with_capacity(size.sum()));
+    for (name, value) in pairs {
+        for part in [name, "=", value.expose(), "\n"] {
+            lines.push_str(part);
+        }
     }
-    if let Err(e) = sent {
+    let ran = run(
+        fly(&["secrets", "import", "--stage", "-a", app]),
+        lines,
+        deadline,
+    )
+    .map_err(|e| failed(format!("could not run `fly secrets import`: {e}"), false))?;
+    // From here on fly may have stored the values, whatever it answers.
+    let cmd = format!("`fly secrets import --stage -a {app}`");
+    match ran.status {
+        Err(why) => return Err(failed(format!("{cmd} {why}"), true)),
+        Ok(s) if !s.success() => return Err(failed(format!("{cmd} failed ({s})"), true)),
+        Ok(_) => {}
+    }
+    if let Err(e) = ran.sent {
         let why = format!("cannot send the values to `fly secrets import`: {e}");
         return Err(failed(why, true));
     }
-    deploy_secrets(app, dir).map_err(|why| StoreError {
+    deploy_secrets(app, pairs, deadline, fly).map_err(|why| StoreError {
         outcome: Outcome::Staged,
         unclear: false,
         ..failed(
@@ -140,25 +241,75 @@ pub fn store_secrets(app: &str, dir: &Path, pairs: &[(&str, &Secret)]) -> Result
     })
 }
 
-fn deploy_secrets(app: &str, dir: &Path) -> Result<(), String> {
+fn deploy_secrets(
+    app: &str,
+    pairs: &[(&str, &Secret)],
+    deadline: Duration,
+    fly: &dyn Fn(&[&str]) -> Command,
+) -> Result<(), String> {
     let cmd = format!("`fly secrets deploy -a {app}`");
-    let out = fly_command(&["secrets", "deploy", "-a", app], dir)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .output()
-        .map_err(|e| format!("could not run {cmd}: {e}"))?;
+    let ran = run(
+        fly(&["secrets", "deploy", "-a", app]),
+        Zeroizing::default(),
+        deadline,
+    )
+    .map_err(|e| format!("could not run {cmd}: {e}"))?;
+    let status = ran.status.map_err(|why| format!("{cmd} {why}"))?;
     // An app that was never deployed has nothing to update: its first deploy takes the staged
     // secrets. `fly` says the same when it only finds machines it does not manage, and those
     // still run the old value, so the machine list decides.
-    let none = String::from_utf8_lossy(&out.stderr).contains("no machines available to deploy");
-    if out.status.success() || (none && has_no_machines(app, dir)) {
+    let text = String::from_utf8_lossy(&ran.stderr);
+    let none = text.contains("no machines available to deploy");
+    if status.success() || (none && has_no_machines(app, fly)) {
         return Ok(());
     }
-    Err(format!("{cmd} failed ({})", out.status))
+    let mut why = format!("{cmd} failed ({status})");
+    // A cut-off stderr may end inside a value, which would then not be recognised.
+    if ran.whole {
+        let operator = std::env::var("FLY_API_TOKEN").unwrap_or_default();
+        let operator = Zeroizing::new(operator);
+        let mut hide: Vec<&str> = pairs.iter().map(|(_, v)| v.expose()).collect();
+        hide.push(&operator);
+        let said = one_line(&text, &hide);
+        if !said.is_empty() {
+            why = format!("{why}: {said}");
+        }
+    }
+    Err(why)
 }
 
-fn has_no_machines(app: &str, dir: &Path) -> bool {
-    fly_command(&["machine", "list", "-a", app, "--json"], dir)
+/// The end of `text` (where a command says why it failed) on one line, without terminal codes and
+/// without the values `hide`: neither whole nor any of their longer parts (a Fly token is a
+/// scheme and a comma-separated list).
+fn one_line(text: &str, hide: &[&str]) -> String {
+    static CODES: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").expect("valid"));
+    let mut line = CODES
+        .replace_all(text, "")
+        .split(|c: char| c.is_whitespace() || c.is_control())
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
+    let mut parts: Vec<&str> = Vec::new();
+    for value in hide {
+        parts.push(value.trim());
+        let split = value.split(|c: char| c.is_whitespace() || c == ',');
+        parts.extend(split.filter(|p| p.len() >= 8));
+    }
+    parts.retain(|p| !p.is_empty());
+    parts.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    for part in parts {
+        line = line.replace(part, "[redacted]");
+    }
+    let skip = line.chars().count().saturating_sub(SAID);
+    match skip {
+        0 => line,
+        _ => format!("…{}", line.chars().skip(skip).collect::<String>()),
+    }
+}
+
+fn has_no_machines(app: &str, fly: &dyn Fn(&[&str]) -> Command) -> bool {
+    fly(&["machine", "list", "-a", app, "--json"])
         .stdin(Stdio::null())
         .stderr(Stdio::null())
         .output()
@@ -255,5 +406,75 @@ mod tests {
             String::from_utf8_lossy(&out.stdout),
             "FLY_API_TOKEN=fly-cred\n"
         );
+    }
+
+    /// `store` of one value with `script` as `fly` (its arguments are `$1`, `$2`...).
+    #[cfg(unix)]
+    fn stored(script: &str, deadline: Duration) -> (Result<(), StoreError>, Duration) {
+        let started = Instant::now();
+        let env: Vec<(OsString, OsString)> = vec![("PATH".into(), "/usr/bin:/bin".into())];
+        let value = Secret::from("FlyV1 fm2_canary,fm2_second".to_string());
+        let done = store("app", &[("KEY", &value)], deadline, &|args| {
+            let args = [&["-c", script, "fly"], args].concat();
+            command("/bin/sh", &args, Path::new("."), env.clone())
+        });
+        (done, started.elapsed())
+    }
+
+    #[cfg(unix)]
+    const LONG: Duration = Duration::from_secs(60);
+
+    #[test]
+    #[cfg(unix)]
+    fn a_hung_import_is_killed_and_may_have_stored_the_value() {
+        let script = "case $2 in import) exec sleep 60;; esac";
+        let (done, took) = stored(script, Duration::from_millis(300));
+        let err = done.unwrap_err();
+        assert_eq!(err.outcome, Outcome::Ambiguous);
+        assert!(err.to_string().contains("was killed"), "{err}");
+        assert!(took < Duration::from_secs(30), "{took:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_hung_deploy_is_killed_and_the_value_is_staged() {
+        // The sleep is a child of the shell: it survives the kill and holds the stderr pipe.
+        let script = "case $2 in import) cat > /dev/null;; deploy) sleep 40; exit 0;; esac";
+        let (done, took) = stored(script, Duration::from_millis(500));
+        let err = done.unwrap_err();
+        assert_eq!(err.outcome, Outcome::Staged);
+        assert!(err.to_string().contains("was killed"), "{err}");
+        assert!(took < Duration::from_secs(30), "{took:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_child_that_keeps_stderr_open_does_not_block_a_finished_deploy() {
+        let script = "case $2 in import) cat > /dev/null;; deploy) sleep 40 & exit 0;; esac";
+        let (done, took) = stored(script, LONG);
+        assert!(done.is_ok(), "{done:?}");
+        assert!(took < Duration::from_secs(30), "{took:?}");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_failed_deploy_says_why_but_never_the_value() {
+        let script = "case $2 in import) cat > /dev/null;; deploy) \
+             printf '\\033[31mbad FlyV1 fm2_canary,fm2_second\\n or fm2_second\\033[0m\\nError: unhealthy\\n' >&2; \
+             exit 1;; esac";
+        let err = stored(script, LONG).0.unwrap_err();
+        assert_eq!(err.outcome, Outcome::Staged);
+        let text = err.to_string();
+        assert!(
+            text.contains("(exit status: 1): bad [redacted] or [redacted] Error: unhealthy;"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn the_quoted_stderr_is_its_short_end() {
+        let said = one_line(&format!("{}\nError: x", "noise ".repeat(200)), &["", "ab"]);
+        assert_eq!(said.chars().count(), SAID + 1);
+        assert!(said.starts_with('…') && said.ends_with("noise Error: x"));
     }
 }

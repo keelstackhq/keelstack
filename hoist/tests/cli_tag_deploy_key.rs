@@ -975,3 +975,32 @@ fn an_unanswered_seal_keeps_the_new_deploy_key() {
         assert!(out.stdout.contains("hoist apply"), "{}", out.stdout);
     }
 }
+
+#[test]
+fn an_unanswered_key_post_says_a_write_key_may_exist() {
+    for status in [500, 0] {
+        let (_sk, key) = keypair();
+        let api = Routes::fresh(&key).set(POST_KEY, status, "{}").start();
+        let dir = repo(TOML);
+        let out = run(&api, dir.path(), &["apply", "--yes", "--area", "github"], 1);
+        assert!(out.stdout.contains("may exist"), "{}", out.stdout);
+        assert!(
+            out.stdout.contains("`hoist: release tags`"),
+            "{}",
+            out.stdout
+        );
+        assert!(!writes(&api).contains(&PUT_SECRET.to_string()));
+    }
+}
+
+#[test]
+fn a_refused_seal_whose_key_is_already_gone_counts_as_undone() {
+    let (_sk, key) = keypair();
+    let api = Routes::fresh(&key)
+        .set(PUT_SECRET, 403, r#"{"message":"boom"}"#)
+        .set("DELETE /repos/acme/x/keys/77", 404, "{}")
+        .start();
+    let dir = repo(TOML);
+    let out = run(&api, dir.path(), &["apply", "--yes", "--area", "github"], 1);
+    assert!(out.stdout.contains("was deleted again"), "{}", out.stdout);
+}

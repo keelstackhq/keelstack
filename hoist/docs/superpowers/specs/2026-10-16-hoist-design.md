@@ -843,7 +843,9 @@ value, the new credential and the old ones stay, and the message (here also the 
 `partial:CLOUDFLARE_API_TOKEN`) names the new id, where it is or may be stored, and the rerun: `hoist secrets
 rotate`, which mints a fresh token and, once that is stored everywhere, revokes the kept one and the older
 ones. A tag deploy key kept this way is named by id: `hoist apply` re-keys if the secret is missing; with an
-older key of the same title the message says which key to delete by hand.
+older key of the same title the message says which key to delete by hand. An ambiguous `POST` of that key
+says a write key of that title may exist. `apply` tries to revoke every replaced deploy token and names
+each one that failed.
 
 ### 8.4 Drift check in CI
 
@@ -2189,12 +2191,21 @@ breaks the legacy name, any other name then reports the parse error, exit 3) fol
   preflight (unresolvable: exit 3, "set provider_ref to the Fly token id"); `fly tokens create deploy -a APP --expiry <hours>h` (value read from stdout, never argv),
   test `GET /apps/APP` with it, `fly tokens revoke OLD_ID`. Preflight errors (no token, no
   `provider_ref`, a storage hoist cannot write such as `sops` or `worker-secret`, another
-  provider) exit 3 before any write; after the first write failures are items with exit 1 (a
+  provider) exit 3 before any write. Right after the create, before the test and any storage write,
+  the new id is appended to `rotation.pending_ref` (and a name `provider_ref` pinned, below), so a
+  killed rotation leaves no live token that `system.toml` does not name; if that write fails, the new
+  token is revoked and the rotation stops, exit 1, nothing stored. The stamp takes the new id out
+  again; when the new token is revoked after a failure the file goes back to its earlier bytes, and
+  when that revoke fails the id stays recorded. An unknown id is not recorded. A create that fails
+  but may have made a token says so: a Cloudflare id without a value is revoked, or, if that fails,
+  is human step `revoke-token:ID`; after a failed or empty `fly tokens create` the token list is read
+  again and each new id is that human step (never revoked by hoist), else the message says one may
+  exist. After the first write failures are items with exit 1 (a
   failed test, or a first write that is definitely refused (§8.3; also a `fly` that does not start),
   revokes the new credential; a partial set, an ambiguous write (§8.3; also any failure of a started
   `fly secrets import`) or a failed `fly secrets deploy` (the value is stored, the machines may still
   run the old one) keeps both, adds human step `partial:ID` naming the new token id and the storages
-  where it is, may be and is not stored, and records the new id in `rotation.pending_ref` (space-separated ids,
+  where it is, may be and is not stored, and leaves the new id in `rotation.pending_ref` (space-separated ids,
   appended to any already there; never a value); a `provider_ref` that is a name is then set to
 `token id OLD_ID` in the same write, since the new token reuses the old one's name). Cloudflare
 lookup skips every id in `pending_ref`; an id match wins, else exactly one name match must
@@ -2211,7 +2222,8 @@ remain (several: exit 3, "set it to the old token's id", `hoist system stamp …
   last. A failed stamp is item `system/stamp/ID` (exit 1)
   with human step `stamp:ID` (`hoist system stamp ID --created … --expires … --ref NEW_ID`);
 then the pending ids are not revoked (item `pending`, "kept ID"): `pending_ref` still names them,
-so the next rotation revokes them; the old token, replaced everywhere, is still revoked.
+so the next rotation revokes them (it also still names the new id, which is ignored once the `stamp:ID` step
+has put it in `provider_ref`); the old token, replaced everywhere, is still revoked.
 
 `hoist system stamp ID --created DAY [--expires DAY|never] [--by WHO] [--via TEXT] [--ref REF]`
 records a rotation done by hand: it sets those keys of that credential only (other bytes kept;
@@ -2225,6 +2237,11 @@ with nothing written.
 `fly machine list -a APP --json` is then empty, the staged secret is what the first deploy takes: the
 write counts as done. Machines that `fly secrets deploy` does not manage (`fly machine run`) still run the
 old value, so they make it a failure: update or remove them, then rotate again.
+
+`fly secrets import` and `fly secrets deploy` get 10 minutes each (here and in §6.2). At the deadline
+`fly` is killed: a killed import may have stored the value (ambiguous), after a killed deploy it is
+stored but maybe not live. The message of a failed deploy ends with the last 300 characters of its
+stderr on one line, with the secret values passed in and `FLY_API_TOKEN` replaced by `[redacted]`.
 
 ## 18. Fleet rollout (`cells.toml`, `hoist fleet`)
 

@@ -221,18 +221,7 @@ impl R2Run<'_> {
 
     fn deliver(&self, d: &Desired, creds: &[(&'static str, Secret)]) -> Result<(), StoreError> {
         match self.sink.as_ref().expect("checked before the mint") {
-            Sink::Emit => {
-                let mut out = std::io::stdout().lock();
-                // Once a line went out, the reader may have stored it.
-                let failed = |e: std::io::Error, sent: bool| {
-                    let why = HoistError::Io(format!("cannot write to stdout: {e}"));
-                    StoreError::one(why, sent, "what reads stdout")
-                };
-                for (n, (name, value)) in creds.iter().enumerate() {
-                    writeln!(out, "{name}={}", value.expose()).map_err(|e| failed(e, n > 0))?;
-                }
-                out.flush().map_err(|e| failed(e, true))
-            }
+            Sink::Emit => emit(&mut std::io::stdout().lock(), creds),
             Sink::Fly(app) => {
                 let pairs: Vec<(&str, &Secret)> = creds.iter().map(|(n, v)| (*n, v)).collect();
                 store_secrets(app, &self.dir, &pairs)
@@ -254,5 +243,58 @@ impl R2Run<'_> {
                 Ok(())
             }
         }
+    }
+}
+
+/// The credential lines to `out`. Once a line went out, the reader may have stored it.
+fn emit(out: &mut impl Write, creds: &[(&'static str, Secret)]) -> Result<(), StoreError> {
+    let failed = |e: std::io::Error, sent: bool| {
+        let why = HoistError::Io(format!("cannot write to stdout: {e}"));
+        StoreError::one(why, sent, "what reads stdout")
+    };
+    for (n, (name, value)) in creds.iter().enumerate() {
+        writeln!(out, "{name}={}", value.expose()).map_err(|e| failed(e, n > 0))?;
+    }
+    out.flush().map_err(|e| failed(e, true))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A pipe whose reader leaves after `lines` lines.
+    struct Leaves {
+        lines: usize,
+        got: Vec<u8>,
+    }
+
+    impl Write for Leaves {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            if self.got.iter().filter(|b| **b == b'\n').count() >= self.lines {
+                return Err(std::io::ErrorKind::BrokenPipe.into());
+            }
+            self.got.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn emitted_lines_that_went_out_may_be_stored() {
+        let creds = [
+            ("A", Secret::from("canary-a".to_string())),
+            ("B", Secret::from("canary-b".to_string())),
+        ];
+        let to = |lines| {
+            let got = Vec::new();
+            emit(&mut Leaves { lines, got }, &creds)
+        };
+        assert!(to(2).is_ok());
+        let partial = to(1).unwrap_err();
+        assert!(partial.may_be_stored());
+        assert!(!partial.to_string().contains("canary"));
+        assert!(!to(0).unwrap_err().may_be_stored(), "nothing went out");
     }
 }

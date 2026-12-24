@@ -610,3 +610,54 @@ fn grant_refuses_a_free_private_consumer_whatever_the_plan_case() {
     assert_eq!(code, 3, "{err}");
     assert!(err.contains("D-032"), "{err}");
 }
+
+/// Needs age-keygen only: grant stops at the write, before sops runs (a stub is on PATH).
+#[test]
+fn an_unanswered_key_write_keeps_the_public_key_and_names_the_rerun() {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    if resolve(OsStr::new("age-keygen"), Some(&path)).is_none() {
+        assert!(!common::in_ci_workflow(), "CI must install age-keygen");
+        eprintln!("skipped: age-keygen is not on PATH (spec §15.9.1)");
+        return;
+    }
+    let (dir, keys) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let owner = identity(keys.path(), "owner.txt");
+    common::stub(keys.path(), "sops", "exit 1");
+    let access = format!(
+        "version = 1\n\n[[recipient]]\nname = \"owner-2026\"\nkind = \"human\"\nage = \"{}\"\nexpires = \"2027-10-27\"\n\n[[rule]]\npath = \"prod/**\"\nrecipients = [\"owner-2026\"]\n",
+        owner.1
+    );
+    std::fs::write(dir.path().join("access.toml"), &access).unwrap();
+    let repo = Repo { dir, keys, owner };
+    let (_, key) = env_key();
+    let api = FakeApi::start(&[
+        (REPO_GET, 200, r#"{"private":false}"#, &[]),
+        (ENV, 200, LIMITED, &[]),
+        (POLICIES, 200, MAIN, &[]),
+        (HELD, 200, "{}", &[]),
+        (KEY, 200, &key, &[]),
+        (PUT, 500, "{}", &[]),
+    ]);
+    let path = format!("{}:{}", repo.keys.path().display(), path.to_string_lossy());
+    let extra = [("PATH", path.as_str()), ("HOIST_MAX_SLEEP_MS", "0")];
+    let args = [
+        "acme/site",
+        "--env",
+        "prod",
+        "--name",
+        "web",
+        "--replace",
+        "--allow-unknown-plan",
+    ];
+    let (code, _, err) = grant(&repo, &api, &args, &extra);
+    assert_eq!(code, 3, "{err}");
+    let rerun = format!(
+        "hoist -C '{}' secrets grant acme/site --env prod --name web --allow-unknown-plan --replace",
+        repo.dir.path().display()
+    );
+    assert!(err.contains(&rerun), "{err}");
+    assert!(err.contains("public key age1"), "{err}");
+    assert!(!err.contains("AGE-SECRET-KEY"), "{err}");
+    let after = std::fs::read_to_string(repo.dir.path().join("access.toml")).unwrap();
+    assert_eq!(after, access);
+}

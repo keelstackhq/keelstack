@@ -6,7 +6,7 @@
 
 use super::check::{item, read_regular, walk};
 use super::grant::{regrant_step, store_key};
-use super::sync::{commit_hint, owner_only, owner_opens, replace, report, sync_after_write};
+use super::sync::{commit_hint, owner_only, owner_opens, replace, report, sh, sync_after_write};
 use crate::auth::github_token;
 use crate::error::HoistError;
 use crate::http::{Http, Service};
@@ -155,7 +155,9 @@ pub fn secrets_rotate_key(
     };
     let updated = remove_recipient(&add_ci_recipient(&text, now, &new)?, now, old)?;
     let http = Http::new(Service::Github, github_token()?).verbose(verbose);
-    let (secret, held) = store_key(&http, repo, env, key.as_ref(), true)?;
+    let at = sh(&dir.display().to_string());
+    let rerun = format!("hoist -C {at} secrets rotate-key {old}");
+    let (secret, held) = store_key(&http, repo, env, key.as_ref(), true, &rerun)?;
     // The other secrets repos must take a key this run sealed over theirs.
     let regrant = (key.is_some() && held).then(|| regrant_step(&name, repo, env, &new_key));
     let mut items = vec![secret];
