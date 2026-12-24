@@ -28,7 +28,7 @@ globset = "=0.4.22"
 indexmap = "=2.15.0"
 insta = "=1.49.0"
 jsonc-parser = "=0.34.2"
-minijinja = "=2.24.0"
+minijinja = "=3.1.0"
 opendal = { version = "=0.60.0", default-features = false }
 predicates = "=3.1.4"
 rand = "=0.10.5"

@@ -6,6 +6,7 @@ use std::io;
 use std::path::Path;
 
 use indexmap::IndexMap;
+use minijinja::value::Serde;
 
 use crate::error::SpliceError;
 use crate::fsio::{self, sha256_hex};
@@ -498,9 +499,9 @@ fn template_context(
     for (k, v) in vars {
         ctx.insert(k, minijinja::Value::from(v.as_str()));
     }
-    ctx.insert("pieces", minijinja::Value::from_serialize(pieces));
+    ctx.insert("pieces", minijinja::Value::from(Serde(pieces)));
     ctx.insert("template", template.clone());
-    minijinja::Value::from_serialize(&ctx)
+    minijinja::Value::from(Serde(&ctx))
 }
 
 /// The variables of one instance, as for its files: template vars, instance vars, `name`,
@@ -516,13 +517,13 @@ fn instance_context(
         ctx.insert(k, minijinja::Value::from(v.as_str()));
     }
     ctx.insert("name", minijinja::Value::from(inst.name.as_str()));
-    ctx.insert("pieces", minijinja::Value::from_serialize(pieces));
+    ctx.insert("pieces", minijinja::Value::from(Serde(pieces)));
     ctx.insert(
         "piece",
         minijinja::context! { id => inst.id.as_str(), name => inst.name.as_str() },
     );
     ctx.insert("template", template.clone());
-    minijinja::Value::from_serialize(&ctx)
+    minijinja::Value::from(Serde(&ctx))
 }
 
 #[cfg(test)]
