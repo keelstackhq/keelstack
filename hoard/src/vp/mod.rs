@@ -518,4 +518,22 @@ mod tests {
         assert!(crate::config::valid_segment(&local));
         assert_ne!(local, default_run_key(|_| None));
     }
+
+    #[test]
+    fn a_pointer_names_an_archive_of_its_own_scope_only() {
+        let pfx = "cache/vp2/v1/o_r/main/linux-x64/";
+        let own = format!("{pfx}123-1-abcdef01");
+        assert_eq!(pointed_key(pfx, format!("{own}\n").as_bytes()), Some(own));
+        for other in [
+            "cache/vp2/v1/o_r/pr/linux-x64/123-1-abcdef01".to_string(),
+            "cache/vp/v1/linux-x64/123-1-abcdef01".to_string(),
+            format!("{pfx}../../pr/linux-x64/123-1-abcdef01"),
+            format!("{pfx}nested/123"),
+            format!("{pfx}{POINTER}"),
+            pfx.to_string(),
+            String::new(),
+        ] {
+            assert_eq!(pointed_key(pfx, other.as_bytes()), None, "{other}");
+        }
+    }
 }
