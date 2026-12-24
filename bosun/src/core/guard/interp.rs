@@ -3,8 +3,8 @@
 //! into statements and words, and each `gh`/`git` word is judged like a shell command.
 
 use super::{
-    BranchAt, MAX_DEPTH, MERGE_FIX, RUNNERS, SEP, Sinks, Target, WRAPPERS, base, check, gh_rule,
-    git_rule, heredoc_at, http_rule, literal_path, nested, shell_words, shell_words_seps,
+    BranchAt, MAX_DEPTH, MERGE_FIX, RUNNERS, SEP, Sinks, Target, WRAPPERS, api, base, check,
+    gh_rule, git_rule, heredoc_at, http_rule, literal_path, nested, shell_words, shell_words_seps,
     split_heredocs, strip_comments, unwrap_runners,
 };
 use regex::Regex;
@@ -859,15 +859,17 @@ fn words(statement: &str) -> Vec<String> {
 /// Merge-lock over code: each `gh` or `git` word with the rest of its statement, and the
 /// GitHub API rules of `curl` on each statement.
 pub(super) fn code_rule(code: &str, target: &Target) -> Option<&'static str> {
+    let calls = api::code_calls(code);
     for st in statements(code) {
-        if let Some(why) = http_rule(&st) {
+        if let Some(why) = http_rule(&st).or_else(|| api::code_http(&st).filter(|_| calls)) {
             return Some(why);
         }
         let w = words(&st);
         for (i, word) in w.iter().enumerate() {
             let rest: Vec<&str> = w[i + 1..].iter().map(String::as_str).collect();
             let why = match base(word) {
-                "gh" => gh_rule(&rest, &st),
+                "gh" => gh_rule(&rest, &st)
+                    .or_else(|| api::code_gh(&rest, target.default_branch).filter(|_| calls)),
                 "git" => git_rule(&rest, target),
                 _ => None,
             };

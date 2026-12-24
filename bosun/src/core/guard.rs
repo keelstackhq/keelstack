@@ -11,6 +11,7 @@ use crate::core::glob;
 use crate::core::lease::{Conflict, Lease};
 use crate::core::meta::OPEN;
 
+mod api;
 mod interp;
 mod literals;
 mod prose;
@@ -209,6 +210,9 @@ pub fn tool_rules(
         // read-only tools are skipped; a tool not listed is judged below (fails closed).
         if READ_ONLY_GITHUB.contains(&name) {
             return None;
+        }
+        if let Some(why) = api::mcp_rule(name, input, default_branch) {
+            return Some(format!("`{tool}` is refused ({why})"));
         }
         // A label tool is judged on its whole input; any other tool only on its label fields,
         // so a PR or issue body that names a state label in prose is not a label edit.
@@ -1064,6 +1068,11 @@ fn check_in(
     texts
         .iter()
         .find_map(|t| check_segments(t, branch_at, default_branch, depth, sinks))
+        .or_else(|| {
+            // Only text a shell runs: a quoted `( )` group that mentions an API call is data.
+            let mut run = texts.iter().filter(|_| globs);
+            run.find_map(|t| api::shell_rule(t, default_branch))
+        })
 }
 
 /// The commands of one text of [`check_in`] (its nested groups are judged there): interpreter
@@ -3683,11 +3692,14 @@ fn strip_data_heredocs(command: &str, depth: usize) -> (String, String, Vec<Stri
 }
 
 fn http_rule(segment: &str) -> Option<&'static str> {
-    if GRAPHQL_WRITES.iter().any(|m| segment.contains(m)) {
+    let clean = api::norm(segment);
+    let has = |w: &str| segment.contains(w) || clean.contains(w);
+    if GRAPHQL_WRITES.iter().any(|m| has(m)) {
         return Some("GraphQL merge or ref mutation");
     }
-    let github = segment.contains("api.github.com") || segment.contains("/repos/");
-    (github && HTTP_WRITES.iter().any(|w| segment.contains(w)))
+    let low = clean.to_ascii_lowercase();
+    let github = low.contains("api.github.com") || low.contains("/repos/");
+    (github && HTTP_WRITES.iter().any(|w| has(w) || low.contains(w)))
         .then_some("GitHub API merge, ref, release or auto-merge write")
 }
 
@@ -3741,12 +3753,10 @@ fn gh_rule(args: &[&str], segment: &str) -> Option<&'static str> {
 
 /// `gh api ARGS`: the args after `api`.
 fn api_rule(rest: &[&str], segment: &str) -> Option<&'static str> {
-    // Quotes and backslashes do not hide a path word (`pulls/1/'merge'`).
-    let clean: Vec<String> = rest
-        .iter()
-        .map(|a| a.replace(['\'', '"', '\\'], ""))
-        .collect();
-    if GRAPHQL_WRITES.iter().any(|m| segment.contains(m)) {
+    // Quotes, backslashes and percent-encoding do not hide a path word (`pulls/1/'merge'`).
+    let clean: Vec<String> = rest.iter().map(|a| api::norm(a)).collect();
+    let text = api::norm(segment);
+    if (GRAPHQL_WRITES.iter()).any(|m| segment.contains(m) || text.contains(m)) {
         Some("GraphQL merge or ref mutation")
     } else if graphql_hidden(rest) {
         Some("a GraphQL query the guard cannot see")

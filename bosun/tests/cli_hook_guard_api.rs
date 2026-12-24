@@ -1,0 +1,428 @@
+//! The merge-lock over the GitHub API: spelling (T1), API twins (T2), MCP twins (T3) and
+//! approving reviews (T4). Every refused list has an allowed control list.
+use bosun::core::guard::tool_rules;
+use serde_json::{Value, json};
+
+fn judge(tool: &str, input: Value) -> Option<String> {
+    tool_rules(tool, &input, &|_| Some("feature".into()), "main", "")
+}
+
+fn deny(cmds: &[&str]) {
+    let open: Vec<&&str> = cmds
+        .iter()
+        .filter(|c| judge("Bash", json!({ "command": c })).is_none())
+        .collect();
+    assert!(open.is_empty(), "allowed: {open:#?}");
+}
+
+fn allow(cmds: &[&str]) {
+    for c in cmds {
+        if let Some(w) = judge("Bash", json!({ "command": c })) {
+            panic!("denied: {c}: {w}");
+        }
+    }
+}
+
+#[test]
+fn split_quotes_do_not_hide_a_merge() {
+    deny(&[
+        r#"curl -X PUT https://api.github.com/repos/o/r/pulls/5/mer""ge"#,
+        r"curl -X PUT https://api.github.com/repos/o/r/pulls/5/mer\ge",
+        r#"wget --method=PUT https://api.github.com/repos/o/r/pulls/5/mer''ge"#,
+        r#"gh api -X PUT repos/o/r/pulls/5/mer""ge"#,
+        "gh api \\\n  -X PUT \\\n  repos/o/r/pulls/5/merge",
+        "curl -X PUT \\\n  https://api.github.com/repos/o/r/pulls/5/merge",
+    ]);
+}
+
+#[test]
+fn percent_encoding_does_not_hide_a_merge() {
+    deny(&[
+        "gh api -X PUT repos/o/r/pulls/5/%6derge",
+        "gh api -X PUT repos/o/r/pulls/5/%256derge",
+        "gh api -X PUT repos/o/r/pulls/5%2Fmerge",
+        "curl -X PUT https://api.github.com/repos/o/r/pulls/5/%6Derge",
+        "curl -X POST https://api.github.com/repos/o/r/git/re%66s -d '{}'",
+        "gh api -X PUT repos/o/r/pulls/5/MERGE",
+        "gh api -X POST repos/o/r/git/x/../refs -f ref=refs/heads/x",
+    ]);
+}
+
+#[test]
+fn a_write_to_a_path_the_shell_builds_is_refused() {
+    deny(&[
+        "P=pulls/5/merge; gh api -X PUT repos/o/r/$P",
+        "gh api -X PUT \"repos/o/r/$P\"",
+        "gh api repos/o/r/$P -f merge_method=squash",
+        "gh api -X PUT repos/o/r/pulls/5/`echo merge`",
+        "gh api -X PUT repos/o/r/pulls/5/$(echo merge)",
+        r"gh api -X PUT $'repos/o/r/pulls/5/\x6derge'",
+        "gh api -X \"$M\" repos/o/r/$P",
+        "gh api --input b.json \"$P\"",
+        "gh api -X POST repos/o/r/{dis,}patches",
+        "curl -X PUT https://api.github.com/repos/o/r/$P",
+        "curl -d @b.json \"https://api.github.com/repos/o/r/$P\"",
+        "U=https://api.github.com/repos/o/r/pulls/5/merge; curl -X PUT $U",
+    ]);
+}
+
+#[test]
+fn joined_graphql_strings_are_seen() {
+    deny(&[
+        r#"gh api graphql -f query="mutation{merge""PullRequest(input:{pullRequestId:1}){clientMutationId}}""#,
+        r#"gh api graphql -f query='mutation{merge''PullRequest(input:{}){clientMutationId}}'"#,
+        r#"curl https://api.github.com/graphql -d '{"query":"mutation{merge''PullRequest(input:{}){clientMutationId}}"}'"#,
+        r#"curl https://api.github.com/graphql -d '{"query":"mutation{\u006dergePullRequest(input:{}){clientMutationId}}"}'"#,
+        "curl https://api.github.com/graphql -d @q.json",
+    ]);
+}
+
+#[test]
+fn api_reads_and_plain_writes_pass() {
+    allow(&[
+        "gh api repos/o/r/pulls/$N",
+        "gh api \"repos/$R/pulls/$N\" --jq .title",
+        "gh api -X GET repos/o/r/pulls/$N",
+        "gh api -X GET search/issues -f q=\"$Q\"",
+        "gh api repos/{owner}/{repo}/pulls",
+        "gh api --paginate 'repos/o/r/pulls?state=open&per_page=100' --jq '.[] | .number'",
+        "curl -s https://api.github.com/repos/o/r/pulls/$N",
+        "curl -s -H \"Authorization: Bearer $T\" https://api.github.com/repos/o/r/pulls",
+        "gh api repos/o/r/issues/5/comments -f body=\"$BODY\"",
+        "gh api -X POST repos/{owner}/{repo}/issues/5/comments -f body='costs $5 `now`'",
+        "gh api -X POST repos/o/r/issues/5/comments -f body='a; b & c | d'",
+        "gh api -X POST repos/o/r/issues/5/comments --input body.json",
+        "curl -X POST https://api.github.com/repos/o/r/issues/5/comments -d \"{\\\"body\\\":\\\"$B\\\"}\"",
+        "gh api -X POST repos/o/r/pulls -f title=t -f head=claude/x -f base=main -F body=@b.md",
+        "gh api -X POST repos/o/r/pulls/5/comments/7/replies -f body=\"$B\"",
+        "gh api -X POST repos/o/r/pulls/5/ccr/review_threads/7/resolve",
+        "gh api -X POST repos/o/r/actions/runs/9/rerun-failed-jobs",
+        "gh api -X PATCH repos/o/r/pulls/5 -f title=\"$T\"",
+        "gh api -X POST repos/o/environments/issues/5/comments -f body=x",
+        "gh api graphql -f query='query($o:String!){repository(owner:$o,name:\"r\"){id}}' -f o=x",
+        "gh api graphql -f query='mutation($i:ID!,$b:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$i,body:$b}){clientMutationId}}' -f i=x -f b=\"$B\"",
+        "gh api graphql -f query='mutation{resolveReviewThread(input:{threadId:\"x\"}){clientMutationId}}'",
+        "curl https://api.github.com/graphql -d '{\"query\":\"query($o:String!){repository(owner:$o,name:\\\"r\\\"){id}}\"}'",
+        "curl -X POST \"$HOOK\" -d '{\"text\":\"done\"}'",
+        "curl -X POST https://example.com/v1/dispatches -d '{}'",
+        "curl -fsSL https://example.com/x -o x",
+    ]);
+}
+
+#[test]
+fn api_twins_of_owner_steps_are_refused() {
+    deny(&[
+        "gh api -X POST repos/o/r/dispatches -f event_type=x",
+        "gh api repos/o/r/dispatches -f event_type=x",
+        "gh api repos/o/r/actions/workflows/release.yml/dispatches -f ref=main",
+        "gh api -X POST repos/o/r/actions/workflows/release.yml/%64ispatches",
+        "gh api --method POST repos/o/r/actions/runs/9/pending_deployments --input a.json",
+        "gh api -X PUT repos/o/r/actions/secrets/TOKEN -f encrypted_value=x",
+        "gh api -X DELETE repos/o/r/actions/secrets/TOKEN",
+        "gh api -X POST repos/o/r/actions/variables -f name=X -f value=1",
+        "gh api -X PATCH orgs/o/actions/variables/X -f value=1",
+        "gh api -X PUT repos/o/r/rulesets/1 -f enforcement=disabled",
+        "gh api -X DELETE repos/o/r/branches/main/protection",
+        "gh api -X PUT repos/o/r/environments/release",
+        "gh api -XDELETE /repos/o/r/environments/release",
+        "gh api -iX DELETE https://api.github.com/repositories/12/environments/release",
+        "curl -X POST https://api.github.com/repos/o/r/dispatches -d '{}'",
+        "curl -sd '{}' https://api.github.com/repos/o/r/dispatches",
+        "curl --json '{}' https://api.github.com/repos/o/r/dispatches",
+        "curl -sXDELETE https://api.github.com/repos/o/r/environments/release",
+        "curl --request=DELETE https://api.github.com/repos/o/r/rulesets/1",
+        "curl -T x https://api.github.com/repos/o/r/actions/secrets/T",
+        "wget --post-data='{}' https://api.github.com/repos/o/r/dispatches",
+        "wget --method DELETE https://api.github.com/repos/o/r/rulesets/1",
+        "http POST api.github.com/repos/o/r/dispatches event_type=x",
+        "xh api.github.com/repos/o/r/dispatches event_type=x",
+        "timeout 5 gh api -X POST repos/o/r/dispatches",
+        "cd /tmp && GH_REPO=o/r gh api -X POST repos/o/r/dispatches",
+        "X=$(gh api -X POST repos/o/r/dispatches)",
+        "bash -c 'gh api -X POST repos/o/r/dispatches'",
+        "(gh api -X POST repos/o/r/dispatches)",
+        "f() { gh api -X POST repos/o/r/dispatches; }; f",
+        "gh api 2>&1 -X POST repos/o/r/dispatches",
+        "gh api repos/o/r/dispatches -f a='x; y' -f b=z",
+        "gh api 2>&- -X POST repos/o/r/dispatches",
+        "gh api -X GET -H 'X-HTTP-Method-Override: POST' repos/o/r/dispatches",
+        "curl -H 'x-http-method-override: PUT' https://api.github.com/repos/o/r/environments/x",
+        "curl --raw -X POST https://api.github.com/repos/o/r/dispatches",
+        "http --form DELETE api.github.com/repos/o/r/rulesets/1",
+        "echo '{}' | http api.github.com/repos/o/r/dispatches",
+        "node -e 'fetch(\"https://api.github.com/repos/o/r/dispatches\", {method: \"POST\"})'",
+        "find . -maxdepth 0 -exec gh api -X POST repos/o/r/dispatches \\;",
+        "gh api graphql -f query='mutation{approveDeployments(input:{}){clientMutationId}}'",
+        "gh api graphql -f query='mutation{deleteBranchProtectionRule(input:{}){clientMutationId}}'",
+        "gh api graphql -f query='mutation{createCommitOnBranch(input:{}){clientMutationId}}'",
+        "python3 -c 'import subprocess; subprocess.run([\"gh\",\"api\",\"-X\",\"POST\",\"repos/o/r/dispatches\"])'",
+        "python3 -c 'import requests; requests.post(\"https://api.github.com/repos/o/r/dispatches\", json={})'",
+    ]);
+    allow(&[
+        "gh api repos/o/r/actions/secrets",
+        "gh api repos/o/r/actions/variables --jq .total_count",
+        "gh api repos/o/r/rulesets",
+        "gh api repos/o/r/branches/main/protection",
+        "gh api repos/o/r/environments/release/deployment-branch-policies",
+        "gh api repos/o/r/actions/runs/$ID/pending_deployments",
+        "curl -s https://api.github.com/repos/o/r/rulesets",
+        "curl -sG https://api.github.com/repos/o/r/environments -d per_page=100",
+        "curl -X GET https://api.github.com/repos/o/r/environments",
+        "wget -qO- https://api.github.com/repos/o/r/environments",
+        "http GET api.github.com/repos/o/r/environments per_page==5",
+        "python3 -c 'import requests; requests.get(\"https://api.github.com/repos/o/r/rulesets\")'",
+    ]);
+}
+
+#[test]
+fn contents_writes_need_a_literal_other_branch() {
+    deny(&[
+        "gh api -X PUT repos/o/r/contents/a.md -f message=m -f content=x",
+        "gh api -X PUT repos/o/r/contents/a.md -f message=m -f branch=main",
+        "gh api -X PUT repos/o/r/contents/a.md -f branch=refs/heads/main",
+        "gh api -X PUT repos/o/r/contents/a.md -f branch=\"$B\"",
+        "gh api -X PUT repos/o/r/contents/a.md -f branch=claude/x -f branch=main",
+        "gh api -X PUT repos/o/r/contents/a.md -f branch=claude/x -f \"$F\"",
+        "gh api -X PUT repos/o/r/contents/a.md -F branch=@b.txt",
+        "gh api -X PUT repos/o/r/contents/a.md -F 'branch={branch}'",
+        "gh api -X PUT repos/o/r/contents/a.md -f branch=",
+        "gh api -X PUT repos/o/r/contents/a.md --input b.json",
+        "gh api -X DELETE repos/o/r/contents/a.md -f message=m -f sha=x",
+        "gh api -X PUT repos/o/r/%63ontents/a.md -f message=m",
+        "curl -X PUT https://api.github.com/repos/o/r/contents/a.md -d '{\"message\":\"m\"}'",
+        "curl -X PUT https://api.github.com/repos/o/r/contents/a.md -d '{\"branch\":\"main\"}'",
+        "curl -X PUT https://api.github.com/repos/o/r/contents/a.md -d @b.json",
+        "curl -X PUT https://api.github.com/repos/o/r/contents/a.md -d \"{\\\"branch\\\":\\\"$B\\\"}\"",
+    ]);
+    allow(&[
+        "gh api repos/o/r/contents/a.md",
+        "gh api 'repos/o/r/contents/a.md?ref=main' --jq .content",
+        "gh api -X PUT repos/o/r/contents/a.md -f message=\"$M\" -f content=\"$C\" -f branch=claude/x",
+        "gh api -X PUT 'repos/o/r/contents/app/[id]/page.tsx' -f content=x -f branch=claude/x",
+        "gh api -X PUT repos/o/r/contents/docs/environments/a.md -f content=x -f branch=claude/x",
+        "curl -X PUT https://api.github.com/repos/o/r/contents/a.md -d '{\"message\":\"costs $5\",\"branch\":\"claude/x\"}'",
+        "http PUT api.github.com/repos/o/r/contents/a.md branch=claude/x message=m",
+    ]);
+}
+
+#[test]
+fn mcp_twins_are_refused() {
+    let gh = |n: &str, v: Value| judge(&format!("mcp__github__{n}"), v);
+    let refused = [
+        ("create_release", json!({"tag_name": "v1"})),
+        ("update_release", json!({"release_id": 1})),
+        ("delete_release", json!({"release_id": 1})),
+        ("run_workflow", json!({"workflow_id": "ci.yml", "ref": "x"})),
+        (
+            "actions_run_trigger",
+            json!({"method": "run_workflow", "workflow_id": "release.yml", "ref": "main"}),
+        ),
+        // The signer from another branch runs that branch's copy of the file.
+        (
+            "actions_run_trigger",
+            json!({"method": "run_workflow", "workflow_id": "signer.yml", "ref": "claude/x"}),
+        ),
+        ("actions_run_trigger", json!({"method": "Run_Workflow"})),
+        ("actions_run_trigger", json!({})),
+        ("push_files", json!({"files": []})),
+        ("push_files", json!({"branch": "main"})),
+        ("push_files", json!({"branch": "refs/heads/main"})),
+        ("create_or_update_file", json!({"path": "a"})),
+        (
+            "create_or_update_file",
+            json!({"path": "a", "branch": " main "}),
+        ),
+        ("create_or_update_file", json!({"path": "a", "branch": ""})),
+        ("delete_file", json!({"path": "a", "branch": "main"})),
+        ("delete_file", json!({"path": "a", "branch": 1})),
+    ];
+    for (n, v) in refused {
+        assert!(gh(n, v.clone()).is_some(), "allowed: {n} {v}");
+    }
+    let allowed = [
+        ("list_releases", json!({})),
+        ("get_latest_release", json!({})),
+        (
+            "actions_run_trigger",
+            json!({"method": "rerun_failed_jobs", "run_id": 1}),
+        ),
+        (
+            "actions_run_trigger",
+            json!({"method": "cancel_workflow_run", "run_id": 1}),
+        ),
+        // `bosun approve --via-signer` returns this call in `next` (spec §8).
+        (
+            "actions_run_trigger",
+            json!({"method": "run_workflow", "owner": "o", "repo": "r", "workflow_id": "signer.yml",
+                "ref": "main", "inputs": {"pr": "5", "head": "a", "requester": "s"}}),
+        ),
+        ("push_files", json!({"branch": "claude/x", "files": []})),
+        ("create_or_update_file", json!({"branch": "claude/x"})),
+        ("delete_file", json!({"branch": "refs/heads/claude/x"})),
+        ("create_pull_request", json!({"base": "main", "head": "x"})),
+        ("add_issue_comment", json!({"body": "run_workflow main"})),
+    ];
+    for (n, v) in allowed {
+        assert_eq!(gh(n, v.clone()), None, "{n} {v}");
+    }
+}
+
+#[test]
+fn approving_reviews_are_refused() {
+    deny(&[
+        "gh pr review 5 --approve",
+        "gh pr review --approve=true 5",
+        "gh pr review 5 -a",
+        "gh pr review 5 -ab lgtm",
+        "gh pr review 5 \"--app\"rove",
+        "gh -R o/r pr review 5 -a",
+        "gh pr -R o/r review 5 -a",
+        "gh pr review 5 -b 'a; b' -a",
+        "gh pr review 5 $FLAG",
+        "gh api repos/o/r/pulls/5/reviews -f event=APPROVE",
+        "gh api repos/o/r/pulls/5/reviews -f event=approve",
+        "gh api repos/o/r/pulls/5/reviews -f event=APP\"\"ROVE",
+        "gh api repos/o/r/pulls/5/reviews -f event=\"$E\"",
+        "gh api repos/o/r/pulls/5/reviews -f \"$K=APPROVE\"",
+        "gh api repos/o/r/pulls/5/reviews -F event=@e",
+        "gh api repos/o/r/pulls/5/reviews --input r.json",
+        "gh api -X POST 'repos/o/r/pulls/5/reviews?event=APPROVE'",
+        "gh api repos/o/r/pulls/5/reviews/7/events -f event=APPROVE",
+        "gh api -X POST repos/o/r/pulls/5/reviews/7/events",
+        "curl https://api.github.com/repos/o/r/pulls/5/reviews -d '{\"event\":\"APPROVE\"}'",
+        "curl https://api.github.com/repos/o/r/pulls/5/reviews -d '{\"ev\\u0065nt\":\"APPROVE\"}'",
+        "curl https://api.github.com/repos/o/r/pulls/5/reviews -d @r.json",
+        "http POST api.github.com/repos/o/r/pulls/5/reviews event=APPROVE",
+        "gh api graphql -f query='mutation{addPullRequestReview(input:{pullRequestId:\"x\",event:APPROVE}){clientMutationId}}'",
+        "gh api graphql -f query='mutation{addPullRequestReview(input:{event:#\"\nAPPROVE #\"\n}){clientMutationId}}'",
+        "gh api graphql -f query='mutation($e:PullRequestReviewEvent!){addPullRequestReview(input:{event:$e}){clientMutationId}}' -f e=APPROVE",
+        "gh api graphql -f query='mutation($i:AddPullRequestReviewInput!){addPullRequestReview(input:$i){clientMutationId}}' -f 'i[event]=APPROVE'",
+        "gh api graphql -f query='mutation{submitPullRequestReview(input:{pullRequestReviewId:\"x\",event:APPROVE}){clientMutationId}}'",
+        "curl https://api.github.com/graphql -d '{\"query\":\"mutation($e:PullRequestReviewEvent!){submitPullRequestReview(input:{event:$e}){clientMutationId}}\",\"variables\":{\"e\":\"APPROVE\"}}'",
+    ]);
+    allow(&[
+        "gh pr review 5 --comment -b 'I approve; -a is fine'",
+        "gh pr review $N --comment -b \"$B\"",
+        "gh pr review 5 --request-changes --body-file r.md",
+        "gh pr review 5 -cb -a",
+        "gh api repos/o/r/pulls/5/reviews",
+        "gh api repos/o/r/pulls/5/reviews --jq '.[] | select(.state==\"APPROVED\")'",
+        "gh api repos/o/r/pulls/5/reviews -f event=COMMENT -f body=\"$B\"",
+        "gh api repos/o/r/pulls/5/reviews -f event=REQUEST_CHANGES -f body='do not APPROVE'",
+        "gh api -X POST repos/o/r/pulls/5/reviews -f body=pending",
+        "gh api repos/o/r/pulls/5/reviews/7/events -f event=COMMENT",
+        "curl https://api.github.com/repos/o/r/pulls/5/reviews -d '{\"event\":\"COMMENT\",\"body\":\"APPROVE later\"}'",
+        "gh api graphql -f query='mutation{addPullRequestReview(input:{event:COMMENT,body:\"the event: APPROVE\"}){clientMutationId}}'",
+        "gh api graphql -f query='mutation($e:PullRequestReviewEvent!){addPullRequestReview(input:{event:$e}){clientMutationId}}' -f e=COMMENT",
+    ]);
+    let mcp = |n: &str, v: Value| judge(&format!("mcp__github__{n}"), v);
+    for (n, v) in [
+        (
+            "pull_request_review_write",
+            json!({"method": "create", "event": "APPROVE"}),
+        ),
+        (
+            "pull_request_review_write",
+            json!({"method": "submit_pending", "event": " approve "}),
+        ),
+        ("create_pull_request_review", json!({"event": "APPROVE"})),
+        (
+            "submit_pending_pull_request_review",
+            json!({"event": ["APPROVE"]}),
+        ),
+    ] {
+        assert!(mcp(n, v.clone()).is_some(), "allowed: {n} {v}");
+    }
+    for v in [
+        json!({"method": "create", "event": "COMMENT", "body": "APPROVE"}),
+        json!({"method": "create", "event": "REQUEST_CHANGES"}),
+        json!({"method": "create"}),
+        json!({"method": "delete_pending"}),
+    ] {
+        assert_eq!(
+            mcp("pull_request_review_write", v.clone()),
+            None,
+            "denied: {v}"
+        );
+    }
+}
+
+/// Text that only names these calls is data.
+#[test]
+fn mentions_in_prose_pass() {
+    allow(&[
+        "git commit -m 'guard: refuse gh api -X POST repos/o/r/dispatches and gh pr review --approve'",
+        "git commit -F - <<'EOF'\nrefuse gh api -X POST repos/o/r/dispatches\ngh pr review 5 --approve\nEOF",
+        "git commit -m \"$(cat <<'EOF'\nrefuse\ngh pr review 5 --approve\ngh api -X PUT repos/o/r/environments/x\nEOF\n)\"",
+        "echo gh pr review 5 --approve",
+        "echo 'gh api -X POST repos/o/r/dispatches'",
+        "gh issue comment 5 -b 'do not run (gh pr review 5 --approve); or gh api -X POST repos/o/r/dispatches'",
+        "gh pr comment 5 --body 'APPROVE via repos/o/r/pulls/5/reviews'",
+        "gh api repos/o/r/issues/5/comments -f body='gh api -X POST repos/o/r/dispatches event=APPROVE'",
+        "grep -rn 'pending_deployments\\|/contents/' docs",
+        "ls # gh pr review 5 --approve",
+        "python3 - <<'EOF'\nopen('n.md','w').write('gh pr review 5 --approve; gh api -X POST repos/o/r/dispatches')\nEOF",
+        "bash -n x.sh && git commit -m 'refuse gh api -X POST repos/o/r/dispatches'",
+        "cat > n.md <<'EOF'\ngh pr review 5 --approve\nEOF",
+    ]);
+}
+
+/// A shell script the command runs is judged by the same rules.
+#[test]
+fn api_twins_in_a_script_are_refused() {
+    use bosun::core::guard::{Script, script_rules};
+    let run = |text: &str| {
+        let read = |_: &str| Some(Script::Text(text.to_string()));
+        script_rules("bash x.sh", &read, &|_| Some("feature".into()), "main")
+    };
+    assert!(run("set -e\ngh api -X POST repos/o/r/dispatches\n").is_some());
+    assert!(run("gh pr review 5 --approve\n").is_some());
+    assert_eq!(
+        run("gh api repos/o/r/environments\ngh pr review 5 -c -b x\n"),
+        None
+    );
+}
+
+#[test]
+fn long_open_groups_stay_fast() {
+    let start = std::time::Instant::now();
+    for open in ["{", "$(", "${", "`", "<("] {
+        let _ = judge(
+            "Bash",
+            json!({ "command": format!("gh api x{}", open.repeat(5_000)) }),
+        );
+    }
+    assert!(start.elapsed() < std::time::Duration::from_secs(10));
+}
+
+/// Every place a shell runs a command from, and bodies whose quotes must not hide the rest.
+#[test]
+fn shell_positions_are_judged() {
+    deny(&[
+        "if gh pr review 5 -a; then :; fi",
+        "! gh pr review 5 -a",
+        "watch gh pr review 5 -a",
+        "command gh pr review 5 -a",
+        "\\gh pr review 5 -a",
+        "/usr/bin/gh pr review 5 -a",
+        "g\"h\" pr review 5 -a",
+        "gh pr review 5 -a || true",
+        "bash <<'EOF'\ngh pr review 5 -a\nEOF",
+        "eval \"gh pr review 5 -a\"",
+        "while read l; do gh pr review 5 -a; done",
+        "case x in x) gh pr review 5 -a;; esac",
+        "echo it\\'s; gh pr review 5 -a",
+        "ls # it's\ngh pr review 5 -a",
+        "echo \"$(echo \"it's\")\"; gh pr review 5 -a",
+        "echo \"$(cat <<'EOF'\nit's (\nEOF\n)\"; gh pr review 5 -a",
+        "echo $((1<2)); gh pr review 5 -a",
+        "cat <<EOF\n$(gh pr review 5 -a)\nEOF",
+        "echo x >f gh; gh pr review 5 -a >&2",
+        "sudo -u x env A=1 gh pr review 5 -a",
+    ]);
+    allow(&[
+        "gh api repos/o/r/pulls/5/reviews -f event=COMMENT -f body=\"$(cat <<'EOF'\nit's; \"x\" (y) gh pr review 5 -a\nEOF\n)\"",
+        "gh api -X POST repos/o/r/issues/5/comments --input - <<'EOF'\n{\"body\":\"gh pr review 5 --approve\"}\nEOF",
+        "gh pr create --title t --body \"$(cat <<'EOF'\nrefuse\ngh pr review 5 --approve\nEOF\n)\"",
+    ]);
+}
