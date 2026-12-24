@@ -37,6 +37,7 @@ fn entry(task: &str) -> Entry {
         owner: Owner {
             pid: 4242,
             host: "laptop".into(),
+            started: None,
         },
         hook_name: None,
         db: None,

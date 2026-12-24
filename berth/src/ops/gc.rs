@@ -3,7 +3,7 @@
 
 use crate::cli::GcArgs;
 use crate::manifest::{Entry, Manifest, State};
-use crate::ops::down::{down_task, is_registered_worktree};
+use crate::ops::down::{Mode, down_task, find_worktree, work_at_risk};
 use crate::report::{Action, Item, Report};
 use crate::{BerthError, Ctx, config, git};
 
@@ -49,7 +49,7 @@ pub fn gc(ctx: &Ctx, args: &GcArgs) -> Result<Report, BerthError> {
                     .push(Item::new("worktree", task, Action::Ok, "would remove"));
                 report.worktrees.push(entry.clone());
             }
-            Ok(Verdict::Remove) => match down_task(ctx, task, false, args.delete_branch) {
+            Ok(Verdict::Remove) => match down_task(ctx, task, Mode::Normal, args.delete_branch) {
                 Ok(done) => {
                     report.items.extend(done.items);
                     if done.exit_code == 0 {
@@ -80,9 +80,9 @@ fn judge(ctx: &Ctx, entry: &Entry, base: &str, base_name: &str) -> Result<Verdic
             .unwrap_or_default();
         return keep(format!("state {state}"));
     }
-    if !entry.path.exists() || !is_registered_worktree(main, &entry.path)? {
+    let Some(worktree) = find_worktree(main, &entry.path)?.filter(|w| w.path.exists()) else {
         return keep("worktree missing".into());
-    }
+    };
     if !git::branch_exists(main, &entry.branch)? {
         return keep("branch missing".into());
     }
@@ -92,8 +92,8 @@ fn judge(ctx: &Ctx, entry: &Entry, base: &str, base_name: &str) -> Result<Verdic
     if !git::is_merged(main, &entry.branch, base)? {
         return keep(format!("not merged into {base_name}"));
     }
-    if git::dirty(&entry.path)? {
-        return keep("uncommitted changes".into());
+    if let Some(risk) = work_at_risk(main, &worktree, &entry.base)? {
+        return keep(risk.what);
     }
     Ok(Verdict::Remove)
 }

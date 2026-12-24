@@ -326,11 +326,11 @@ impl Drift {
     fn choices(&self) -> String {
         match (&self.channel, self.path.contains('#')) {
             (Some(c), true) => format!(
-                "revert your edit between the splice markers of {h} (`git diff <base> -- {h}` shows it); `splice update --channel {c} --force` rewrites a block only when the channel has a newer version; to keep different text, change the channel's source",
+                "revert your edit between the splice markers of {h} (`git diff <base> -- {h}` shows it); when the channel has a newer version, `splice update --channel {c} --force` takes its text: then commit {h} and `.splice/channels/{c}.toml` (on a current channel `--force` rewrites no block); to keep different text, change the channel's source",
                 h = self.path.split('#').next().unwrap_or("")
             ),
             (Some(c), false) => format!(
-                "keep local: `splice update --channel {c} --exclude {p}` (replaces that channel's stored filters; keep the ones in .splice/channels/{c}.toml); take template: `splice update --channel {c} --force`",
+                "keep local: `splice update --channel {c} --exclude {p}` (replaces that channel's stored filters; keep the ones in .splice/channels/{c}.toml); take template: `splice update --channel {c} --force`, then commit {p} and `.splice/channels/{c}.toml`",
                 p = self.path
             ),
             (None, _) => "keep local: move the local notes into the seed file the template provides (e.g. `<target>/CLAUDE.md`), then `splice update --force`; take template: `splice update --force`".into(),
@@ -1473,11 +1473,7 @@ impl Mig<'_> {
         }
         let title = format!("chore: migrate to keelstack v{}", self.target);
         let body = self.pr_body();
-        let base = self
-            .base
-            .strip_prefix("origin/")
-            .unwrap_or(&self.base)
-            .to_string();
+        let base = pr_base(&|a| self.git(a), &self.base)?;
         let pr = ensure_pr(
             self.r,
             &self.dir,
@@ -2237,9 +2233,39 @@ fn in_worktree(
     })
 }
 
+/// The PR base: the migration base when it is a branch of `origin`; a tag or a sha (`--base`)
+/// is not one, so the default branch. A failed `ls-remote` is an error, never "not a branch".
+fn pr_base(git: &dyn Fn(&[&str]) -> Out, base: &str) -> Result<String, String> {
+    let name = ["refs/remotes/origin/", "refs/heads/", "origin/"]
+        .iter()
+        .find_map(|p| base.strip_prefix(p))
+        .unwrap_or(base);
+    let refname = format!("refs/heads/{name}");
+    let o = git(&["ls-remote", "origin", &refname]);
+    if o.code != 0 {
+        let c = Cmd::new("git", &["ls-remote", "origin", &refname]);
+        return Err(failure(&c, &o));
+    }
+    if !o.stdout.trim().is_empty() {
+        return Ok(name.to_string());
+    }
+    origin_default(git)
+        .ok_or_else(|| "cannot find the default branch of `origin` for the PR".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_ls_remote_is_an_error_not_the_default_branch() {
+        let git = |a: &[&str]| match a[0] {
+            "ls-remote" => crate::exec::Out::with(128, "", "fatal: unable to access"),
+            _ => crate::exec::Out::ok("ref: refs/heads/main\tHEAD\n"),
+        };
+        let e = pr_base(&git, "origin/release").unwrap_err();
+        assert!(e.contains("unable to access"), "{e}");
+    }
 
     #[test]
     fn a_refusal_with_broken_markers_is_not_old_drift() {

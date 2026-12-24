@@ -44,6 +44,16 @@ impl Token {
     }
 }
 
+/// The plain existence check: `Done` when the secret is there, `Todo` when GitHub says 404.
+fn stored(cx: &Ctx, repo: &str) -> Result<Check, KeelError> {
+    let (secret, env) = (&cx.manifest.token.secret, &cx.manifest.token.environment);
+    Ok(match gh::secret_exists(cx.runner, repo, env, secret) {
+        Ok(true) => Check::Done(format!("{secret} is set in environment {env}")),
+        Ok(false) => Check::Todo(format!("{secret} is not in environment {env}")),
+        Err(e) => Check::Failed(e),
+    })
+}
+
 impl Step for Token {
     fn id(&self) -> &'static str {
         "token"
@@ -52,14 +62,14 @@ impl Step for Token {
     fn check(&self, cx: &mut Ctx) -> Result<Check, KeelError> {
         let repo = repo(cx)?;
         let (secret, env) = (&cx.manifest.token.secret, &cx.manifest.token.environment);
-        if gh::secret_exists(cx.runner, &repo, env, secret) {
-            return Ok(Check::Done(format!("{secret} is set in environment {env}")));
-        }
+        // `--token-stdin` always stores: the existing secret may hold an expired PAT.
         if cx.opts.token_stdin {
-            Ok(Check::Todo(format!("store {secret} in environment {env}")))
-        } else {
-            Ok(self.human(&repo, secret, env))
+            return Ok(Check::Todo(format!("store {secret} in environment {env}")));
         }
+        Ok(match stored(cx, &repo)? {
+            Check::Todo(_) => self.human(&repo, secret, env),
+            other => other,
+        })
     }
 
     fn apply(&self, cx: &mut Ctx) -> Result<Check, KeelError> {
@@ -90,7 +100,7 @@ impl Step for Token {
             return Ok(Check::Failed(failure(&c, &o).replace(value, "***")));
         }
         drop(c);
-        self.check(cx)
+        stored(cx, &repo)
     }
 }
 
@@ -126,7 +136,7 @@ mod tests {
 
     #[test]
     fn missing_without_flag_is_human_with_exact_url() {
-        let r = FakeRunner::new().on(API, Out::with(1, "", "404"));
+        let r = FakeRunner::new().on(API, Out::with(1, "", "gh: Not Found (HTTP 404)"));
         let mut cx = ctx(
             &r,
             ".".into(),
@@ -174,7 +184,7 @@ mod tests {
     fn token_goes_on_stdin_only_never_argv() {
         let tok = "github_pat_SECRET123";
         let r = FakeRunner::new()
-            .on(API, Out::with(1, "", "404"))
+            .on(API, Out::with(1, "", "gh: Not Found (HTTP 404)"))
             .on(&["gh", "secret", "set"], Out::ok(""));
         let _ = with_token(&r, "github_pat_SECRET123\n", &no_sleep);
         let calls = r.calls();
@@ -208,7 +218,7 @@ mod tests {
 
     #[test]
     fn empty_token_fails_without_calling_gh_secret_set() {
-        let r = FakeRunner::new().on(API, Out::with(1, "", "404"));
+        let r = FakeRunner::new().on(API, Out::with(1, "", "gh: Not Found (HTTP 404)"));
         let Check::Failed(m) = with_token(&r, "\n", &no_sleep) else {
             panic!()
         };
@@ -223,13 +233,60 @@ mod tests {
     #[test]
     fn failure_detail_never_contains_the_token() {
         let tok = "github_pat_LEAK";
-        let r = FakeRunner::new().on(API, Out::with(1, "", "404")).on(
-            &["gh", "secret", "set"],
-            Out::with(1, "", "bad credentials github_pat_LEAK"),
-        );
+        let r = FakeRunner::new()
+            .on(API, Out::with(1, "", "gh: Not Found (HTTP 404)"))
+            .on(
+                &["gh", "secret", "set"],
+                Out::with(1, "", "bad credentials github_pat_LEAK"),
+            );
         let Check::Failed(m) = with_token(&r, "github_pat_LEAK", &no_sleep) else {
             panic!()
         };
         assert!(!m.contains(tok) && m.contains("gh secret set"), "{m}");
+    }
+
+    #[test]
+    fn token_stdin_replaces_an_existing_secret() {
+        // The secret exists (it may hold an expired PAT): `--token-stdin` still stores the new one.
+        let r = FakeRunner::new()
+            .on(API, Out::ok("{}"))
+            .on(&["gh", "secret", "set"], Out::ok(""));
+        let stdin = || Ok(Zeroizing::new("github_pat_NEW".to_string()));
+        let opts = Opts {
+            token_stdin: true,
+            ..Opts::default()
+        };
+        let mut cx = ctx(
+            &r,
+            ".".into(),
+            manifest("rust"),
+            PINS,
+            opts,
+            &no_sleep,
+            &stdin,
+        );
+        assert!(matches!(Token.check(&mut cx).unwrap(), Check::Todo(_)));
+        assert!(matches!(Token.apply(&mut cx).unwrap(), Check::Done(_)));
+        assert!(
+            r.calls()
+                .iter()
+                .any(|c| c.args.first().map(String::as_str) == Some("secret"))
+        );
+    }
+
+    #[test]
+    fn an_unreadable_secret_is_an_error_not_missing() {
+        let r = FakeRunner::new().on(API, Out::with(1, "", "gh: Forbidden (HTTP 403)"));
+        let mut cx = ctx(
+            &r,
+            ".".into(),
+            manifest("rust"),
+            PINS,
+            Opts::default(),
+            &no_sleep,
+            &no_stdin,
+        );
+        let c = Token.check(&mut cx).unwrap();
+        assert!(matches!(&c, Check::Failed(m) if m.contains("403")), "{c:?}");
     }
 }

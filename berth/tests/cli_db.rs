@@ -186,6 +186,8 @@ fn postgres_up_ok_down_roundtrip() {
     settings.add_filter(r"repo_[0-9a-f]{6}_a", "repo_[H]_a");
     settings.add_filter(&regex_escape(&root(&fx).display().to_string()), "[ROOT]");
     settings.add_filter(r#""pid": \d+"#, r#""pid": "[PID]""#);
+    // Absent on Windows: one snapshot for every OS.
+    settings.add_filter(r#",\s*"started": "[^"]*""#, "");
     settings.add_filter(r#""host": "[^"]*""#, r#""host": "[HOST]""#);
     settings.add_filter(r#""secs": [0-9.eE+-]+"#, r#""secs": "[SECS]""#);
     settings.add_filter(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", "[TIME]");

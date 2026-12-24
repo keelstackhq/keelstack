@@ -114,6 +114,38 @@ pub fn pid_alive(pid: u32, host: &str) -> bool {
     }
 }
 
+/// When the live process `pid` of this host started, as opaque text that differs for a later
+/// process with the same pid. `None` when it cannot be told (Windows, no such process).
+/// Linux: boot id and start tick from `/proc`. Other Unix: `ps -o lstart=` in UTC.
+pub fn process_started(pid: u32) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+        // The command name (field 2) may hold spaces and `)`: fields count from its last `)`.
+        let tick = stat.rsplit_once(')')?.1.split_whitespace().nth(19)?;
+        let boot = std::fs::read_to_string("/proc/sys/kernel/random/boot_id").unwrap_or_default();
+        Some(format!("{}/{tick}", boot.trim()))
+    }
+    #[cfg(all(unix, not(target_os = "linux")))]
+    {
+        let out = Command::new("ps")
+            .args(["-o", "lstart=", "-p", &pid.to_string()])
+            .env("LC_ALL", "C")
+            .env("TZ", "UTC0")
+            .stdin(Stdio::null())
+            .stderr(Stdio::null())
+            .output()
+            .ok()?;
+        let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        (out.status.success() && !text.is_empty()).then_some(text)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = pid;
+        None
+    }
+}
+
 /// Whether `tasklist /FO CSV /NH` output has a row whose PID field (the second) is `pid`.
 /// No match prints an `INFO:` line instead of a row.
 pub fn tasklist_lists_pid(stdout: &str, pid: u32) -> bool {

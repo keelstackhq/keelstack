@@ -1887,6 +1887,7 @@ version = "0.30.0"
 dependencies = [
  "assert_cmd",
  "clap",
+ "clap_complete",
  "insta",
  "predicates",
  "serde",
@@ -2006,6 +2007,7 @@ dependencies = [
  "assert_cmd",
  "base64",
  "clap",
+ "clap_complete",
  "predicates",
  "rpassword",
  "serde",

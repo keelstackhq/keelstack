@@ -243,6 +243,8 @@ fn up_creates_everything() {
         "[ROOT]",
     );
     settings.add_filter(r#""pid": \d+"#, r#""pid": "[PID]""#);
+    // Absent on Windows: one snapshot for every OS.
+    settings.add_filter(r#",\s*"started": "[^"]*""#, "");
     settings.add_filter(r#""host": "[^"]*""#, r#""host": "[HOST]""#);
     settings.add_filter(r#""secs": [0-9.eE+-]+"#, r#""secs": "[SECS]""#);
     settings.add_filter(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", "[TIME]");
@@ -798,6 +800,10 @@ fn up_resumes_an_interrupted_task() {
     let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     m["worktrees"][0]["state"] = "creating".into();
     m["worktrees"][0]["owner"]["pid"] = pid.into();
+    m["worktrees"][0]["owner"]
+        .as_object_mut()
+        .unwrap()
+        .remove("started");
     fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
     let out = up(&fx, &["a", "--json"]);
     assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
@@ -818,6 +824,10 @@ fn up_aborts_when_a_dead_creation_cannot_be_removed() {
     let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     m["worktrees"][0]["state"] = "creating".into();
     m["worktrees"][0]["owner"]["pid"] = pid.into();
+    m["worktrees"][0]["owner"]
+        .as_object_mut()
+        .unwrap()
+        .remove("started");
     fs::write(&path, serde_json::to_vec(&m).unwrap()).unwrap();
     git(
         &fx.repo,

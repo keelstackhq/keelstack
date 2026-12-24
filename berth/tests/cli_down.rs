@@ -467,6 +467,10 @@ fn mark_creating(fx: &Fixture, host: &str) {
     let mut m: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
     m["worktrees"][0]["state"] = "creating".into();
     m["worktrees"][0]["owner"]["pid"] = std::process::id().into();
+    m["worktrees"][0]["owner"]
+        .as_object_mut()
+        .unwrap()
+        .remove("started");
     m["worktrees"][0]["owner"]["host"] = host.into();
     fs::write(&path, serde_json::to_vec_pretty(&m).unwrap()).unwrap();
 }

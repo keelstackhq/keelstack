@@ -194,3 +194,17 @@ fn timeout_with_detached_pipe_holder_does_not_hang() {
     assert!(status.contains("timed out"), "{status}");
     assert!(elapsed < Duration::from_secs(10), "{elapsed:?}");
 }
+
+#[test]
+fn a_timeout_beyond_the_clock_is_an_error_not_a_panic() {
+    let dir = tempfile::tempdir().unwrap();
+    let err = berth::hooks::run_hooks(
+        "setup",
+        &["true".to_string()],
+        dir.path(),
+        &std::collections::BTreeMap::new(),
+        std::time::Duration::MAX,
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("timeout"), "{err}");
+}

@@ -1,5 +1,6 @@
 //! One module per command (`up`, `down`, `ls`, `env`, `gc`, `doctor`, `hook`).
 
+pub mod completions;
 pub mod doctor;
 pub mod down;
 pub mod env;
