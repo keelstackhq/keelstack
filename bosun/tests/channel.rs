@@ -755,8 +755,14 @@ fn every_setup_script_cargo_fallback_keeps_the_pinned_version() {
         "site/docs/setup-script.sh",
         "splice/docs/setup-script.sh",
     ] {
-        for (n, line) in fs::read_to_string(repo.join(f)).unwrap().lines().enumerate() {
-            if line.trim_start().starts_with("cargo install --locked \"$crate\"")
+        for (n, line) in fs::read_to_string(repo.join(f))
+            .unwrap()
+            .lines()
+            .enumerate()
+        {
+            if line
+                .trim_start()
+                .starts_with("cargo install --locked \"$crate\"")
                 && !line.contains("--version \"$ver\"")
             {
                 bad.push(format!("{f}:{}", n + 1));
@@ -764,4 +770,29 @@ fn every_setup_script_cargo_fallback_keeps_the_pinned_version() {
         }
     }
     assert!(bad.is_empty(), "cargo install without the pin: {bad:#?}");
+}
+
+/// D-033: a rendered repo can take `unattended`, and its comment names the first release that
+/// reads it, so an older explicit pin is not handed a value it cannot parse.
+#[test]
+fn the_channel_offers_the_unattended_policy_with_its_minimum_release() {
+    let m = toml_at(&channel().join("splice.toml"));
+    let pattern = m["vars"]["policy"]["pattern"].as_str().unwrap();
+    assert!(pattern.contains("|unattended"), "{pattern}");
+    let t =
+        fs::read_to_string(channel().join("pieces/core/files/.bosun/bosun.toml.jinja")).unwrap();
+    assert!(t.contains("unattended: 0.28.0"), "{t}");
+}
+
+/// The verdict workflow judges the PR again after it records: a record written with
+/// `GITHUB_TOKEN` starts no other workflow, so `risk-check` would stay red (spec §8).
+#[test]
+fn the_channel_verdict_workflow_runs_risk_check_after_the_record() {
+    let y =
+        fs::read_to_string(channel().join("pieces/core/files/.github/workflows/verdict.yml.jinja"))
+            .unwrap();
+    let record = y.find("bosun verdict apply \"$COMMENT\" $REQUIRE");
+    let again = y.find("bosun risk-check \"$PR\" || rc=$?");
+    assert!(record.is_some() && again > record, "{record:?} {again:?}");
+    assert!(y.contains("[ \"$rc\" = 0 ] || [ \"$rc\" = 5 ]"), "{y}");
 }

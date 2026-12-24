@@ -2341,7 +2341,7 @@ fn setup_scripts_install_cargo_deny_without_a_toolchain_file() {
         }
         assert_eq!(
             tool_calls(&calls, "cargo"),
-            ["cargo install --locked cargo-deny"],
+            ["cargo install --locked cargo-deny --version 0.20.2"],
             "{name}: {calls}"
         );
         assert!(!calls.contains("nextest"), "{name}: {calls}");
@@ -2609,8 +2609,8 @@ fn setup_scripts_download_prebuilt_cargo_tools_verified_and_fall_back_to_cargo()
         assert_eq!(
             tool_calls(&calls, "cargo"),
             [
-                "cargo install --locked cargo-deny",
-                "cargo install --locked cargo-nextest"
+                "cargo install --locked cargo-deny --version 0.20.2",
+                "cargo install --locked cargo-nextest --version 0.9.152"
             ],
             "{name}: {calls}"
         );
@@ -2725,7 +2725,7 @@ fn setup_scripts_install_cargo_deny_from_its_pin_when_set() {
             "{name}: {err}"
         );
         assert!(
-            calls.contains("cargo install --locked cargo-deny"),
+            calls.contains("cargo install --locked cargo-deny --version 0.20.2"),
             "{name}: {calls}"
         );
     }

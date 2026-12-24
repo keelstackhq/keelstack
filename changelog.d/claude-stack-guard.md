@@ -1,2 +1,4 @@
 - bosun channel: every action in the generated workflows is pinned by commit SHA (checkout v7.0.1, setup-node v7.2.0, pnpm/action-setup v6.1.1, create-github-app-token v3.5.0, hoard v0.30.0).
 - setup scripts: the cargo fallback after a bad checksum or failed download builds the pinned version (`--version`).
+- bosun channel: `verdict.yml` judges the PR again with `risk-check` after it records a verdict.
+- bosun channel and `bosun adopt --policy`: `unattended` (D-033) is allowed; it needs a pin of 0.28.0 or later.
