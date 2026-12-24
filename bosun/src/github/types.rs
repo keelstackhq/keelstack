@@ -150,6 +150,8 @@ pub struct Pull {
     pub draft: bool,
     pub labels: Vec<String>,
     pub user: String,
+    /// `User` or `Bot`; `""` when GitHub did not say.
+    pub user_type: String,
     /// Files the PR changes; 0 when GitHub did not say (lists omit it).
     pub changed_files: u64,
     /// The merge commit of a merged PR; `None` while open (or when GitHub sent `null`).
@@ -167,6 +169,13 @@ pub struct Pull {
     pub closed_at: Option<String>,
     pub updated_at: Option<String>,
     pub created_at: Option<String>,
+}
+
+impl Pull {
+    /// Opened by a GitHub App. A login that ends in `[bot]` is one too, whatever the type says.
+    pub fn by_bot(&self) -> bool {
+        self.user_type == "Bot" || self.user.ends_with("[bot]")
+    }
 }
 
 #[derive(Deserialize)]
@@ -202,8 +211,8 @@ struct RawPull {
     draft: bool,
     #[serde(default, deserialize_with = "label_names")]
     labels: Vec<String>,
-    #[serde(default, deserialize_with = "login")]
-    user: String,
+    #[serde(default)]
+    user: Option<RawUser>,
     #[serde(default)]
     changed_files: u64,
     #[serde(default)]
@@ -224,6 +233,7 @@ struct RawPull {
 
 impl From<RawPull> for Pull {
     fn from(r: RawPull) -> Pull {
+        let (user, user_type) = r.user.map_or_else(Default::default, |u| (u.login, u.kind));
         Pull {
             number: r.number,
             node_id: r.node_id,
@@ -238,7 +248,8 @@ impl From<RawPull> for Pull {
             merged: r.merged,
             draft: r.draft,
             labels: r.labels,
-            user: r.user,
+            user,
+            user_type,
             changed_files: r.changed_files,
             merge_commit_sha: r.merge_commit_sha,
             commits: r.commits,

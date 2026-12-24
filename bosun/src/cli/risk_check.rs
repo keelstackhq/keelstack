@@ -854,6 +854,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     let need = Need {
         repo: &ctx.repo,
         pr: n,
+        by_bot: pull.by_bot(),
         base_ref: &pull.base_ref,
         view: &view,
         signed_ok,
@@ -1095,7 +1096,7 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
             let by = approver(
                 gh,
                 &ctx.repo,
-                n,
+                (n, pull.by_bot()),
                 head,
                 &view,
                 signed_ok,
@@ -1156,8 +1157,13 @@ fn judge(gh: &dyn Github, ctx: &Ctx, app: Option<&App>, w: &GateWriter, pull: Pu
     let owner_fix = if owners.is_empty() && !teams_unreadable {
         format!("fill {OWNERS_PATH} on the base branch, then an owner must approve head {head}")
     } else {
+        let review = if pull.by_bot() {
+            ""
+        } else {
+            " an owner's GitHub review (then comment `/bosun recheck` (or re-run the risk workflow)),"
+        };
         let fix = format!(
-            "an owner in {OWNERS_PATH} must approve head {head}: the owner's own PR comment `/bosun approve {head}`, an owner's GitHub review (then comment `/bosun recheck` (or re-run the risk workflow)), or a signed approval (`bosun approve {n}@{head} --sign-key <pem>`); a chat approval does not count (D-025)"
+            "an owner in {OWNERS_PATH} must approve head {head}: the owner's own PR comment `/bosun approve {head}`,{review} or a signed approval (`bosun approve {n}@{head} --sign-key <pem>`); a chat approval does not count (D-025)"
         );
         if teams_unreadable {
             format!(
@@ -1422,6 +1428,8 @@ fn revert_evidence(
 struct Need<'a> {
     repo: &'a RepoId,
     pr: u64,
+    /// A Bot opened the PR: no review counts as an owner's approval (see [`approver`]).
+    by_bot: bool,
     base_ref: &'a str,
     view: &'a OwnerView,
     signed_ok: bool,
@@ -1543,7 +1551,7 @@ fn approval_on(gh: &dyn Github, need: &Need, sha: &str) -> Result<Found> {
     let by = approver(
         gh,
         repo,
-        pr,
+        (pr, need.by_bot),
         sha,
         view,
         signed_ok,
@@ -1902,16 +1910,19 @@ pub fn decisive_review(reviews: &[Review], owner: &str, head: &str) -> Option<St
 /// The owner who approved `head`: by a GitHub review (their newest decisive review on `head` is
 /// an approval) or by an unedited PR comment `/bosun approve <head>`.
 /// The approver and its kind: the owner's own approval, or a key signature (D-022).
+/// On a PR a Bot opened (`by_bot`) an approving review is ignored, and so lifts no withdrawal:
+/// agents act as the owner's login and a review does not say it came through an app.
 fn approver(
     gh: &dyn Github,
     repo: &RepoId,
-    pr: u64,
+    (pr, by_bot): (u64, bool),
     head: &str,
     view: &OwnerView,
     signed_ok: bool,
     (bootstrap, signer_on, plain_ok): (Option<(&str, Form)>, bool, bool),
 ) -> Result<Option<(String, Approver)>> {
-    let reviews = gh.list_reviews(pr)?;
+    let mut reviews = gh.list_reviews(pr)?;
+    reviews.retain(|r| !(by_bot && r.state == "APPROVED"));
     let owners = view.logins();
     // While a team is unreadable, a login that may be a member withdraws, never approves.
     let possible = unreadable_withdrawers(view, &reviews);

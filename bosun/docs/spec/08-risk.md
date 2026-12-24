@@ -74,7 +74,11 @@ High-risk PRs:
   comment written with a plain user token counts: its `performed_via_github_app` is present and
   `null`. Agent sessions act as the same login through the Claude app, and GitHub stamps that
   app on their comments, so an agent cannot approve; a response without the field does not
-  count either (fail closed). When
+  count either (fail closed). A review carries no such field, so on a PR a Bot opened (its author's
+  `type` is `Bot`, or the login ends in `[bot]`; who opened it is all that decides) an approving
+  review is ignored: it approves nothing and lifts no withdrawal, and only the comment (or a
+  signature, where one counts) approves; the owner lifts an own request for changes there by
+  dismissing it and commenting after that. On a human's PR a review counts as before. When
   the owner's newest decisive review on the head SHA requests changes, their comment does not
   count either. Withdrawal: an owner whose newest decisive review (APPROVED, CHANGES_REQUESTED
   or DISMISSED) on the head is CHANGES_REQUESTED or DISMISSED has withdrawn approval: their
