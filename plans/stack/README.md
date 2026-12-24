@@ -39,6 +39,7 @@
 ## Held or not planned
 
 - Too young on 2026-12-24: thiserror 2.0.24, rustix 1.1.7, zstd 0.14.6, aws-sdk-s3 1.167.0, vite-plus 1.12.0, storybook 11.1.0, wrangler 4.177.0, install-action 2.91.7.
+- age 1.4.0: `age-keygen` makes post-quantum keys (`age1pq1…`) by default, which `hoist` and `bootstrap-secrets.sh` refuse. Stay on 1.3.2 until both accept them.
 - Majors with no security reason, later: preact 11, storybook 11 and hono 5 in `site`; sigsum-verify 1.0; cargo-zigbuild 0.25; Node 26.
 - No fix exists: curve25519-dalek (needs crypto_box 0.10 stable), chrono unmaintained notice.
 - Owner only: #155 credential dates; the API key and `BOSUN_REVIEW_CI` for CI reviews.

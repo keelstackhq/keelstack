@@ -30,7 +30,7 @@ fn ci_yml_still_installs_sops_and_age() {
     let yml = ci_yml();
     for needle in [
         "getsops/sops/releases/download/v3.13.3/",
-        "FiloSottile/age/releases/download/v1.4.0/",
+        "FiloSottile/age/releases/download/v1.3.2/",
         "age/age-keygen",
         "GITHUB_PATH",
     ] {

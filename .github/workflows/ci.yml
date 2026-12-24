@@ -442,8 +442,8 @@ jobs:
           mkdir -p "$d"
           curl -fsSL -o "$d/sops" https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64
           echo "e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b  $d/sops" | sha256sum -c -
-          curl -fsSL -o "$RUNNER_TEMP/age.tgz" https://github.com/FiloSottile/age/releases/download/v1.4.0/age-v1.4.0-linux-amd64.tar.gz
-          echo "63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd  $RUNNER_TEMP/age.tgz" | sha256sum -c -
+          curl -fsSL -o "$RUNNER_TEMP/age.tgz" https://github.com/FiloSottile/age/releases/download/v1.3.2/age-v1.3.2-linux-amd64.tar.gz
+          echo "cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10  $RUNNER_TEMP/age.tgz" | sha256sum -c -
           tar -xzf "$RUNNER_TEMP/age.tgz" -C "$RUNNER_TEMP" age/age-keygen
           mv "$RUNNER_TEMP/age/age-keygen" "$d/"
           chmod +x "$d/sops" "$d/age-keygen"
@@ -552,19 +552,19 @@ jobs:
           cache: false
       - if: steps.sigsum.outputs.cache-hit != 'true'
         run: GOBIN="$RUNNER_TEMP/sigsum-verify" go install sigsum.org/sigsum-go/cmd/sigsum-verify@v0.13.1
-      - name: Install sops 3.13.3 and age 1.4.0
+      - name: Install sops 3.13.3 and age 1.3.2
         env:
           SOPS_SHA256: e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b
           SIGSUM_VERIFY: ${{ runner.temp }}/sigsum-verify/sigsum-verify
-          AGE_SHA256: 63d2f666efd5456eff86c956449ecb322f2b6eb6c5a5af4714ebb318650867cd
+          AGE_SHA256: cbe24006683f8eb669266162894b9a522a1af52f2665fbc63a4bb032ed26ac10
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/secrets-tools" && mkdir -p "$dir/bin" && cd "$dir"
           curl -fsSLo sops https://github.com/getsops/sops/releases/download/v3.13.3/sops-v3.13.3.linux.amd64
           echo "$SOPS_SHA256  sops" | sha256sum -c -
-          age="age-v1.4.0-linux-amd64.tar.gz"
-          curl -fsSLO "https://github.com/FiloSottile/age/releases/download/v1.4.0/$age"
-          curl -fsSLO "https://github.com/FiloSottile/age/releases/download/v1.4.0/$age.proof"
+          age="age-v1.3.2-linux-amd64.tar.gz"
+          curl -fsSLO "https://github.com/FiloSottile/age/releases/download/v1.3.2/$age"
+          curl -fsSLO "https://github.com/FiloSottile/age/releases/download/v1.3.2/$age.proof"
           echo "$AGE_SHA256  $age" | sha256sum -c -
           printf '%s\n' \
             "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIM1WpnEswJLPzvXJDiswowy48U+G+G1kmgwUE2eaRHZG" \

@@ -33,7 +33,7 @@ pub fn generate() -> Result<AgeKey, HoistError> {
 pub fn generate_from(path: Option<&OsStr>) -> Result<AgeKey, HoistError> {
     let fail = |why: &str| HoistError::Usage(format!("secrets: {why}"));
     let program = resolve("age-keygen".as_ref(), path)
-        .ok_or_else(|| fail("age-keygen is not on PATH; install age 1.4.0 (spec §15.9.1)"))?;
+        .ok_or_else(|| fail("age-keygen is not on PATH; install age 1.3.2 (spec §15.9.1)"))?;
     let mut child = Command::new(program)
         .env_clear()
         .stdin(Stdio::null())
