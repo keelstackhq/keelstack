@@ -397,3 +397,177 @@ async fn upload(res: Reservation, header: Header) {
         return;
     }
 }
+
+/// A spool dir without a lock file (or an orphaned lock file) older than this is nobody's:
+/// longer than any CI job.
+const STALE_SPOOL_AGE: Duration = Duration::from_secs(7 * 24 * 3600);
+
+/// `.<dir>.lock`, next to the spool dir (hidden, so it is not taken for one): the drain
+/// removes the dir, not the lock.
+fn lock_path(dir: &Path) -> PathBuf {
+    let name = dir.file_name().unwrap_or_default().to_string_lossy();
+    dir.with_file_name(format!(".{name}.lock"))
+}
+
+/// Held while a process uses a spool dir. The OS releases the lock when the process dies,
+/// whatever its pid is reused for.
+pub struct SpoolLock {
+    _file: std::fs::File,
+    dir: PathBuf,
+}
+
+impl Drop for SpoolLock {
+    fn drop(&mut self) {
+        // A dir that was not drained keeps its (now free) lock file: the next sweep takes both.
+        if !self.dir.exists() {
+            let _ = std::fs::remove_file(lock_path(&self.dir));
+        }
+    }
+}
+
+/// Claims `dir` for this process; call before creating it, so [`sweep_spools`] never sees
+/// it unclaimed.
+pub fn lock_spool(dir: &Path) -> io::Result<SpoolLock> {
+    let path = lock_path(dir);
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let file = std::fs::File::create_new(&path)?;
+    if let Err(e) = file.try_lock() {
+        // No lock on this filesystem: without the file the dir is only swept by age.
+        let _ = std::fs::remove_file(&path);
+        return Err(e.into());
+    }
+    Ok(SpoolLock {
+        _file: file,
+        dir: dir.to_path_buf(),
+    })
+}
+
+/// `hoard-spool-<16 hex>`, the names [`default_spool_dir`] makes.
+fn is_spool_name(name: &str) -> bool {
+    name.strip_prefix("hoard-spool-")
+        .is_some_and(|h| h.len() == 16 && h.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+pub(crate) fn older_than(path: &Path, age: Duration) -> bool {
+    std::fs::symlink_metadata(path)
+        .and_then(|m| m.modified())
+        .ok()
+        .and_then(|t| t.elapsed().ok())
+        .is_some_and(|a| a > age)
+}
+
+/// Removes the spool dirs under `root` that no live process owns: those whose lock is free,
+/// and old ones without a lock file. Errors only cost disk space: they are warnings.
+pub fn sweep_spools(root: &Path) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let file_name = entry.file_name();
+        let Some(name) = file_name.to_str() else {
+            continue;
+        };
+        let path = entry.path();
+        let stem = name.strip_prefix('.').and_then(|n| n.strip_suffix(".lock"));
+        let removed = match stem {
+            Some(stem) if is_spool_name(stem) => {
+                // A lock file whose dir exists is handled with the dir; a young one may be
+                // a server that is about to create its dir.
+                if root.join(stem).exists() || !older_than(&path, STALE_SPOOL_AGE) {
+                    continue;
+                }
+                std::fs::remove_file(&path)
+            }
+            None if is_spool_name(name) && entry.file_type().is_ok_and(|t| t.is_dir()) => {
+                let lock = lock_path(&path);
+                match std::fs::File::options().read(true).write(true).open(&lock) {
+                    Ok(file) => match file.try_lock() {
+                        Ok(()) => std::fs::remove_dir_all(&path)
+                            .and_then(|()| std::fs::remove_file(&lock)),
+                        Err(std::fs::TryLockError::WouldBlock) => continue,
+                        Err(e) => Err(e.into()),
+                    },
+                    Err(e) if e.kind() == io::ErrorKind::NotFound => {
+                        if !older_than(&path, STALE_SPOOL_AGE) {
+                            continue;
+                        }
+                        std::fs::remove_dir_all(&path)
+                    }
+                    Err(e) => Err(e),
+                }
+            }
+            _ => continue,
+        };
+        if let Err(e) = removed
+            && e.kind() != io::ErrorKind::NotFound
+        {
+            warn!(path = %path.display(), error = %e, "cannot remove a stale spool entry");
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs::{self, File};
+    use std::time::SystemTime;
+
+    fn spool_dir(root: &Path, hex: char) -> PathBuf {
+        let d = root.join(format!("hoard-spool-{}", hex.to_string().repeat(16)));
+        fs::create_dir(&d).unwrap();
+        fs::write(d.join("0.spool"), b"x").unwrap();
+        d
+    }
+
+    fn age(p: &Path) {
+        let then = SystemTime::now() - Duration::from_secs(8 * 24 * 3600);
+        File::open(p).unwrap().set_modified(then).unwrap();
+    }
+
+    /// A held lock protects a spool dir however old it is; a released one frees it at once.
+    #[test]
+    fn sweep_removes_only_dirs_without_a_live_owner() {
+        let root = tempfile::tempdir().unwrap();
+        let live = root.path().join("hoard-spool-aaaaaaaaaaaaaaaa");
+        let dead = root.path().join("hoard-spool-bbbbbbbbbbbbbbbb");
+        let lock = lock_spool(&live).unwrap();
+        spool_dir(root.path(), 'a');
+        age(&live);
+        let gone = lock_spool(&dead).unwrap();
+        spool_dir(root.path(), 'b');
+        drop(gone); // the owner ends without draining
+        sweep_spools(root.path());
+        assert!(live.join("0.spool").exists());
+        assert!(!dead.exists());
+        assert!(!lock_path(&dead).exists());
+        drop(lock);
+        sweep_spools(root.path());
+        assert!(!live.exists());
+    }
+
+    /// Dirs without a lock file (older versions) go only when old; other names never.
+    #[test]
+    fn sweep_keeps_young_unlocked_dirs_and_foreign_names() {
+        let root = tempfile::tempdir().unwrap();
+        let young = spool_dir(root.path(), 'c');
+        let old = spool_dir(root.path(), 'd');
+        let foreign = root.path().join("hoard-spool-mine");
+        fs::create_dir(&foreign).unwrap();
+        age(&old);
+        age(&foreign);
+        sweep_spools(root.path());
+        assert!(young.exists() && foreign.exists());
+        assert!(!old.exists());
+    }
+
+    /// A drained (removed) spool dir takes its lock file with it.
+    #[test]
+    fn a_drained_spool_leaves_no_lock_file() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = root.path().join("hoard-spool-eeeeeeeeeeeeeeee");
+        drop(lock_spool(&dir).unwrap());
+        assert!(!lock_path(&dir).exists());
+    }
+}

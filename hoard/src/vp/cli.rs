@@ -46,7 +46,8 @@ pub struct VpArgs {
     /// hex>, else local-<unix secs>-<8 random hex>).
     #[arg(long, env = "HOARD_RUN_KEY")]
     pub run_key: Option<String>,
-    /// Skip the save when the task cache is larger: KB, MB, GB or TB (powers of 1000).
+    /// Skip the save when the task cache is larger: KB, MB, GB or TB (powers of 1000). A
+    /// restore fails when the archive unpacks to more than twice this (plus 64 MiB).
     #[arg(long, env = "HOARD_VP_MAX_SIZE", default_value = "2GB")]
     pub vp_max_size: String,
 }
@@ -204,7 +205,7 @@ impl VpJob {
             } else {
                 // Only a successful restore leaves a fingerprint for save.
                 let _ = tokio::fs::remove_file(&fp_file).await;
-                let o = vp_restore(&backend, cv, &j.scope, &j.os_arch, &j.dir).await;
+                let o = vp_restore(&backend, cv, &j.scope, &j.os_arch, &j.dir, j.max_size).await;
                 if matches!(o, Ok(RestoreOutcome::Restored { .. })) {
                     record_fingerprint(&fp_file, &j.dir).await;
                 }

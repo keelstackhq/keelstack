@@ -95,7 +95,7 @@ fn saved_key(o: SaveOutcome) -> String {
 async fn check_first_run_not_found(b: &VpBackend) {
     let (_ws, dir) = empty_target();
     assert_eq!(
-        vp_restore(b, V, &LOCAL, LINUX, &dir).await.unwrap(),
+        vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
     assert!(!dir.exists());
@@ -113,16 +113,16 @@ async fn check_other_os_never_restored(b: &VpBackend, prefix: &str) {
 
     let (_ws, dir) = empty_target();
     assert_eq!(
-        vp_restore(b, V, &LOCAL, MAC, &dir).await.unwrap(),
+        vp_restore(b, V, &LOCAL, MAC, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
     assert!(!dir.exists());
     // Another cache version does not see it either.
     assert_eq!(
-        vp_restore(b, "v2", &LOCAL, LINUX, &dir).await.unwrap(),
+        vp_restore(b, "v2", &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
-    match vp_restore(b, V, &LOCAL, LINUX, &dir).await.unwrap() {
+    match vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap() {
         RestoreOutcome::Restored { key: k, bytes } => {
             assert_eq!(k, key);
             assert!(bytes > 0);
@@ -142,7 +142,7 @@ async fn check_newer_save_wins(b: &VpBackend) {
             .unwrap(),
     );
     let (_ws, dir) = empty_target();
-    match vp_restore(b, V, &LOCAL, LINUX, &dir).await.unwrap() {
+    match vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap() {
         RestoreOutcome::Restored { key, .. } => assert_eq!(key, newer),
         other => panic!("{other:?}"),
     }
@@ -156,7 +156,7 @@ async fn check_restore_replaces_the_directory(b: &VpBackend) {
         .unwrap();
     let (_ws, dir) = cache_with(&[("db", b"stale"), ("leftover", b"x")]);
     assert!(matches!(
-        vp_restore(b, V, &LOCAL, LINUX, &dir).await.unwrap(),
+        vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::Restored { .. }
     ));
     assert_eq!(read_tree(&dir), tree(&[("db", b"saved")]));
@@ -178,7 +178,7 @@ async fn check_too_large_is_skipped(b: &VpBackend) {
     );
     let (_ws, dir) = empty_target();
     assert_eq!(
-        vp_restore(b, V, &LOCAL, LINUX, &dir).await.unwrap(),
+        vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
 }
@@ -225,7 +225,7 @@ async fn check_concurrent_saves(b: &VpBackend) {
         }
     }
     let (_ws, dir) = empty_target();
-    match vp_restore(b, V, &LOCAL, LINUX, &dir).await.unwrap() {
+    match vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap() {
         RestoreOutcome::Restored { key, .. } => assert!(keys.contains(&key), "{key}"),
         other => panic!("{other:?}"),
     }
@@ -252,7 +252,7 @@ async fn check_replaced_archive_is_deleted(b: &VpBackend) {
     assert!(archive_exists(b, &new).await);
     assert!(!archive_exists(b, &old).await, "{old} was not deleted");
     let (_ws, dir) = empty_target();
-    match vp_restore(b, V, &LOCAL, LINUX, &dir).await.unwrap() {
+    match vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap() {
         RestoreOutcome::Restored { key, .. } => assert_eq!(key, new),
         other => panic!("{other:?}"),
     }
@@ -282,7 +282,7 @@ async fn check_existing_key_is_success(b: &VpBackend) {
     );
     assert_eq!(k1, k2);
     let (_ws, dir) = empty_target();
-    vp_restore(b, V, &LOCAL, LINUX, &dir).await.unwrap();
+    vp_restore(b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap();
     assert_eq!(std::fs::read(dir.join("db")).unwrap(), b"first");
 }
 
@@ -330,7 +330,7 @@ async fn pointer_missing_is_not_found() {
         .unwrap();
     let (_ws, dir) = empty_target();
     assert_eq!(
-        vp_restore(&b, V, &LOCAL, LINUX, &dir).await.unwrap(),
+        vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
 }
@@ -348,7 +348,7 @@ async fn archive_missing_is_not_found() {
     store.delete(&key).await.unwrap(); // e.g. pruned or expired
     let (_ws, dir) = empty_target();
     assert_eq!(
-        vp_restore(&b, V, &LOCAL, LINUX, &dir).await.unwrap(),
+        vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
 }
@@ -371,7 +371,7 @@ async fn pointer_outside_the_os_prefix_is_ignored() {
             .unwrap();
         let (_ws, dir) = empty_target();
         assert_eq!(
-            vp_restore(&b, V, &LOCAL, LINUX, &dir).await.unwrap(),
+            vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
             RestoreOutcome::NotFound,
             "{bad}"
         );
@@ -423,7 +423,7 @@ async fn restore_sweeps_stale_debris() {
     let fresh = make(".task-cache.hoard-restore-ffffffffffff", false);
     let other = make(".other.hoard-old-0a1b2c3d4e5f", true);
     assert_eq!(
-        vp_restore(&b, V, &LOCAL, LINUX, &dir).await.unwrap(),
+        vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap(),
         RestoreOutcome::NotFound
     );
     assert!(!stale_restore.exists());
@@ -458,7 +458,7 @@ async fn failed_extract_leaves_the_old_directory_intact() {
         .unwrap();
 
     let (_ws, dir) = cache_with(&[("db", b"keep me")]);
-    assert!(vp_restore(&b, V, &LOCAL, LINUX, &dir).await.is_err());
+    assert!(vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.is_err());
     assert_eq!(read_tree(&dir), tree(&[("db", b"keep me")]));
     let names: Vec<_> = std::fs::read_dir(dir.parent().unwrap())
         .unwrap()
@@ -489,7 +489,7 @@ async fn save(b: &VpBackend, s: &Scope, run: &str, db: &[u8]) -> String {
 /// The restored `db`, or `None` when no cache was found.
 async fn restored(b: &VpBackend, s: &Scope) -> Option<Vec<u8>> {
     let (_ws, dir) = empty_target();
-    match vp_restore(b, V, s, LINUX, &dir).await.unwrap() {
+    match vp_restore(b, V, s, LINUX, &dir, BIG).await.unwrap() {
         RestoreOutcome::Restored { .. } => Some(std::fs::read(dir.join("db")).unwrap()),
         RestoreOutcome::NotFound => None,
     }
@@ -708,7 +708,7 @@ async fn gha_protocol_round_trip() {
     assert_eq!(entries[0].version, vp_version("v1"));
 
     let (_ws, dir) = empty_target();
-    vp_restore(&b, V, &LOCAL, LINUX, &dir).await.unwrap();
+    vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap();
     let reqs = mock.requests();
     let paths: Vec<_> = reqs
         .iter()
@@ -770,7 +770,9 @@ async fn gha_rate_limit_and_errors_are_storage_errors() {
             assert!(err.contains("rate limit"), "{err}");
         }
         let (_ws, dir) = empty_target();
-        let err = vp_restore(&b, V, &LOCAL, LINUX, &dir).await.unwrap_err();
+        let err = vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG)
+            .await
+            .unwrap_err();
         let text = format!("{err:#}");
         assert!(
             !text.contains(gha_mock::MOCK_SIG) && !text.contains(TOKEN),
@@ -792,13 +794,34 @@ async fn gha_download_error_hides_the_url() {
     let (_ws, dir) = empty_target();
     let text = format!(
         "{:#}",
-        vp_restore(&b, V, &LOCAL, LINUX, &dir).await.unwrap_err()
+        vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG)
+            .await
+            .unwrap_err()
     );
     assert!(text.contains("404"), "{text}");
     assert!(
         !text.contains("sig=") && !text.contains("http://"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn oversized_restore_leaves_the_directory_as_it_was() {
+    let root = tempfile::tempdir().unwrap();
+    let (b, _store) = fs_backend(root.path());
+    let (_s, src) = cache_with(&[("zeros", &vec![0u8; 70 << 20])]);
+    vp_save(&b, V, &LOCAL, LINUX, "1-1", &src, BIG)
+        .await
+        .unwrap();
+    let (_ws, dir) = cache_with(&[("db", b"old")]);
+    let err = vp_restore(&b, V, &LOCAL, LINUX, &dir, 0).await.unwrap_err();
+    assert!(
+        format!("{err:#}").contains("unpacks to more than"),
+        "{err:#}"
+    );
+    assert_eq!(read_tree(&dir), tree(&[("db", b"old")]));
+    let left = std::fs::read_dir(dir.parent().unwrap()).unwrap().count();
+    assert_eq!(left, 1, "no half-extracted directory");
 }
 
 // ---- the binary ----
@@ -1208,6 +1231,6 @@ async fn gha_archive_larger_than_a_block() {
         .count();
     assert_eq!(blocks, 2);
     let (_ws, dir) = empty_target();
-    vp_restore(&b, V, &LOCAL, LINUX, &dir).await.unwrap();
+    vp_restore(&b, V, &LOCAL, LINUX, &dir, BIG).await.unwrap();
     assert!(std::fs::read(dir.join("big")).unwrap() == data);
 }

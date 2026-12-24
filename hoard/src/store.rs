@@ -195,6 +195,33 @@ pub fn build_operator(cfg: &Config) -> anyhow::Result<Operator> {
     }
 }
 
+/// A tmp file not written to for this long is left over from a killed process. Age is the
+/// only owner check: the files are OpenDAL's, and several processes (or machines) may share
+/// one fs storage.
+const STALE_TMP_AGE: Duration = Duration::from_secs(24 * 3600);
+
+/// Removes stale in-flight files of the fs store under `fs_root`. Errors only cost disk
+/// space: they are warnings.
+pub fn sweep_fs_tmp(fs_root: &std::path::Path) {
+    let tmp = fs_root.join(FS_TMP_DIR);
+    if !std::fs::symlink_metadata(&tmp).is_ok_and(|m| m.is_dir()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(&tmp) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if entry.file_type().is_ok_and(|t| t.is_file())
+            && crate::writebehind::older_than(&path, STALE_TMP_AGE)
+            && let Err(e) = std::fs::remove_file(&path)
+            && e.kind() != std::io::ErrorKind::NotFound
+        {
+            tracing::warn!(path = %path.display(), error = %e, "cannot remove a stale tmp file");
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Store {
     pub op: Operator,
@@ -448,6 +475,25 @@ mod tests {
                 .find(|(n, _)| *n == k)
                 .map(|(_, v)| v.to_string())
         }
+    }
+
+    /// Another process on the same storage may be writing: only old tmp files go.
+    #[test]
+    fn sweep_fs_tmp_removes_only_old_files() {
+        let root = tempfile::tempdir().unwrap();
+        let tmp = root.path().join(FS_TMP_DIR);
+        std::fs::create_dir(&tmp).unwrap();
+        std::fs::write(tmp.join("young"), b"x").unwrap();
+        std::fs::write(tmp.join("old"), b"x").unwrap();
+        std::fs::write(root.path().join("outside"), b"x").unwrap();
+        let then = std::time::SystemTime::now() - Duration::from_secs(25 * 3600);
+        for p in [tmp.join("old"), root.path().join("outside")] {
+            let f = std::fs::File::options().write(true).open(p).unwrap();
+            f.set_modified(then).unwrap();
+        }
+        sweep_fs_tmp(root.path());
+        assert!(tmp.join("young").exists() && root.path().join("outside").exists());
+        assert!(!tmp.join("old").exists());
     }
 
     #[test]

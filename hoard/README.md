@@ -209,7 +209,8 @@ Details:
   cache.
 - Nothing is uploaded when the cache did not change since the restore. On r2 and fs, the archive
   it replaces on the same ref is deleted.
-- A cache larger than `vp-max-size` (default 2 GB) is not saved; run `vp cache clean`.
+- A cache larger than `vp-max-size` (default 2 GB) is not saved; run `vp cache clean`. A restore that would
+  unpack to more than twice that (plus 64 MiB) fails with a warning and leaves the directory as is.
 - Only tasks run through `vp run` use the task cache. When packages call `vp build`, `vp test` or
   `vp lint` directly (for example under turbo, which then caches them through hoard), the
   directory stays empty: restore prints `no cache found` and save prints `skipped: cache
@@ -263,7 +264,7 @@ All inputs are optional. Inputs marked (r2) are used only with `storage: r2`.
 | `r2-endpoint` | — | S3 endpoint URL override, e.g. MinIO (r2). Replaces `r2-account-id`. |
 | `r2-lifecycle` | `auto` | `auto` (set the bucket's expiry rule), `verify` (fail if it is missing) or `manual` (r2). |
 | `max-age-days` | `7` | Delete R2 objects this many days after their last write, 1–36500 (r2). |
-| `max-size` | `5GB` | Size cap for the R2 prefix; the oldest objects are pruned above it (r2). |
+| `max-size` | `5GB` | Size cap for the R2 or fs prefix; the oldest objects are pruned above it (r2, fs). |
 | `refresh-on-hit` | `true` | R2 only: a hit re-writes objects older than `max-age-days / 2`, so artifacts in use never expire. |
 | `vp-max-size` | `2GB` | Vite+ only: skip saving the task cache when it is larger than this (then run `vp cache clean`). |
 | `version` | empty | hoard binary version. Empty: this action's own release, the only one it can verify. |
@@ -310,7 +311,7 @@ The action runs the `hoard` binary for you. You can also run it yourself:
 | `hoard serve --detach` | Same, in the background: returns once the server is ready and writes `--pid-file`; output goes to `--log-file`. Exits 1 on a setup error, 3 when the server did not start for another reason. |
 | `hoard stop [--summary markdown]` | Shuts the server down, waits for its uploads and prints the markdown summary; signals only its own hoard process group. |
 | `hoard env` | Prints the `export TURBO_API/TURBO_TOKEN/TURBO_TEAM` lines for a running server. |
-| `hoard prune [--force]` | Deletes the oldest objects until the R2 prefix fits in `max-size` (at most once per 24 h without `--force`). |
+| `hoard prune [--force]` | Deletes the oldest objects until the R2 or fs prefix fits in `max-size` (at most once per 24 h without `--force`). |
 | `hoard doctor` | Checks the storage credentials, bucket read/write and the R2 lifecycle rule, and prints the fixes. |
 | `hoard vp restore` / `hoard vp save` | Restores or saves the Vite+ task-cache directory (`--workspace`, default `.`); prints one line and exits 0 unless the setup is wrong. |
 
@@ -331,6 +332,10 @@ Run `hoard serve --help` for every flag; defaults are in
 `write-behind` and `pack` default to `auto`: both on for `storage=github`, off for `fs`; `pack`
 is ignored for `r2` (see [spec §6.5](docs/superpowers/specs/2026-10-14-hoard-design.md#65-packing-turborepo-artifacts-pack-on)).
 `refresh-on-hit` (R2 only, on by default): [How the bucket stays bounded](#how-the-bucket-stays-bounded).
+
+`hoard serve` cleans up after killed servers when it starts: upload spool directories that no
+running process holds, and, with `storage=fs`, temp files under `<fs-root>/.hoard-tmp` older than
+24 h. With `storage=fs` the `max-size` cap (default 5 GB) is also enforced at shutdown, as on R2.
 
 ## CircleCI and other CI
 
