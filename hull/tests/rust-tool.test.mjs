@@ -45,7 +45,7 @@ test("root Cargo.toml only with a Rust piece; branches identical", async () => {
   assert.match(cargo, /resolver = "3"/);
   // a glob that matches nothing is a hard cargo error, so members list only the present kinds
   assert.match(cargo, /members = \[\n {2}"crates\/\*",\n\]/);
-  assert.match(cargo, /lto = "thin"/);
+  assert.match(cargo, /lto = "thin"\ncodegen-units = 1\n/);
   const tc = await read(withRust.dir, "rust-toolchain.toml");
   assert.match(tc, /channel = "stable"/);
   assert.match(tc, /clippy/);

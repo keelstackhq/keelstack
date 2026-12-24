@@ -104,6 +104,7 @@ test("every dependency pinned =x.y.z with the plan's versions", async () => {
 
 test("Cargo.toml: binary named after the instance, edition 2024, toolchain MSRV, workspace lints", async () => {
   const { dir } = await renderCombo(["base", "rust-cli:mytool"]);
+  assert.match(await read(dir, "Cargo.toml"), /lto = "thin"\ncodegen-units = 1\n/);
   const cargo = parseToml(await read(dir, "crates/mytool/Cargo.toml"));
   assert.equal(cargo.package.name, "mytool");
   assert.equal(cargo.package.version, "0.0.0");
@@ -280,7 +281,7 @@ test("rust-tool without rust-cli renders Cargo.toml, rust-toolchain.toml, rust-a
   const { dir } = await renderCombo(["base", "rust-tool:tool"]);
   assert.equal(
     await read(dir, "Cargo.toml"),
-    '[workspace]\nresolver = "3"\nmembers = [\n  "crates/*",\n]\n\n[workspace.lints.rust]\nunsafe_code = "forbid"\n\n[workspace.lints.clippy]\nall = { level = "warn", priority = -1 }\n\n[profile.dev]\ndebug = "line-tables-only"\n\n# Dependencies need no debug info; keeps target/ (and the CI cache) about a quarter smaller.\n[profile.dev.package."*"]\ndebug = false\n\n[profile.release]\nlto = "thin"\n',
+    '[workspace]\nresolver = "3"\nmembers = [\n  "crates/*",\n]\n\n[workspace.lints.rust]\nunsafe_code = "forbid"\n\n[workspace.lints.clippy]\nall = { level = "warn", priority = -1 }\n\n[profile.dev]\ndebug = "line-tables-only"\n\n# Dependencies need no debug info; keeps target/ (and the CI cache) about a quarter smaller.\n[profile.dev.package."*"]\ndebug = false\n\n[profile.release]\nlto = "thin"\ncodegen-units = 1\n',
   );
   assert.equal(
     await read(dir, "rust-toolchain.toml"),
@@ -295,7 +296,7 @@ test("rust-tool without rust-cli renders Cargo.toml, rust-toolchain.toml, rust-a
   const tauri = await renderCombo(["base", "preact-app:web", "tauri-app:desktop"]);
   assert.equal(
     await read(tauri.dir, "Cargo.toml"),
-    '[workspace]\nresolver = "3"\nmembers = [\n  "apps/*/src-tauri",\n]\n\n[workspace.lints.rust]\nunsafe_code = "forbid"\n\n[workspace.lints.clippy]\nall = { level = "warn", priority = -1 }\n\n[profile.dev]\ndebug = "line-tables-only"\n\n# Dependencies need no debug info; keeps target/ (and the CI cache) about a quarter smaller.\n[profile.dev.package."*"]\ndebug = false\n\n[profile.release]\nlto = "thin"\n',
+    '[workspace]\nresolver = "3"\nmembers = [\n  "apps/*/src-tauri",\n]\n\n[workspace.lints.rust]\nunsafe_code = "forbid"\n\n[workspace.lints.clippy]\nall = { level = "warn", priority = -1 }\n\n[profile.dev]\ndebug = "line-tables-only"\n\n# Dependencies need no debug info; keeps target/ (and the CI cache) about a quarter smaller.\n[profile.dev.package."*"]\ndebug = false\n\n[profile.release]\nlto = "thin"\ncodegen-units = 1\n',
   );
   assert.equal(
     await read(tauri.dir, "rust-toolchain.toml"),

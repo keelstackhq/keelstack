@@ -1,0 +1,83 @@
+[[rule]]
+id = "PERF-PG-001"
+level = "must"
+applies = ["postgres"]
+rule = "Each new or changed hot query has an index for its WHERE/JOIN/ORDER BY. Paste `EXPLAIN (ANALYZE, BUFFERS)` in the PR."
+why = "Without an index a query scans the table and slows as it grows."
+sources = ["pg-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "evidence", what = "EXPLAIN (ANALYZE, BUFFERS) output" }
+
+[[rule]]
+id = "PERF-PG-002"
+level = "must"
+applies = ["postgres"]
+rule = "List queries have `LIMIT`. Deep pages use keyset pagination, not `OFFSET`."
+why = "OFFSET reads and discards every skipped row."
+sources = ["index-luke"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-PG-003"
+level = "must"
+applies = ["postgres"]
+rule = "No `SELECT *` in application code."
+why = "Extra columns cost I/O and transfer and defeat index-only scans."
+sources = ["pg-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-PG-004"
+level = "must"
+applies = ["postgres"]
+rule = "Foreign keys are indexed. Indexes on live tables are built `CONCURRENTLY`."
+why = "Unindexed foreign keys make joins and deletes scan; plain index builds block writes."
+sources = ["pg-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-PG-005"
+level = "must"
+applies = ["postgres"]
+rule = "Transactions are short. No network call inside a transaction."
+why = "Long transactions hold locks and delay vacuum."
+sources = ["pg-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-PG-006"
+level = "should"
+applies = ["postgres"]
+rule = "Bulk writes use multi-row `INSERT` or `COPY`."
+why = "Single-row inserts pay a round trip and often a commit each."
+sources = ["pg-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-PG-007"
+level = "must"
+applies = ["postgres"]
+rule = "`statement_timeout` is set for the application role."
+why = "A runaway query holds a connection and resources until stopped."
+sources = ["pg-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }

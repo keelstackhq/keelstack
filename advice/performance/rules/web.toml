@@ -1,0 +1,179 @@
+[[rule]]
+id = "PERF-WEB-001"
+level = "must"
+applies = ["web-ui"]
+rule = "The LCP image is in the HTML, has `fetchpriority=\"high\"` and no `loading=\"lazy\"`."
+why = "A late-discovered or lazy LCP image delays the largest paint."
+sources = ["webdev-cwv"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "lcp_ms", max = 2500, unit = "ms" }
+
+[[rule]]
+id = "PERF-WEB-002"
+level = "must"
+applies = ["web-ui"]
+rule = "Images, embeds and late content have `width`/`height`, `aspect-ratio` or `min-height`."
+why = "Content without reserved space shifts the layout when it loads."
+sources = ["webdev-cwv"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "cls", max = 0.1, unit = "score" }
+
+[[rule]]
+id = "PERF-WEB-003"
+level = "must"
+applies = ["web-ui"]
+rule = "Initial JS stays under the budget. Split by route. `import()` heavy or rare code."
+why = "JS must be downloaded, parsed and run before the page responds."
+sources = ["webdev-budgets"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "js_initial_gzip", max = 150000, unit = "bytes" }
+
+[[rule]]
+id = "PERF-WEB-004"
+level = "must"
+applies = ["web-ui"]
+rule = "No task over 50 ms in an event handler. Yield (`scheduler.yield()`) or move work off the main thread."
+why = "Long tasks block input and raise INP."
+sources = ["webdev-cwv"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "inp_ms", max = 200, unit = "ms" }
+
+[[rule]]
+id = "PERF-WEB-005"
+level = "should"
+applies = ["web-ui"]
+rule = "Lazy-load below-the-fold images. Serve AVIF/WebP with `srcset` and `sizes`."
+why = "Offscreen and oversized images waste bandwidth needed for visible content."
+sources = ["mdn-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WEB-006"
+level = "must"
+applies = ["web-ui"]
+rule = "Fonts: self-hosted WOFF2, `font-display: swap` or `optional`, preload at most two."
+why = "Fonts block or swap text; each preload competes with critical resources."
+sources = ["mdn-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WEB-007"
+level = "should"
+applies = ["web-ui"]
+rule = "Animate only `transform` and `opacity`."
+why = "Other properties trigger layout or paint on every frame."
+sources = ["webdev-cwv"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WEB-008"
+level = "must"
+applies = ["web-ui"]
+rule = "Hashed assets: `Cache-Control: public, max-age=31536000, immutable`. HTML: revalidate."
+why = "Hashed files never change; HTML must pick up new hashes."
+sources = ["rfc9111"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WEB-009"
+level = "should"
+applies = ["web-ui"]
+rule = "Keep pages bfcache-eligible: no `unload` handler, no `no-store` on HTML without need."
+why = "Back/forward cache restores a page without reloading it."
+sources = ["webdev-cwv"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WEB-010"
+level = "should"
+applies = ["web-ui"]
+rule = "Prefetch or prerender the likely next page (Speculation Rules, Astro prefetch)."
+why = "A prefetched page starts navigation with its resources already loaded."
+sources = ["webdev-cwv"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WEB-011"
+level = "should"
+applies = ["web-ui"]
+rule = "Virtualize lists above about 200 rows."
+why = "Large DOMs slow rendering, layout and memory use."
+sources = ["react-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WEB-012"
+level = "must"
+applies = ["web-ui"]
+rule = "Every third-party script is `async`/`defer` and justified in the PR."
+why = "Third-party scripts block the main thread and are outside your control."
+sources = ["webdev-cwv"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WEB-013"
+level = "should"
+applies = ["preact-app"]
+rule = "Preact: signals for hot state, stable keys, no new object as context value on each render."
+why = "Unstable keys and new context objects re-render more than changed."
+sources = ["preact-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WEB-014"
+level = "must"
+applies = ["astro-site"]
+rule = "Astro: no JS by default. Use `client:visible` or `client:idle`; `client:load` only above the fold and interactive. Images through `astro:assets`."
+why = "Every hydrated island ships and runs JavaScript."
+sources = ["astro-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WEB-015"
+level = "must"
+applies = ["astro-site"]
+rule = "An Astro page ships no more JS than the `astro_js_gzip` budget."
+why = "Astro output is mostly static; shipped JS should stay small."
+sources = ["astro-docs"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "astro_js_gzip", max = 50000, unit = "bytes" }

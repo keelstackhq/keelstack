@@ -44,6 +44,7 @@ test("classes: Cargo.toml shared, src seed, AGENTS.md owned, CLAUDE.md seed", as
 
 test("Cargo.toml: named by the service var, pins equal pins.toml [crates], small feature sets", async () => {
   const { dir } = await render(["base", "rust-service"], { service: "api" });
+  assert.match(await read(dir, "Cargo.toml"), /lto = "thin"\ncodegen-units = 1\n/);
   const cargo = parseToml(await read(dir, "crates/api/Cargo.toml"));
   assert.equal(cargo.package.name, "api");
   assert.equal(cargo.package.publish, false);
