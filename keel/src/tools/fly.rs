@@ -16,14 +16,38 @@ pub fn logged_in(r: &dyn Runner, dir: &Path) -> bool {
     ok(r, dir, &["auth", "whoami", "--json"])
 }
 
+/// What flyctl prints (lowercased) for a resource that is not there. Anything else it fails with
+/// (network, auth, API error) says nothing about the resource.
+const NOT_FOUND: [&str; 5] = [
+    "not found",
+    "could not find",
+    "could not resolve app",
+    "could not resolve certificate",
+    "http 404",
+];
+
+fn exists(r: &dyn Runner, dir: &Path, args: &[&str]) -> Result<bool, String> {
+    let c = Cmd::new("fly", args).dir(dir);
+    let o = r.run(&c);
+    if o.code == 0 {
+        return Ok(true);
+    }
+    let err = o.stderr.to_lowercase();
+    if !super::not_found(&o) && NOT_FOUND.iter().any(|m| err.contains(m)) {
+        Ok(false)
+    } else {
+        Err(super::failure(&c, &o))
+    }
+}
+
 /// `fly status --app APP --json` exits 0: the app exists.
-pub fn app_exists(r: &dyn Runner, dir: &Path, app: &str) -> bool {
-    ok(r, dir, &["status", "--app", app, "--json"])
+pub fn app_exists(r: &dyn Runner, dir: &Path, app: &str) -> Result<bool, String> {
+    exists(r, dir, &["status", "--app", app, "--json"])
 }
 
 /// `fly certs show HOST --app APP --json` exits 0: the certificate exists.
-pub fn cert_exists(r: &dyn Runner, dir: &Path, app: &str, host: &str) -> bool {
-    ok(r, dir, &["certs", "show", host, "--app", app, "--json"])
+pub fn cert_exists(r: &dyn Runner, dir: &Path, app: &str, host: &str) -> Result<bool, String> {
+    exists(r, dir, &["certs", "show", host, "--app", app, "--json"])
 }
 
 /// Addresses from `fly ips list --app APP --json`: a JSON array of `{Address, Type}`. `v4` is the

@@ -33,7 +33,7 @@ Node 24+ (checked in preflight).
 Global flags: `-C DIR` (checkout, default `.`), `--json`, `-v`. `up` and `plan` also take
 `--repo`, `--template rust|ts|SOURCE`, `--template-ref REF`, `--pieces ID[:NAME],...`, `--plan FILE`, `--wait SECS`,
 `--token-stdin`, `--confirm ID` (record a human step as done: `agent-env`, `dns`, `backup`, or any checklist id hoist cannot read back, such as `npm-trust:<pkg>` or `crates-trust:<crate>`; stored in `[confirmed] steps`).
-`KEEL_POLL_SECS` sets the gate poll interval; `KEEL_TOOL_TIMEOUT_SECS` (default 600) kills a `hoist`, `fly-setup.sh` or `smoke.sh` call that runs longer.
+`KEEL_POLL_SECS` sets the gate poll interval; `KEEL_TOOL_TIMEOUT_SECS` (default 600) kills a `hoist`, `fly-setup.sh` or `smoke.sh` call that runs longer; every other tool call is killed after 600 s.
 
 ## Steps
 
@@ -44,7 +44,7 @@ Global flags: `-C DIR` (checkout, default `.`), `--json`, `-v`. `up` and `plan` 
 | 3 | render | renders the template (at `template_ref`) and pieces with splice on a branch, commits only the files it wrote |
 | 4 | governance | `bosun init`, optional plan import |
 | 5 | settings | `hoist apply` for repo settings for everything but the `cloudflare` area (left to dns and backup) |
-| 6 | token | stores the bot PAT as an environment secret (human gate) |
+| 6 | token | stores the bot PAT as an environment secret (human gate); `--token-stdin` always stores, so it replaces an expired PAT |
 | 7 | agent-env | writes `.keel/cloud-setup.sh` for the cloud environment (human gate) |
 | 8 | deploy | `[deploy.fly]`: runs the hull `scripts/fly-setup.sh` (app, volume, secrets, certificate; exit 3 = log in and install flyctl/gh) and stores the production deploy token (needs `fly auth login`) |
 | 9 | dns | A/AAAA records for the host, through hoist `[cloudflare.dns]` (`targets = "fly"`; `no_mail = true` in `[deploy.fly]` adds SPF and DMARC) when `dns = "cloudflare"` and `CLOUDFLARE_API_TOKEN` is set (Zone Read + DNS Write); else it lists the records to add (a shared v4 is used when the app has no dedicated one; with `dns = "none"` the step never fails); `keel up --confirm dns` records that you added them (for the current host: a changed host voids it) |

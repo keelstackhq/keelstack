@@ -158,10 +158,30 @@ pub fn sleep_interruptible(d: Duration) {
 /// already buffered, so only a grandchild that keeps the pipes open can make it wait this long.
 pub const PIPE_GRACE: Duration = Duration::from_secs(10);
 
+/// The timeout of a call that sets none, so a hung tool never hangs keel. No [`Runner`] call is
+/// interactive (the PAT prompt and `keel owner` do not go through it).
+pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
+
+fn effective_timeout(cmd: &Cmd) -> Duration {
+    #[cfg(test)]
+    if cmd.timeout.is_none()
+        && let Some(t) = TEST_DEFAULT_TIMEOUT.get()
+    {
+        return t;
+    }
+    cmd.timeout.unwrap_or(DEFAULT_TIMEOUT)
+}
+
 #[cfg(test)]
 thread_local! {
     /// Tests only: a shorter grace after a normal exit.
     static TEST_GRACE: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Tests only: a shorter timeout for calls that set none.
+    static TEST_DEFAULT_TIMEOUT: std::cell::Cell<Option<Duration>> = const { std::cell::Cell::new(None) };
 }
 
 /// The one deadline (from now) for reading both pipes once the child is gone.
@@ -299,8 +319,8 @@ impl Runner for SystemRunner {
         if let Some(p) = child_path(cmd) {
             c.env("PATH", p);
         }
-        // Own process group only when a timeout must stop the grandchildren too (flyctl under
-        // fly-setup.sh). Runs without a timeout stay in keel's group, so the child is never a
+        // Own process group only when an explicit timeout must stop the grandchildren too (flyctl
+        // under fly-setup.sh). Runs on the default timeout stay in keel's group, so the child is never a
         // background group (no SIGTTIN on tty reads) and Ctrl-C reaches it directly.
         #[cfg(unix)]
         let grouped = cmd.timeout.is_some();
@@ -361,7 +381,8 @@ impl Runner for SystemRunner {
                 .take()
                 .map(|p| Box::new(p) as Box<dyn Read + Send>),
         );
-        let deadline = cmd.timeout.map(|t| Instant::now() + t);
+        let timeout = effective_timeout(cmd);
+        let deadline = Instant::now() + timeout;
         let mut timed_out = false;
         #[cfg_attr(not(unix), allow(unused_mut))]
         let mut forwarded = false;
@@ -390,7 +411,7 @@ impl Runner for SystemRunner {
                 let _ = child.kill();
                 kill_at = None;
             }
-            if deadline.is_some_and(|d| Instant::now() >= d) {
+            if Instant::now() >= deadline {
                 timed_out = true;
                 #[cfg(unix)]
                 signal_child("KILL", child.id(), grouped);
@@ -421,7 +442,7 @@ impl Runner for SystemRunner {
         let (stdout, mut stderr) = (got(out_rx), got(err_rx));
         match status {
             Ok(_) if timed_out => {
-                let secs = cmd.timeout.map_or(0, |t| t.as_secs());
+                let secs = timeout.as_secs();
                 if !stderr.is_empty() && !stderr.ends_with('\n') {
                     stderr.push('\n');
                 }
@@ -703,5 +724,16 @@ mod tests {
         let out = SystemRunner.run(&c);
         assert_eq!(out.code, 4);
         assert_eq!(out.stdout, "hello");
+    }
+
+    #[test]
+    fn a_call_without_a_timeout_gets_the_default_one() {
+        TEST_DEFAULT_TIMEOUT.set(Some(Duration::from_secs(1)));
+        let started = Instant::now();
+        let out = SystemRunner.run(&Cmd::new("sleep", &["5"]));
+        TEST_DEFAULT_TIMEOUT.set(None);
+        assert!(started.elapsed() < Duration::from_secs(4), "{out:?}");
+        assert_eq!(out.code, 124, "{out:?}");
+        assert!(out.stderr.contains("timed out after 1 s"), "{}", out.stderr);
     }
 }

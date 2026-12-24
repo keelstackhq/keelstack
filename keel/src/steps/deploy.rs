@@ -79,14 +79,20 @@ impl Step for Deploy {
         }
         let repo = repo(cx)?;
         let mut missing = Vec::new();
-        if !fly::app_exists(cx.runner, &cx.dir, &f.app) {
-            missing.push(format!("fly app {}", f.app));
+        match fly::app_exists(cx.runner, &cx.dir, &f.app) {
+            Ok(true) => {}
+            Ok(false) => missing.push(format!("fly app {}", f.app)),
+            Err(e) => return Ok(Check::Failed(e)),
         }
-        if !fly::cert_exists(cx.runner, &cx.dir, &f.app, &f.host) {
-            missing.push(format!("certificate for {}", f.host));
+        match fly::cert_exists(cx.runner, &cx.dir, &f.app, &f.host) {
+            Ok(true) => {}
+            Ok(false) => missing.push(format!("certificate for {}", f.host)),
+            Err(e) => return Ok(Check::Failed(e)),
         }
-        if !gh::secret_exists(cx.runner, &repo, "production", "FLY_API_TOKEN") {
-            missing.push("FLY_API_TOKEN in the production environment".into());
+        match gh::secret_exists(cx.runner, &repo, "production", "FLY_API_TOKEN") {
+            Ok(true) => {}
+            Ok(false) => missing.push("FLY_API_TOKEN in the production environment".into()),
+            Err(e) => return Ok(Check::Failed(e)),
         }
         Ok(if missing.is_empty() {
             Check::Done(format!("fly app {} at {}", f.app, f.host))
@@ -233,7 +239,12 @@ pub(crate) mod tests {
         ));
         let r = FakeRunner::new()
             .on(&["fly", "auth", "whoami"], Out::ok("{}"))
-            .on(&["fly", "status"], Out::with(1, "", "no app"));
+            .on(&["fly", "status"], Out::with(1, "", "Error: app not found"))
+            .on(
+                &["fly", "certs", "show"],
+                Out::with(1, "", "Error: certificate not found"),
+            )
+            .on(&["gh", "api"], Out::with(1, "", "gh: Not Found (HTTP 404)"));
         let Check::Todo(m) = run(&r, &d, fly_manifest(), false) else {
             panic!()
         };
@@ -290,5 +301,41 @@ pub(crate) mod tests {
         assert_eq!(h.id, "deploy");
         assert_eq!(h.title, "Log in to Fly.io and install flyctl/gh");
         assert_eq!(h.command, login_step().command);
+    }
+
+    #[test]
+    fn a_fly_or_gh_error_is_not_a_missing_resource() {
+        let broken = |prefix: &[&str], err: &str| {
+            let r = all_ok().on(prefix, Out::with(1, "", err));
+            run(&r, &dir(true), fly_manifest(), false)
+        };
+        let c = broken(&["fly", "status"], "Error: connection refused");
+        assert!(
+            matches!(&c, Check::Failed(m) if m.contains("connection refused")),
+            "{c:?}"
+        );
+        let c = broken(
+            &["fly", "certs", "show"],
+            "Error: could not resolve host: api.fly.io",
+        );
+        assert!(matches!(c, Check::Failed(_)), "{c:?}");
+        let c = broken(
+            &[
+                "gh",
+                "api",
+                "repos/owner/name/environments/production/secrets/FLY_API_TOKEN",
+            ],
+            "gh: Server Error (HTTP 500)",
+        );
+        assert!(matches!(c, Check::Failed(_)), "{c:?}");
+        // A real "not there" is still work to do.
+        for err in [
+            "Error: app not found",
+            "Error: Could not find App \"app\"",
+            "Error: failed to get app: Could not resolve App",
+        ] {
+            let c = broken(&["fly", "status"], err);
+            assert!(matches!(c, Check::Todo(_)), "{err}: {c:?}");
+        }
     }
 }

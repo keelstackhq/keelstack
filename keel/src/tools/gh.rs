@@ -193,16 +193,22 @@ pub fn installed_apps(r: &dyn Runner, repo: &str, slugs: &[&str]) -> Result<Vec<
     Ok(found)
 }
 
-pub fn secret_exists(r: &dyn Runner, repo: &str, env: &str, name: &str) -> bool {
-    r.run(&Cmd::new(
+/// Whether the environment secret exists. Only an HTTP 404 says it does not; any other failure
+/// (no login, no permission, no network) is `Err`.
+pub fn secret_exists(r: &dyn Runner, repo: &str, env: &str, name: &str) -> Result<bool, String> {
+    let c = Cmd::new(
         "gh",
         &[
             "api",
             &format!("repos/{repo}/environments/{env}/secrets/{name}"),
         ],
-    ))
-    .code
-        == 0
+    );
+    let o = r.run(&c);
+    match o.code {
+        0 => Ok(true),
+        _ if o.stderr.contains("HTTP 404") => Ok(false),
+        _ => Err(failure(&c, &o)),
+    }
 }
 
 /// A run of a workflow.
