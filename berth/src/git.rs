@@ -611,14 +611,132 @@ pub fn has_submodules(wt: &Path) -> Result<bool, BerthError> {
             .any(|s| wt.join(s).join(".git").exists()))
 }
 
-/// A commit that HEAD or a ref (branch, tag, stash) of the repository at `git_dir` has and none
-/// of its remote-tracking branches.
-pub fn unpushed(git_dir: &Path) -> Result<Option<String>, BerthError> {
-    // Its `core.worktree` may be gone, and git would fail to enter it.
-    let args = ["--git-dir=.", "--work-tree=."].map(OsStr::new);
-    let list = ["rev-list", "--max-count=1", "--all", "--not", "--remotes"].map(OsStr::new);
-    let sha = text(&run_os(git_dir, &[&args[..], &list[..]].concat())?);
-    Ok((!sha.is_empty()).then_some(sha))
+/// Run git on the repository at `git_dir` alone: its `core.worktree` may be gone, and git would
+/// fail to enter it.
+fn run_bare(git_dir: &Path, args: &[&str], stdin: String) -> Result<Vec<u8>, BerthError> {
+    let bare = ["--git-dir=.", "--work-tree=."];
+    let args: Vec<&OsStr> = bare.iter().chain(args).map(OsStr::new).collect();
+    let out = exec(git_dir, &args, Some(stdin.into_bytes()))?;
+    if out.status.success() {
+        Ok(out.stdout)
+    } else {
+        Err(failure(&args, &out))
+    }
+}
+
+/// Those of `shas` that are commits the repository at `git_dir` has.
+fn present(git_dir: &Path, shas: &BTreeSet<String>) -> Result<Vec<String>, BerthError> {
+    let input = shas.iter().map(|s| format!("{s}^{{commit}}\n")).collect();
+    let raw = run_bare(git_dir, &["cat-file", "--batch-check"], input)?;
+    // `<oid> commit <size>` or `<input> missing`
+    let found = text(&raw);
+    let found = found.lines().filter_map(|l| l.split_once(" commit "));
+    Ok(found.map(|(sha, _)| sha.to_string()).collect())
+}
+
+/// The submodule commits recorded in those of `commits` the repository at `git_dir` has.
+pub fn gitlinks(
+    git_dir: &Path,
+    commits: &BTreeSet<String>,
+) -> Result<BTreeSet<String>, BerthError> {
+    let mut links = BTreeSet::new();
+    for commit in present(git_dir, commits)? {
+        let raw = run_bare(git_dir, &["ls-tree", "-r", "-z", &commit], String::new())?;
+        for entry in raw.split(|b| *b == 0) {
+            // `<mode> <type> <oid>\t<path>`
+            if let Some(rest) = entry.strip_prefix(b"160000 commit ")
+                && let Some(sha) = rest.split(|b| *b == b'\t').next()
+            {
+                links.insert(text(sha));
+            }
+        }
+    }
+    Ok(links)
+}
+
+/// The commits HEAD of the clone at `git_dir` has been on, `None` unless that is known since the
+/// clone was made (reflogs off or expired, the reftable format, linked worktrees with their own).
+fn head_history(git_dir: &Path) -> Result<Option<BTreeSet<String>>, BerthError> {
+    let file = git_dir.join("logs").join("HEAD");
+    let raw = match fs::read(&file) {
+        Ok(raw) => raw,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(io_err(&file, e)),
+    };
+    // `<old> <new> <who> <when>\t<why>`, oldest first; each one starts where the last one ended.
+    let log = text(&raw);
+    let mut seen = BTreeSet::new();
+    let mut last: Option<&str> = None;
+    for line in log.lines() {
+        let mut ids = line.split(' ');
+        let (Some(old), Some(new)) = (ids.next(), ids.next()) else {
+            return Ok(None);
+        };
+        if !last.map_or(old.bytes().all(|b| b == b'0'), |last| last == old) {
+            return Ok(None);
+        }
+        seen.insert(new.to_string());
+        last = Some(new);
+    }
+    // An error is a branch without commits: no match below.
+    let head = run_bare(git_dir, &["rev-parse", "HEAD"], String::new());
+    let head = text(&head.unwrap_or_default());
+    let complete = last == Some(head.as_str()) && !git_dir.join("worktrees").exists();
+    Ok(complete.then_some(seen))
+}
+
+/// The tags of the clone at `git_dir` that `git clone` did not write: it packs its own.
+fn loose_tags(git_dir: &Path) -> Result<Vec<String>, BerthError> {
+    let file = git_dir.join("packed-refs");
+    let packed = match fs::read(&file) {
+        Ok(raw) => text(&raw),
+        Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(io_err(&file, e)),
+    };
+    let packed: BTreeSet<&str> = packed.lines().collect();
+    let format = "--format=%(objectname) %(refname)";
+    let raw = run_bare(
+        git_dir,
+        &["for-each-ref", format, "refs/tags"],
+        String::new(),
+    )?;
+    let tags = text(&raw);
+    let loose = tags.lines().filter(|line| !packed.contains(line));
+    Ok(loose
+        .filter_map(|line| line.split_once(' '))
+        .map(|(sha, _)| sha.to_string())
+        .collect())
+}
+
+/// A commit that HEAD or a ref (branch, tag, stash) of the submodule clone at `git_dir` has and
+/// the remote may not: no remote-tracking branch has it, nor one of the `upstream` commits. A tag
+/// counts unless it is as `git clone` wrote it and HEAD never was on such a commit of it.
+pub fn unpushed(git_dir: &Path, upstream: &BTreeSet<String>) -> Result<Option<String>, BerthError> {
+    let known: String = present(git_dir, upstream)?
+        .iter()
+        .map(|sha| format!("^{sha}\n"))
+        .collect();
+    let all = ["--all", "--not", "--remotes"];
+    let list = |options: &[&str], input: String| {
+        let args = [&["rev-list", "--stdin"], options, &all].concat();
+        run_bare(git_dir, &args, input).map(|raw| text(&raw))
+    };
+    let first = |out: String| out.lines().next().map(str::to_string);
+    let Some(history) = head_history(git_dir)? else {
+        return Ok(first(list(&["--max-count=1"], known)?));
+    };
+    let mut input = known.clone();
+    for sha in loose_tags(git_dir)? {
+        input.push_str(&sha);
+        input.push('\n');
+    }
+    let sha = first(list(&["--max-count=1", "--exclude=refs/tags/*"], input)?);
+    if sha.is_some() {
+        return Ok(sha);
+    }
+    let tagged = list(&[], known)?;
+    let local = tagged.lines().find(|sha| history.contains(*sha));
+    Ok(local.map(str::to_string))
 }
 
 /// The multi-step git operation `wt` is in the middle of, if any.

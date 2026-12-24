@@ -92,7 +92,7 @@ fn judge(ctx: &Ctx, entry: &Entry, base: &str, base_name: &str) -> Result<Verdic
     if !git::is_merged(main, &entry.branch, base)? {
         return keep(format!("not merged into {base_name}"));
     }
-    if let Some(risk) = work_at_risk(main, &worktree)? {
+    if let Some(risk) = work_at_risk(main, &worktree, &entry.base)? {
         return keep(risk.what);
     }
     Ok(Verdict::Remove)

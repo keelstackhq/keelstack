@@ -682,6 +682,168 @@ fn work_in_a_submodule_is_kept() {
     }
 }
 
+/// `with_submodule`, cloned with `init`, of an upstream with the tag `rel` on a commit no branch
+/// has and with `main` one commit past the recorded one.
+fn with_released_submodule(setup: &str, init: &[&str]) -> Fixture {
+    let fx = Fixture::new();
+    fx.config(&fx.repo, "", &format!("[setup]\nrun = '''{setup}'''"));
+    let sub = fx.add_repo("sub");
+    let url = common::sh_path(&sub);
+    // `--depth` needs a URL.
+    let url = format!(
+        "file://{}{url}",
+        if url.starts_with('/') { "" } else { "/" }
+    );
+    let add = ["submodule", "add", "-q", &url, "mod"];
+    git(&fx.repo, &[&ALLOW[..], &add[..]].concat());
+    git(&fx.repo, &["commit", "-q", "-m", "submodule"]);
+    let commit = ["commit", "-q", "--allow-empty", "-m"];
+    git(&sub, &["checkout", "-q", "--detach"]);
+    git(&sub, &[&commit[..], &["release"]].concat());
+    git(&sub, &["tag", "-a", "-m", "rel", "rel"]);
+    git(&sub, &["checkout", "-q", "main"]);
+    git(&sub, &[&commit[..], &["later"]].concat());
+    if !init.is_empty() {
+        up(&fx, "a");
+        git(&wt(&fx, "a"), &[&ALLOW[..], &UPDATE[..], init].concat());
+    }
+    fx
+}
+
+const ALLOW: [&str; 2] = ["-c", "protocol.file.allow=always"];
+const UPDATE: [&str; 3] = ["submodule", "update", "-q"];
+
+/// Commits that came from the remote are no work, also when none of its branches has them.
+#[test]
+fn an_untouched_submodule_is_no_work() {
+    for init in [&["--init"][..], &["--init", "--depth", "1"]] {
+        let fx = with_released_submodule("true", init);
+        let sub = wt(&fx, "a").join("mod");
+        let odd = git(&sub, &["rev-list", "--all", "--not", "--remotes"]);
+        assert!(!odd.is_empty(), "{init:?}: the fixture shows nothing");
+        let out = berth(&fx, &["down", "a"]);
+        assert_eq!(out.status.code(), Some(0), "{init:?} {}", stderr(&out));
+        assert!(!wt(&fx, "a").exists());
+    }
+}
+
+/// The commit a submodule records for one nested in it came from the remote as well.
+#[test]
+fn an_untouched_nested_submodule_is_no_work() {
+    let fx = with_released_submodule("true", &[]);
+    let (sub, deep) = (fx.root.path().join("sub"), fx.add_repo("deep"));
+    let url = git(
+        &fx.repo,
+        &["config", "-f", ".gitmodules", "submodule.mod.url"],
+    );
+    let url = url.trim().replace("/sub", "/deep");
+    let add = ["submodule", "add", "-q", &url, "nested"];
+    git(&sub, &[&ALLOW[..], &add[..]].concat());
+    git(&sub, &["commit", "-q", "-m", "nested"]);
+    git(&deep, &["commit", "-q", "--allow-empty", "-m", "later"]);
+    let remote = ["submodule", "update", "-q", "--init", "--remote"];
+    git(&fx.repo, &[&ALLOW[..], &remote[..]].concat());
+    git(&fx.repo, &["commit", "-q", "-am", "bump"]);
+    git(
+        &sub,
+        &["commit", "-q", "--allow-empty", "-m", "later still"],
+    );
+    up(&fx, "a");
+    let init = ["--init", "--recursive", "--depth", "1"];
+    git(
+        &wt(&fx, "a"),
+        &[&ALLOW[..], &UPDATE[..], &init[..]].concat(),
+    );
+
+    let nested = wt(&fx, "a").join("mod/nested");
+    let odd = git(&nested, &["rev-list", "--all", "--not", "--remotes"]);
+    assert!(!odd.is_empty(), "the fixture shows nothing");
+    git(&nested, &["checkout", "-q", "-b", "side"]);
+    git(&nested, &["commit", "-q", "--allow-empty", "-m", "x"]);
+    git(&nested, &["checkout", "-q", "--detach", "HEAD~1"]);
+    let v = json(&berth(&fx, &["down", "a", "--json"]));
+    assert!(item(&v, "a").1.contains("on no remote branch"), "{v}");
+    git(&nested, &["branch", "-q", "-D", "side"]);
+    let out = berth(&fx, &["down", "a"]);
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
+}
+
+/// What tells commits of the remote from local ones never hides a local one.
+#[test]
+fn local_commits_beside_upstream_ones_are_kept() {
+    let commit = &["commit", "-q", "--allow-empty", "-m", "x"][..];
+    let back = &["checkout", "-q", "--detach", "HEAD@{1}"][..];
+    let cases: [&[&[&str]]; 5] = [
+        // Recorded in the task branch only.
+        &[commit, &["-C", "..", "commit", "-q", "-am", "bump"]],
+        &[commit, &["tag", "mine"], &["pack-refs", "--all"], back],
+        &[commit, &["tag", "-f", "rel"], back],
+        // Without a reflog nobody knows who made a tagged commit.
+        &[
+            &["config", "core.logAllRefUpdates", "false"],
+            commit,
+            &["tag", "mine"],
+            &["reflog", "expire", "--expire=all", "--all"],
+            &["pack-refs", "--all"],
+            &["checkout", "-q", "--detach", "HEAD~1"],
+        ],
+        &[commit, &["update-ref", "refs/stash", "HEAD"], back],
+    ];
+    for (n, steps) in cases.into_iter().enumerate() {
+        for init in [&["--init"][..], &["--init", "--depth", "1"]] {
+            let fx = with_released_submodule("true", init);
+            let sub = wt(&fx, "a").join("mod");
+            for step in steps {
+                git(&sub, step);
+            }
+            let out = berth(&fx, &["down", "a", "--json"]);
+            let v = json(&out);
+            assert_eq!(out.status.code(), Some(1), "case {n} {init:?}: {v}");
+            assert!(item(&v, "a").1.contains("on no remote branch"), "{v}");
+            assert!(sub.join(".git").exists());
+        }
+    }
+}
+
+/// A tag made without HEAD ever being there: the reflog does not know its commit.
+#[test]
+fn a_tag_the_clone_did_not_bring_is_kept() {
+    let fx = with_released_submodule("true", &["--init"]);
+    let sub = wt(&fx, "a").join("mod");
+    let tree = ["commit-tree", "-p", "HEAD", "-m", "x", "HEAD^{tree}"];
+    let sha = git(&sub, &tree);
+    git(&sub, &["tag", "mine", sha.trim()]);
+    let v = json(&berth(&fx, &["down", "a", "--json"]));
+    let reason = item(&v, "a").1;
+    assert!(reason.contains(&sha[..12]), "{reason}");
+}
+
+/// The rollback of a failed `up` deletes the clones too: setup's own go, commits stay.
+#[test]
+fn rollback_keeps_commits_in_a_submodule() {
+    let init = "git -c protocol.file.allow=always submodule update -q --init";
+    let side = "git -C mod checkout -q -b side && git -C mod commit -q --allow-empty -m x \
+                && git -C mod checkout -q --detach HEAD~1";
+    for (setup, kept) in [
+        (format!("{init} --depth 1; touch mod/built; exit 1"), false),
+        (format!("{init}; {side}; exit 1"), true),
+        (
+            format!("{init}; {side}; git submodule deinit -q mod; exit 1"),
+            true,
+        ),
+    ] {
+        let fx = with_released_submodule(&setup, &[]);
+        let out = berth(&fx, &["up", "a"]);
+        let err = stderr(&out);
+        assert_eq!(out.status.code(), Some(3), "{err}");
+        if kept {
+            assert_kept_as_failed(&fx, &err, "on no remote branch");
+        } else {
+            assert!(!wt(&fx, "a").exists(), "{setup}: {err}");
+        }
+    }
+}
+
 /// `git submodule deinit` keeps the clone; files in a submodule nobody initialised are invisible.
 #[test]
 fn work_beside_a_submodule_checkout_is_kept() {

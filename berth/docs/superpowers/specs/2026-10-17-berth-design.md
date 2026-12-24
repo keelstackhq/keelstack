@@ -424,7 +424,11 @@ git itself sets while it adds a worktree (reason `initializing`, left by a kill)
 Submodule clones live in the worktree's git dir and go with it. So `down` also refuses, before
 teardown, when a submodule (nested ones too) is dirty, has an operation in progress, holds files
 without being initialised, or its clone (checked out or not) has a commit in HEAD, a branch, a tag
-or the stash that no remote-tracking branch has. git refuses every worktree with initialised submodules, so
+or the stash that the remote may not have. The remote has what a remote-tracking branch or the
+submodule commit recorded in the task's `base` commit contains (nested: recorded in that one). A
+tag counts too, unless it is as `git clone` wrote it (in `packed-refs`) and the reflog of HEAD,
+complete since the clone, never was on one of its commits. The rollback of a failed `up` checks
+the clones for such commits too and keeps the worktree as `failed`. git refuses every worktree with initialised submodules, so
 once they pass, berth gives git `--force` for them.
 The database is dropped from the recorded `db` entry (config edits after `up` change nothing),
 after teardown and before the worktree goes, with the worktree as cwd (the main checkout if it is

@@ -1,6 +1,7 @@
 //! `berth down` (spec §11): remove the worktree of a task, free its ports, drop its entry.
 //! The branch stays unless `--delete-branch` and it is merged into `[worktree].base`.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 use std::time::Duration;
 
@@ -83,20 +84,34 @@ impl Risk {
 
 /// What removing the registered worktree `wt` would lose: a git operation in progress,
 /// uncommitted changes, or a HEAD no ref has. Of a missing directory git still knows the HEAD.
-pub(crate) fn work_at_risk(main: &Path, wt: &WorktreeInfo) -> Result<Option<Risk>, BerthError> {
-    at_risk(main, wt, false)
+/// `base` is the commit the task started from.
+pub(crate) fn work_at_risk(
+    main: &Path,
+    wt: &WorktreeInfo,
+    base: &str,
+) -> Result<Option<Risk>, BerthError> {
+    at_risk(main, wt, base, false)
 }
 
 /// `work_at_risk` for the rollback of a failed `up`: the untracked files are setup's output (a
 /// failed install leaves plenty), not work.
-pub(crate) fn rollback_risk(main: &Path, path: &Path) -> Result<Option<Risk>, BerthError> {
+pub(crate) fn rollback_risk(
+    main: &Path,
+    path: &Path,
+    base: &str,
+) -> Result<Option<Risk>, BerthError> {
     match find_worktree(main, path)? {
-        Some(wt) => at_risk(main, &wt, true),
+        Some(wt) => at_risk(main, &wt, base, true),
         None => Ok(None),
     }
 }
 
-fn at_risk(main: &Path, wt: &WorktreeInfo, rollback: bool) -> Result<Option<Risk>, BerthError> {
+fn at_risk(
+    main: &Path,
+    wt: &WorktreeInfo,
+    base: &str,
+    rollback: bool,
+) -> Result<Option<Risk>, BerthError> {
     if wt.path.exists() {
         if let Some(risk) = unreadable(&wt.path) {
             return Ok(Some(risk));
@@ -117,16 +132,26 @@ fn at_risk(main: &Path, wt: &WorktreeInfo, rollback: bool) -> Result<Option<Risk
         if let Some(edit) = git::hidden_edit(&wt.path)? {
             return Ok(Some(hidden(&edit)));
         }
-        if !rollback && let Some(risk) = submodule_risk(&wt.path)? {
-            return Ok(Some(risk));
+        if git::has_submodules(&wt.path)? || !git::submodules(&wt.path)?.is_empty() {
+            // Older than the worktree, so what it records was not made in the clones there.
+            let base = BTreeSet::from([base.to_string()]);
+            let mut upstream = git::gitlinks(&git::git_dir(main)?, &base)?;
+            if let Some(risk) = submodule_risk(&wt.path, &mut upstream, rollback)? {
+                return Ok(Some(risk));
+            }
         }
     }
     lost_head(main, wt)
 }
 
 /// Work in the submodules of `wt`. Their clones live in the git dir of the worktree and are
-/// deleted with it, so a commit is safe only when a remote has it.
-fn submodule_risk(wt: &Path) -> Result<Option<Risk>, BerthError> {
+/// deleted with it, so a commit is safe only when a remote has it. `upstream` commits came from one;
+/// those they record as nested submodules are added. A rollback looks for commits only.
+fn submodule_risk(
+    wt: &Path,
+    upstream: &mut BTreeSet<String>,
+    rollback: bool,
+) -> Result<Option<Risk>, BerthError> {
     for sub in git::submodules(wt)? {
         let dir = wt.join(&sub);
         let name = sub.display();
@@ -138,7 +163,7 @@ fn submodule_risk(wt: &Path) -> Result<Option<Risk>, BerthError> {
         };
         if std::fs::symlink_metadata(dir.join(".git")).is_err() {
             // git status says nothing about files here.
-            if std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some()) {
+            if !rollback && std::fs::read_dir(&dir).is_ok_and(|mut d| d.next().is_some()) {
                 return inside(Risk::new(
                     "files without a checkout",
                     "move them out of the worktree",
@@ -149,28 +174,34 @@ fn submodule_risk(wt: &Path) -> Result<Option<Risk>, BerthError> {
         if let Some(risk) = unreadable(&dir) {
             return inside(risk);
         }
-        if let Some(name) = git::operation_in_progress(&dir)? {
-            return inside(Risk::new(
-                format!("{name} in progress"),
-                "finish or abort it",
-            ));
+        if !rollback {
+            if let Some(name) = git::operation_in_progress(&dir)? {
+                return inside(Risk::new(
+                    format!("{name} in progress"),
+                    "finish or abort it",
+                ));
+            }
+            if git::dirty(&dir)? {
+                return inside(Risk::new("uncommitted changes", "commit and push them"));
+            }
+            if let Some(edit) = git::hidden_edit(&dir)? {
+                return inside(hidden(&edit));
+            }
         }
-        if git::dirty(&dir)? {
-            return inside(Risk::new("uncommitted changes", "commit and push them"));
-        }
-        if let Some(edit) = git::hidden_edit(&dir)? {
-            return inside(hidden(&edit));
-        }
-        if let Some(sha) = git::unpushed(&git::git_dir(&dir)?)? {
+        let clone = git::git_dir(&dir)?;
+        upstream.extend(git::gitlinks(&clone, upstream)?);
+        if let Some(sha) = git::unpushed(&clone, upstream)? {
             return inside(unpushed(&sha));
         }
-        if let Some(risk) = submodule_risk(&dir)? {
+        if let Some(risk) = submodule_risk(&dir, upstream, rollback)? {
             return inside(risk);
         }
     }
     // Clones of submodules that are not checked out now (`git submodule deinit`, another branch).
+    // A clone comes before those nested in it.
     for dir in git::module_dirs(wt)? {
-        if let Some(sha) = git::unpushed(&dir)? {
+        upstream.extend(git::gitlinks(&dir, upstream)?);
+        if let Some(sha) = git::unpushed(&dir, upstream)? {
             let risk = unpushed(&sha);
             return Ok(Some(Risk::new(
                 format!("{} in the submodule clone {}", risk.what, dir.display()),
@@ -232,7 +263,7 @@ fn hidden(edit: &git::HiddenEdit) -> Risk {
 /// `berth down --force <task>` with what it would discard: `--force` skips the work check.
 pub(crate) fn force_advice(main: &Path, entry: &Entry) -> String {
     let risk = match find_worktree(main, &entry.path) {
-        Ok(Some(wt)) => work_at_risk(main, &wt),
+        Ok(Some(wt)) => work_at_risk(main, &wt, &entry.base),
         Ok(None) => Ok(None),
         Err(err) => Err(err),
     };
@@ -361,7 +392,7 @@ pub(crate) fn down_task(
     let mut refusals = Vec::new();
     if !force
         && let Some(wt) = &worktree
-        && let Some(risk) = work_at_risk(main, wt)?
+        && let Some(risk) = work_at_risk(main, wt, &entry.base)?
     {
         let advice = risk.advice(mode, task);
         let reason = match mode {
@@ -490,7 +521,7 @@ pub(crate) fn down_task(
             let risk = if force {
                 lost_head(main, &wt)
             } else {
-                work_at_risk(main, &wt)
+                work_at_risk(main, &wt, &entry.base)
             };
             match risk {
                 Ok(Some(risk)) if !force => {

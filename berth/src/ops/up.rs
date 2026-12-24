@@ -782,7 +782,7 @@ impl Job<'_> {
 
     /// A check that fails counts as work: nobody knows what is there.
     fn has_work_at_risk(&self) -> bool {
-        let why = match rollback_risk(&self.repo.main, self.path) {
+        let why = match rollback_risk(&self.repo.main, self.path, self.base_sha) {
             Ok(risk) => risk.map(|risk| risk.what),
             Err(err) => Some(format!("cannot check for work ({})", err.reason())),
         };
