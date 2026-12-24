@@ -58,6 +58,7 @@ pub fn run(mut cli: Cli) -> CmdResult {
         Command::Answer(a) => cli::answer::run(dir, a),
         Command::Lesson(a) => cli::lesson::run(dir, a),
         Command::Followups(a) => cli::followups::run(dir, a),
+        Command::Advice(a) => cli::advice::run(dir, a, cli.json),
         Command::Hook(a) => hooks::dispatch(dir, a),
         Command::Owner(a) => cli::owner::run(dir, a),
         Command::GateApp(a) => cli::gate_app::run(dir, a),

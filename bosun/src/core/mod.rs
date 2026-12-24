@@ -2,6 +2,7 @@
 //! `tests/core_is_pure.rs` enforces it.
 
 pub mod adopt;
+pub mod advice;
 pub mod agreement;
 pub mod answer;
 pub mod approve;

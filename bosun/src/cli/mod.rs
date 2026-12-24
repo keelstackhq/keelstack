@@ -4,6 +4,7 @@
 use clap::{Args, Parser, Subcommand};
 
 pub mod adopt;
+pub mod advice;
 pub mod answer;
 pub mod approve;
 pub mod ask;
@@ -208,6 +209,9 @@ pub enum Command {
     /// Non-blocking review findings in one rolling issue (D-028).
     #[command(subcommand)]
     Followups(FollowupsCmd),
+    /// Security and performance rules for agents (`advice/`).
+    #[command(subcommand)]
+    Advice(AdviceCmd),
     /// Claude Code hook entry points.
     #[command(subcommand)]
     Hook(HookCmd),
@@ -338,6 +342,7 @@ pub const COMMANDS: &[&str] = &[
     "merge",
     "owners",
     "rules",
+    "advice",
 ];
 
 impl Command {
@@ -385,6 +390,8 @@ impl Command {
             Command::Lesson(LessonCmd::Hit(_)) => "lesson hit",
             Command::Lesson(LessonCmd::Capture(_)) => "lesson capture",
             Command::Lesson(LessonCmd::Triage(_)) => "lesson triage",
+            Command::Advice(AdviceCmd::Build(_)) => "advice build",
+            Command::Advice(AdviceCmd::Show(_)) => "advice show",
             Command::Hook(HookCmd::PreToolUse) => "hook pre-tool-use",
             Command::Hook(HookCmd::PostToolUse) => "hook post-tool-use",
             Command::Hook(HookCmd::SessionStart) => "hook session-start",
@@ -1051,6 +1058,36 @@ pub struct FollowupsAddArgs {
     /// The verdict JSON: `-` for stdin, or a file.
     #[arg(long, default_value = "-")]
     pub from: String,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AdviceCmd {
+    /// Validate `advice/` and write `advice/dist/` and the embedded copy (keelstack monorepo).
+    Build(AdviceBuildArgs),
+    /// Print the rules of the use cases of these paths; no arguments: all active ones.
+    Show(AdviceShowArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct AdviceBuildArgs {
+    /// Write nothing; fail and name each generated file that is stale or missing.
+    #[arg(long)]
+    pub check: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct AdviceShowArgs {
+    /// Repo-relative files you are about to change.
+    pub paths: Vec<String>,
+    /// Add a use case by id (repeatable).
+    #[arg(long = "usecase", value_name = "ID")]
+    pub usecases: Vec<String>,
+    /// Only this topic.
+    #[arg(long)]
+    pub topic: Option<String>,
+    /// Only `must` rules.
+    #[arg(long)]
+    pub must: bool,
 }
 
 #[derive(Debug, Subcommand)]

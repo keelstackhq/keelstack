@@ -1,0 +1,334 @@
+{
+  "version": "0000-00-00.430a6340",
+  "topics": [
+    "security",
+    "performance"
+  ],
+  "usecases": [
+    {
+      "id": "any",
+      "when": "You change anything in a repo.",
+      "pieces": [],
+      "paths": [],
+      "always": true
+    },
+    {
+      "id": "agent-work",
+      "when": "You are an AI agent that reads fetched content, runs commands or edits config.",
+      "pieces": [],
+      "paths": [],
+      "always": true
+    },
+    {
+      "id": "deps",
+      "when": "You add, update or install a dependency.",
+      "pieces": [],
+      "paths": [
+        "**/Cargo.toml",
+        "Cargo.lock",
+        "**/package.json",
+        "**/pnpm-lock.yaml",
+        "**/pnpm-workspace.yaml",
+        "**/deny.toml",
+        "**/renovate.json"
+      ],
+      "always": false
+    },
+    {
+      "id": "ci",
+      "when": "You write or change a CI workflow or an action.",
+      "pieces": [
+        "circleci",
+        "circleci-only"
+      ],
+      "paths": [
+        ".github/**",
+        ".circleci/**",
+        "**/action.yml"
+      ],
+      "always": false
+    },
+    {
+      "id": "release",
+      "when": "You publish a package, a binary, an image or a release.",
+      "pieces": [],
+      "paths": [
+        ".github/workflows/release*.yml",
+        ".github/workflows/publish*.yml"
+      ],
+      "always": false
+    },
+    {
+      "id": "secrets",
+      "when": "You handle secrets, tokens, keys or environment config.",
+      "pieces": [
+        "secrets"
+      ],
+      "paths": [
+        "**/.sops.yaml",
+        "**/*.sops.*",
+        "**/.env*",
+        "**/wrangler.jsonc",
+        "**/wrangler.toml",
+        "**/fly.toml"
+      ],
+      "always": false
+    },
+    {
+      "id": "public-http",
+      "when": "You serve HTTP routes that the internet can reach.",
+      "pieces": [
+        "hono-worker",
+        "rust-service"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "auth",
+      "when": "You build login, sessions, tokens or access control.",
+      "pieces": [],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "sql",
+      "when": "You read or write a SQL database.",
+      "pieces": [
+        "postgres",
+        "sqlite"
+      ],
+      "paths": [
+        "**/*.sql",
+        "**/migrations/**"
+      ],
+      "always": false
+    },
+    {
+      "id": "files-proc",
+      "when": "You handle file paths, archives, subprocesses or untrusted input in a tool.",
+      "pieces": [
+        "rust-cli",
+        "rust-tool",
+        "npm-cli"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "web-ui",
+      "when": "You render UI in a browser.",
+      "pieces": [
+        "preact-app",
+        "astro-site",
+        "ui-storybook"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "desktop-app",
+      "when": "You build a desktop app with a webview.",
+      "pieces": [
+        "tauri-app"
+      ],
+      "paths": [
+        "**/tauri.conf.json",
+        "**/src-tauri/**"
+      ],
+      "always": false
+    },
+    {
+      "id": "mobile-app",
+      "when": "You build a mobile app.",
+      "pieces": [
+        "expo-app"
+      ],
+      "paths": [
+        "**/app.json",
+        "**/app.config.*",
+        "**/eas.json"
+      ],
+      "always": false
+    },
+    {
+      "id": "deploy",
+      "when": "You deploy or configure hosting.",
+      "pieces": [
+        "fly"
+      ],
+      "paths": [
+        "**/fly.toml",
+        "**/Dockerfile",
+        "**/wrangler.jsonc",
+        "**/wrangler.toml"
+      ],
+      "always": false
+    },
+    {
+      "id": "llm-feature",
+      "when": "You build a feature that calls an LLM or runs an agent.",
+      "pieces": [],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "rust",
+      "when": "You write Rust.",
+      "pieces": [
+        "rust-cli",
+        "rust-service",
+        "rust-tool",
+        "tauri-app"
+      ],
+      "paths": [
+        "**/*.rs"
+      ],
+      "always": false
+    },
+    {
+      "id": "ts",
+      "when": "You write TypeScript or JavaScript.",
+      "pieces": [
+        "hono-worker",
+        "npm-cli",
+        "ts-lib",
+        "preact-app",
+        "astro-site",
+        "expo-app"
+      ],
+      "paths": [
+        "**/*.ts",
+        "**/*.tsx",
+        "**/*.mts",
+        "**/*.mjs",
+        "**/*.js"
+      ],
+      "always": false
+    },
+    {
+      "id": "hono-worker",
+      "when": "You build a Cloudflare Worker with Hono.",
+      "pieces": [
+        "hono-worker"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "rust-service",
+      "when": "You build a Rust HTTP service.",
+      "pieces": [
+        "rust-service"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "rust-cli",
+      "when": "You build a Rust command line tool.",
+      "pieces": [
+        "rust-cli"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "rust-tool",
+      "when": "You build an internal Rust tool.",
+      "pieces": [
+        "rust-tool"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "npm-cli",
+      "when": "You build a Node command line tool.",
+      "pieces": [
+        "npm-cli"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "ts-lib",
+      "when": "You build a TypeScript library.",
+      "pieces": [
+        "ts-lib"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "preact-app",
+      "when": "You build a Preact app.",
+      "pieces": [
+        "preact-app"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "astro-site",
+      "when": "You build an Astro site.",
+      "pieces": [
+        "astro-site"
+      ],
+      "paths": [
+        "**/astro.config.*",
+        "**/*.astro"
+      ],
+      "always": false
+    },
+    {
+      "id": "expo-app",
+      "when": "You build an Expo app.",
+      "pieces": [
+        "expo-app"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "tauri-app",
+      "when": "You build a Tauri app.",
+      "pieces": [
+        "tauri-app"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "postgres",
+      "when": "You use PostgreSQL.",
+      "pieces": [
+        "postgres"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "sqlite",
+      "when": "You use SQLite or D1.",
+      "pieces": [
+        "sqlite"
+      ],
+      "paths": [],
+      "always": false
+    },
+    {
+      "id": "fly",
+      "when": "You deploy to Fly.io.",
+      "pieces": [
+        "fly"
+      ],
+      "paths": [
+        "**/fly.toml"
+      ],
+      "always": false
+    }
+  ],
+  "sources": [],
+  "rules": []
+}
