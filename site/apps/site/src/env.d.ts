@@ -32,7 +32,7 @@ declare module "node:url" {
   export function fileURLToPath(url: string | URL): string;
 }
 declare module "node:child_process" {
-  type Options = { stdio?: "pipe"; cwd?: string };
+  type Options = { stdio?: "pipe"; cwd?: string; env?: Record<string, string | undefined> };
   export function execFileSync(
     file: string,
     args: string[],
@@ -40,6 +40,9 @@ declare module "node:child_process" {
   ): string;
   export function execFileSync(file: string, args: string[], options?: Options): Uint8Array;
 }
+
+// Minimal typing for the build setup's environment.
+declare const process: { env: Record<string, string | undefined> };
 
 // Minimal typing for the budget test's gzip size.
 declare module "node:zlib" {

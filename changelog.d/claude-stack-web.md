@@ -1,2 +1,3 @@
 - site: CSP with script hashes, HSTS and Permissions-Policy on keelstack.dev; vulnerable npm dependencies updated; pnpm 12.30.1.
 - site: sitemap.xml, robots.txt and a social card image (og:image, twitter:card) on keelstack.dev.
+- site: the deployed build is the production one again (it shipped React's development bundle).
