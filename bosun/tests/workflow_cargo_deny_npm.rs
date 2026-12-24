@@ -97,7 +97,7 @@ fn every_action_is_pinned_by_sha() {
 }
 
 #[test]
-fn downloads_both_musl_tarballs_and_checks_them_against_upstream_sha256() {
+fn downloads_both_musl_tarballs_and_checks_them_against_the_expected_sha256() {
     let y = yaml();
     assert!(
         y.contains("https://github.com/EmbarkStudios/cargo-deny/releases/download/"),
@@ -107,8 +107,10 @@ fn downloads_both_musl_tarballs_and_checks_them_against_upstream_sha256() {
         assert!(y.contains(target), "{target}");
     }
     assert!(y.contains("cargo-deny-${VERSION}-${target}.tar.gz"), "{y}");
-    assert!(y.contains("\"$base/$tarball.sha256\""), "{y}");
-    assert!(y.contains("sha256sum -c"), "{y}");
+    for input in ["sha256_x64", "sha256_arm64"] {
+        assert!(y.contains(&format!("${{{{ inputs.{input} }}}}")), "{input}");
+    }
+    assert!(y.contains("sha256sum -c --strict"), "{y}");
     // The version is a plain x.y.z before it reaches a URL or npm.
     assert!(y.contains("^[0-9]+\\.[0-9]+\\.[0-9]+$"), "{y}");
     // The x64 binary runs and reports the version it was published as.
@@ -153,7 +155,7 @@ fn sets_the_version_then_publishes_the_platform_packages_before_the_launcher() {
         "{y}"
     );
     // npm >= 11.5.1 does the OIDC exchange, as in release.yml.
-    assert!(y.contains("npm install -g npm@12.2.0"), "{y}");
+    assert!(y.contains("npm install -g npm@12.2.3"), "{y}");
 }
 
 #[test]

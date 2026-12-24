@@ -2,7 +2,7 @@
   "name": "hoard-vp-fixture",
   "private": true,
   "type": "module",
-  "packageManager": "pnpm@10.28.0",
+  "packageManager": "pnpm@10.34.10",
   "devDependencies": {
     "vite-plus": "1.2.0"
   }
