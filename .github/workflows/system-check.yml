@@ -45,7 +45,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.97"
+          toolchain: "1.100"
       - name: Build hoist
         run: cargo build --release --locked -p keel-hoist --bin hoist
       - name: hoist system check --live and offline

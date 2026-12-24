@@ -293,7 +293,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.97"
+          toolchain: "1.100"
           targets: ${{ matrix.target }}
       # No rust-cache here: this job builds the released binaries, and a cache another job could
       # write must not reach what gets signed, published and run with secrets.
@@ -812,7 +812,7 @@ jobs:
       - run: npm install -g npm@12.2.3
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
         with:
-          toolchain: "1.97"
+          toolchain: "1.100"
       - name: Require a public repository (npm provenance)
         env:
           GH_TOKEN: ${{ github.token }}

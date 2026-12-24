@@ -473,15 +473,13 @@ impl SystemFile {
                     format!("{at}: provider `{}` is not a [[provider]] id", c.provider),
                 ));
             }
-            for (k, v) in [("created_at", &c.created_at)] {
-                if let Some(v) = v
-                    && parse_date(v).is_none()
-                {
-                    return Err(err(
-                        file,
-                        format!("{at}: `{k}` `{v}` is not a YYYY-MM-DD day"),
-                    ));
-                }
+            if let Some(v) = &c.created_at
+                && parse_date(v).is_none()
+            {
+                return Err(err(
+                    file,
+                    format!("{at}: `created_at` `{v}` is not a YYYY-MM-DD day"),
+                ));
             }
             if let Some(v) = &c.expires_at
                 && parse_expiry(v).is_none()
