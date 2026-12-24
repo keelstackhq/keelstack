@@ -1,0 +1,59 @@
+[[rule]]
+id = "PERF-EXPO-001"
+level = "must"
+applies = ["expo-app"]
+rule = "Long lists use FlashList or FlatList with stable keys, never `ScrollView` + `map`."
+why = "ScrollView renders every item at once."
+sources = ["rn-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-EXPO-002"
+level = "must"
+applies = ["expo-app"]
+rule = "Animations and gestures run on the UI thread (Reanimated, Gesture Handler)."
+why = "JS thread work makes animations and gestures drop frames."
+sources = ["expo-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-EXPO-003"
+level = "must"
+applies = ["expo-app"]
+rule = "Measure in a release build, never in dev mode."
+why = "Dev mode adds overhead that release builds do not have."
+sources = ["rn-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "evidence", what = "timings from a release build" }
+
+[[rule]]
+id = "PERF-EXPO-004"
+level = "should"
+applies = ["expo-app"]
+rule = "`expo-image` with sizes and caching. No barrel imports. React Compiler on."
+why = "Image decoding, barrel imports and re-renders cost startup time and memory."
+sources = ["expo-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-EXPO-005"
+level = "should"
+applies = ["expo-app"]
+rule = "Defer work the first screen does not need."
+why = "Work before first render delays startup."
+sources = ["expo-perf"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }

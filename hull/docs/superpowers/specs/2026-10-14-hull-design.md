@@ -242,7 +242,7 @@ Root files (class in brackets):
   `resolver = "3"`, `members` built per piece (`"crates/*"` only with rust-cli or rust-tool, via a nested marked chain;
   `"apps/*/src-tauri"` only with tauri-app; cargo errors on a glob that matches nothing), `[workspace.lints]`,
   `[profile.dev]` (`debug = "line-tables-only"`, dependencies `debug = false`, §15 "Build speed"),
-  `[profile.release] lto = "thin"`. `rust-toolchain.toml.jinja` [owned], same condition: `channel = "1.99.1"` with
+  `[profile.release] lto = "thin"`, `codegen-units = 1`. `rust-toolchain.toml.jinja` [owned], same condition: `channel = "1.99.1"` with
   `clippy`, `rustfmt` when rust-cli is present (the crate's `rust-version` is the same number), otherwise `stable`
   (`clippy` + `rustfmt` with rust-tool, `rustfmt` for tauri-app alone).
   `.github/scripts/rust-affected.mjs.jinja` is a marked chain `rust-cli` / `rust-tool` with the body
@@ -1228,7 +1228,7 @@ sha256-pinned downloads (a checksum belongs to one version); a hull test keeps t
   `members = ["crates/*"]`, `[workspace.package]` (`edition = "2024"`,
   `rust-version = "1.99.1"`), `[workspace.lints]` (`unsafe_code = "forbid"`, clippy `all` warn),
   `[profile.dev]` (`debug = "line-tables-only"`, dependencies `debug = false`),
-  `[profile.release] lto = "thin"`. Cargo errors on a virtual workspace without members, so `base`
+  `[profile.release] lto = "thin"`, `codegen-units = 1`. Cargo errors on a virtual workspace without members, so `base`
   ships the seed crate `crates/common` (`publish = false`, a lib with one unit test and one doc
   test), like `packages/shared` in §6.1. `members` has no `"apps/*"`: cargo rejects a member glob
   that matches no crate (`cargo metadata` and `generate-lockfile` exit 101 with no `apps/` crate,
@@ -1356,9 +1356,10 @@ was 21.5 s cold), so read it only as "not faster".
   per-crate round trips and cannot cache incremental crates); a `.cargo/config.toml` wrapper
   (breaks machines without sccache); mold or an lld setting (rustc already links with LLD on
   `x86_64-unknown-linux-gnu`, checked with `readelf -p .comment`; mold needs an install step on
-  every CI run and Linux-only config); `codegen-units` (release default 16 with thin LTO is the
-  fast choice, release builds run only in release workflows); explicit `incremental` (cargo's
-  defaults are already on for dev, off for release).
+  every CI run and Linux-only config); explicit `incremental` (cargo's defaults are already on for
+  dev, off for release).
+- Release profile: `codegen-units = 1` (PERF-RS-007) trades slower release builds, which run only in
+  release workflows, for faster and smaller binaries.
 
 **Placeholder crate and lockfile (2026-11-20).** Base ships a seed `Cargo.lock` (exactly what cargo writes for the base-only workspace) so the first push passes `--locked` even when the `cargo generate-lockfile` post could not run; `ready.mjs` fails a repo with `Cargo.toml` and no `Cargo.lock`. `crates/common` and its test stay plain seed files (no var: a `.jinja` rename reads as a deleted test to bosun's test-integrity gate); AGENTS.md says they are removable in the bootstrap PR (`git rm -r crates/common`, then `cargo generate-lockfile`).
 

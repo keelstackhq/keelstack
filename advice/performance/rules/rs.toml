@@ -1,0 +1,83 @@
+[[rule]]
+id = "PERF-RS-001"
+level = "must"
+applies = ["rust"]
+rule = "Shipped binaries: `[profile.release]` sets `lto` (\"thin\" or \"fat\")."
+why = "LTO lets the compiler optimize across crates."
+sources = ["rust-perf-book"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "config", file = "Cargo.toml", key = "profile.release.lto", exists = true }
+
+[[rule]]
+id = "PERF-RS-002"
+level = "must"
+applies = ["rust"]
+rule = "`clippy::perf` is denied."
+why = "The perf lint group catches common avoidable costs."
+sources = ["rust-perf-book"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "lint", tool = "clippy", name = "clippy::perf" }
+
+[[rule]]
+id = "PERF-RS-003"
+level = "must"
+applies = ["rust"]
+rule = "A hot path change comes with a benchmark (criterion or divan) compared to main."
+why = "Without a comparison a hot path regression goes unnoticed."
+sources = ["rust-perf-book"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "evidence", what = "benchmark result against main" }
+
+[[rule]]
+id = "PERF-RS-004"
+level = "should"
+applies = ["rust"]
+rule = "No `clone()`, allocation or `Regex::new` inside a hot loop. Borrow, `with_capacity`, `LazyLock`."
+why = "Allocation and recompilation per iteration dominate hot loops."
+sources = ["rust-perf-book"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-RS-005"
+level = "must"
+applies = ["rust"]
+rule = "File and stdout I/O in loops is buffered (`BufReader`, `BufWriter`, locked stdout)."
+why = "Unbuffered I/O issues a system call per small read or write."
+sources = ["rust-perf-book"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-RS-006"
+level = "should"
+applies = ["rust"]
+rule = "Profile (samply, flamegraph, dhat) before a non-trivial optimization."
+why = "Profiles show where time goes; guesses are often wrong."
+sources = ["rust-perf-book"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "evidence", what = "profile showing the hot spot" }
+
+[[rule]]
+id = "PERF-RS-007"
+level = "must"
+applies = ["rust"]
+rule = "`[profile.release]` sets `codegen-units = 1`."
+why = "One codegen unit gives the optimizer the whole crate at once."
+sources = ["rust-perf-book"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "config", file = "Cargo.toml", key = "profile.release.codegen-units", equals = 1 }

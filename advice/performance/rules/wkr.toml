@@ -1,0 +1,131 @@
+[[rule]]
+id = "PERF-WKR-001"
+level = "must"
+applies = ["hono-worker"]
+rule = "Stream request and response bodies. Enforce a max size before reading a body in full."
+why = "Workers have a memory limit; a buffered large body can exceed it."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WKR-002"
+level = "must"
+applies = ["hono-worker"]
+rule = "Use bindings (R2, KV, D1, Queues), not the Cloudflare REST API. Worker-to-Worker: service binding RPC."
+why = "Bindings avoid an extra network hop, auth and API rate limits."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WKR-003"
+level = "must"
+applies = ["hono-worker"]
+rule = "Work the response does not need goes in `ctx.waitUntil()` or a Queue."
+why = "The client waits for everything done before the response is returned."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WKR-004"
+level = "must"
+applies = ["hono-worker"]
+rule = "No request state in module scope. Pure, reusable setup (routers, compiled schemas) belongs in module scope."
+why = "Isolates are reused across requests, so module state can leak between them."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WKR-005"
+level = "must"
+applies = ["hono-worker"]
+rule = "Remote Postgres goes through Hyperdrive; a new client per request."
+why = "Hyperdrive pools connections near the database and avoids per-request setup."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WKR-006"
+level = "must"
+applies = ["hono-worker"]
+rule = "D1: index every column used in WHERE, JOIN, ORDER BY of hot queries; `db.batch()` for several statements; select only needed columns."
+why = "D1 bills and slows by rows scanned; each statement is a round trip."
+sources = ["cf-d1"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "evidence", what = "EXPLAIN QUERY PLAN output of hot queries" }
+
+[[rule]]
+id = "PERF-WKR-007"
+level = "should"
+applies = ["hono-worker"]
+rule = "KV is for read-heavy, rarely written data. No counters or write-per-request in KV."
+why = "KV is eventually consistent and limits writes per key."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WKR-008"
+level = "should"
+applies = ["hono-worker"]
+rule = "Cacheable GET routes set `Cache-Control` or use the Cache API."
+why = "A cached response skips compute and database work."
+sources = ["rfc9111"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WKR-009"
+level = "must"
+applies = ["hono-worker"]
+rule = "Durable Objects: one object per unit of coordination, never one global object. WebSockets use hibernation."
+why = "One object runs single-threaded and becomes the bottleneck."
+sources = ["cf-do"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
+
+[[rule]]
+id = "PERF-WKR-010"
+level = "must"
+applies = ["hono-worker"]
+rule = "Worker bundle stays under the budget."
+why = "Larger bundles raise startup time and can hit platform limits."
+sources = ["cf-limits"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "budget", metric = "worker_gzip", max = 1048576, unit = "bytes" }
+
+[[rule]]
+id = "PERF-WKR-011"
+level = "should"
+applies = ["hono-worker"]
+rule = "Fan-out and batch jobs use Queues; long multi-step jobs use Workflows."
+why = "Queues and Workflows retry and resume work a single request cannot hold."
+sources = ["cf-workers"]
+reviewed = "2026-12-24"
+stacks = []
+status = "active"
+check = { kind = "review" }
