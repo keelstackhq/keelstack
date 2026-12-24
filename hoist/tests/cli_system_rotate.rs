@@ -1199,6 +1199,12 @@ fn fly_old_token_is_revoked_last_after_the_stamp() {
         at_revoke.contains("provider_ref = \"token id new-fly-id\""),
         "{at_revoke}"
     );
+    // Killed here, a rerun must still find the old token.
+    assert!(
+        at_revoke.contains(r#"pending_ref = "old-id""#),
+        "{at_revoke}"
+    );
+    assert!(!run.after.contains("pending_ref"), "{}", run.after);
 }
 
 #[test]
@@ -1454,7 +1460,7 @@ fn fly_rerun_revokes_the_pending_token_while_it_is_still_recorded() {
     // Until the pending token is revoked, system.toml still names it.
     let at_pending = fs::read_to_string(run.tools.path().join("at-pending.toml")).unwrap();
     assert!(
-        at_pending.contains(r#"pending_ref = "tok-p""#),
+        at_pending.contains(r#"pending_ref = "tok-p old-id""#),
         "{at_pending}"
     );
     assert!(

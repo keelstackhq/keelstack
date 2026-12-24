@@ -523,19 +523,21 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
         ("created_via", via.as_str()),
     ];
     pairs.extend(new_ref.as_deref().map(|r| ("provider_ref", r)));
-    // The new token is the current one now: the record goes back to the earlier pending ids.
-    let earlier: Vec<&str> = pending
+    // The new token is the current one now: the record names what is left to revoke, the old
+    // token too, so a rotation killed before the last revoke forgets none of them.
+    let left: Vec<&str> = pending
         .iter()
         .map(String::as_str)
-        .filter(|p| Some(*p) != new.id.as_deref())
+        .chain([old_id.as_str()])
+        .filter(|p| !p.is_empty() && Some(*p) != new.id.as_deref())
         .collect();
-    let earlier = (!earlier.is_empty()).then(|| earlier.join(" "));
+    let left = (!left.is_empty()).then(|| left.join(" "));
     // Re-read just before stamping: the file may have changed during the rotation.
     let stamped = std::fs::read_to_string(ctx.path)
         .map_err(|e| HoistError::Io(format!("cannot read: {e}")))
         .and_then(|fresh| set_keys(&fresh, ctx.shown, &c.id, &pairs))
         .and_then(|t| match &record {
-            Some(_) => set_pending(&t, ctx.shown, &c.id, earlier.as_deref()),
+            Some(_) => set_pending(&t, ctx.shown, &c.id, left.as_deref()),
             None => Ok(t),
         })
         .and_then(|t| {
@@ -629,7 +631,7 @@ fn auto(ctx: &Ctx) -> Result<Report, HoistError> {
             out.manual_revoke(tokens, "token", &old, &why, &url);
         }
     }
-    if stamp_ok && (!pending.is_empty() || !still.is_empty()) {
+    if stamp_ok && (record.is_some() || !pending.is_empty() || !still.is_empty()) {
         let left = (!still.is_empty()).then(|| still.join(" "));
         let recorded = std::fs::read_to_string(ctx.path)
             .map_err(|e| HoistError::Io(format!("cannot read: {e}")))

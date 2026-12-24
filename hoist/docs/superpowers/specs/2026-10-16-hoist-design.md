@@ -2194,8 +2194,8 @@ breaks the legacy name, any other name then reports the parse error, exit 3) fol
   provider) exit 3 before any write. Right after the create, before the test and any storage write,
   the new id is appended to `rotation.pending_ref` (and a name `provider_ref` pinned, below), so a
   killed rotation leaves no live token that `system.toml` does not name; if that write fails, the new
-  token is revoked and the rotation stops, exit 1, nothing stored. The stamp takes the new id out
-  again; when the new token is revoked after a failure the file goes back to its earlier bytes, and
+  token is revoked and the rotation stops, exit 1, nothing stored. The stamp replaces the new id
+  with the old one, which is dropped once it is revoked; when the new token is revoked after a failure the file goes back to its earlier bytes, and
   when that revoke fails the id stays recorded. An unknown id is not recorded. A create that fails
   but may have made a token says so: a Cloudflare id without a value is revoked, or, if that fails,
   is human step `revoke-token:ID`; after a failed or empty `fly tokens create` the token list is read
