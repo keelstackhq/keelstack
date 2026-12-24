@@ -45,15 +45,7 @@ const url = canonical ? canonicalUrl(Astro.url.pathname) : undefined;
     <slot />
     <Verified />
     {/* Scrollable code blocks must be reachable by keyboard, also after a resize. */}
-    <script is:inline>
-      const fit = () =>
-        document.querySelectorAll("pre").forEach((p) => {
-          p.tabIndex = p.scrollWidth > p.clientWidth ? 0 : -1;
-        });
-      fit();
-      addEventListener("resize", fit);
-      addEventListener("load", fit);
-      document.fonts?.ready.then(fit);
-    </script>
+    {/* Dense on purpose: it counts against the 150 KiB page budget. */}
+    <script is:inline>(f=>{f();addEventListener("resize",f);addEventListener("load",f);document.fonts?.ready.then(f)})(()=>document.querySelectorAll("pre").forEach(p=>{p.tabIndex=p.scrollWidth>p.clientWidth?0:-1}))</script>
   </body>
 </html>
