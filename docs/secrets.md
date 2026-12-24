@@ -92,9 +92,9 @@ Consumer side: hull piece `secrets` renders `secrets.toml` (the needs per enviro
 `keelstackhq/keelstack/hoist/secrets`), which uses `SOPS_AGE_KEY` and refuses agents, pull
 requests, forks and non-default branches.
 
-`hoist secrets repo init` prints `splice new gh:keelstackhq/keelstack//hull/template-secrets`,
-but that template does not exist: skip that command and write the files by hand. Owner's
-computer only:
+No secrets template exists yet: `hoist secrets repo init` prints the manual steps. Write
+`access.toml` and the README by hand (hoist spec §15.1-15.2), then run `hoist secrets sync`.
+In detail, on the owner's computer only:
 
 1. `hoist secrets repo init OWNER/NAME`. The repo is private, has a `main` branch, and its
    ruleset wants a PR with one approval (from someone other than the author).
