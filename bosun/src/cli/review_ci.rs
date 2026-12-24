@@ -142,7 +142,7 @@ fn record_outcome(app: &App, n: u64, file: &Path, head: &str) -> CmdResult {
     if app.ctx.config.review.mode != ReviewMode::Ci {
         return Err(BosunError::conflict(
             "review.mode is subagent, so review-ci records nothing",
-            "unset the repository variable BOSUN_REVIEW_CI, or set `[review] mode = \"ci\"`",
+            "set the repository variable BOSUN_REVIEW_CI to false, or set `[review] mode = \"ci\"`",
         ));
     }
     let w = GateWriter::for_ctx(gh, &app.ctx);

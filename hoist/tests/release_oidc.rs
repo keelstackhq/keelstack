@@ -64,6 +64,28 @@ fn crates_token_exchange_then_revoke() {
 }
 
 #[test]
+fn a_revoke_is_done_when_its_retry_finds_the_token_rejected() {
+    let body = format!(r#"{{"token":"{TOKEN}"}}"#);
+    let delete = "DELETE /api/v1/trusted_publishing/tokens";
+    for (first, then, done) in [
+        (503, 401, true),
+        (503, 403, true),
+        (503, 404, true),
+        (403, 403, false),
+        (401, 401, false),
+    ] {
+        let api = FakeApi::start(&[
+            ("POST /api/v1/trusted_publishing/tokens", 200, &body, &[]),
+            (delete, first, "", &[]),
+            (delete, then, "", &[]),
+        ]);
+        let http = Http::with_base(Service::Crates, Secret::from(""), &api.url());
+        let (_token, guard) = crates_token_with_jwt(&http, &Secret::from(JWT)).unwrap();
+        assert_eq!(guard.revoke().is_ok(), done, "{first} then {then}");
+    }
+}
+
+#[test]
 fn crates_token_guard_revokes_on_drop() {
     let body = format!(r#"{{"token":"{TOKEN}"}}"#);
     let routes: Vec<RouteSpec> = vec![

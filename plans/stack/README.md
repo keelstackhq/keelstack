@@ -42,5 +42,5 @@
 - age 1.4.0: `age-keygen` makes post-quantum keys (`age1pq1…`) by default, which `hoist` and `bootstrap-secrets.sh` refuse. Stay on 1.3.2 until both accept them.
 - Majors with no security reason, later: preact 11, storybook 11 and hono 5 in `site`; sigsum-verify 1.0; cargo-zigbuild 0.25; Node 26.
 - No fix exists: curve25519-dalek (needs crypto_box 0.10 stable), chrono unmaintained notice.
-- Owner only: #155 credential dates; the API key and `BOSUN_REVIEW_CI` for CI reviews.
+- Owner only: #155 credential dates; the API key for CI reviews.
 - Not worth it now: M8 study #40/#41 (needs 20 recorded reviews and an API key), delta verdict after base merges, streaming gate output, `hull/template-secrets` as a real template.

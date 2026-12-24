@@ -4,7 +4,7 @@
 
 use crate::auth::Secret;
 use crate::error::HoistError;
-use crate::http::{Fetched, Http, Method, Service, seg};
+use crate::http::{Fetched, Http, HttpError, Method, Service, seg};
 use serde_json::{Value, json};
 
 const URL_VAR: &str = "ACTIONS_ID_TOKEN_REQUEST_URL";
@@ -88,8 +88,18 @@ pub struct CratesTokenGuard {
 
 impl CratesTokenGuard {
     fn send(http: &Http) -> Result<(), HoistError> {
-        http.send_json(Method::Delete, TOKENS, None)?;
-        Ok(())
+        match http.delete(TOKENS) {
+            // The retry authenticates with the token that the first attempt revoked.
+            Err(HttpError::Unauthorized {
+                ambiguous: true, ..
+            })
+            | Err(HttpError::Rejected {
+                status: 403,
+                ambiguous: true,
+                ..
+            }) => Ok(()),
+            sent => Ok(sent.map(|_| ())?),
+        }
     }
 
     /// `DELETE /api/v1/trusted_publishing/tokens` with the token.

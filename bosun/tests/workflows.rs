@@ -489,7 +489,7 @@ fn review_runs_base_code_with_the_secret_and_skips_without_review_ci() {
             .replace(head, "");
         assert!(!text.contains(bad), "review.yml mentions {bad}");
     }
-    // With review CI on, non-draft, same-repo PRs by the repo's own people: exactly these.
+    // Unless review CI is switched off, non-draft, same-repo PRs by the repo's own people: exactly these.
     // On every job; `post` also runs after a failed review (a red gate), not after a cancel.
     let (jobs, _) = jobs_of(&yaml);
     let ids: Vec<&str> = jobs.iter().map(|(id, _)| id.as_str()).collect();
@@ -502,14 +502,18 @@ fn review_runs_base_code_with_the_secret_and_skips_without_review_ci() {
             .collect();
         if id == "post" {
             assert_eq!(
-                terms.drain(..2).collect::<Vec<_>>(),
-                ["!cancelled()", "needs.preflight.result == 'success'"]
+                terms.drain(..3).collect::<Vec<_>>(),
+                [
+                    "!cancelled()",
+                    "needs.preflight.result == 'success'",
+                    "needs.review.outputs.no_key != 'true'"
+                ]
             );
         }
         assert_eq!(
             terms,
             [
-                "vars.BOSUN_REVIEW_CI == 'true'",
+                "vars.BOSUN_REVIEW_CI != 'false'",
                 "github.event.pull_request.draft == false",
                 "github.event.pull_request.head.repo.full_name == github.repository",
                 "contains(fromJSON('[\"OWNER\",\"MEMBER\",\"COLLABORATOR\"]'), github.event.pull_request.author_association)",
@@ -548,8 +552,19 @@ fn review_runs_base_code_with_the_secret_and_skips_without_review_ci() {
             "statuses: write"
         ]
     );
-    // The key appears once, in the env of the step that runs review-ci.
-    assert_eq!(yaml.matches("secrets.ANTHROPIC").count(), 1, "{yaml}");
+    // The key appears once, in the env of the step that runs review-ci, and once as a yes or no.
+    assert_eq!(yaml.matches("secrets.ANTHROPIC").count(), 2, "{yaml}");
+    // Without a key only the first step runs: nothing is checked out or built.
+    let steps: Vec<&str> = jobs[1].1.split("\n      - ").skip(1).collect();
+    assert!(steps[0].contains("KEY_SET: ${{ secrets.ANTHROPIC_API_KEY != '' }}"));
+    for step in &steps[1..] {
+        let cond = step.lines().find(|l| l.starts_with("        if: "));
+        let cond = cond.unwrap_or_else(|| panic!("no condition: {step}"));
+        assert!(
+            cond.contains("steps.key.outputs.no_key != 'true'"),
+            "{cond}"
+        );
+    }
     let step = &jobs[1].1[jobs[1].1.find("- name: bosun review-ci\n").unwrap()..];
     let step = &step[..step.find("\n      - ").unwrap()];
     assert!(step.contains("ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}"));
@@ -585,6 +600,39 @@ fn ci_yaml() -> String {
         "/../.github/workflows/ci.yml"
     ))
     .unwrap()
+}
+
+/// The key check of review.yml, run under bash: `no_key` is set only when the key is missing.
+#[test]
+fn the_review_key_check_skips_only_without_a_key() {
+    let yaml = fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../.github/workflows/review.yml"
+    ))
+    .unwrap();
+    let scripts = run_scripts(&yaml);
+    let script = scripts.iter().find(|s| s.contains("KEY_SET")).unwrap();
+    let script = script.trim_start().trim_start_matches('|');
+    let dir = tempfile::tempdir().unwrap();
+    for (set, want) in [
+        ("true", ""),
+        ("false", "no_key=true\n"),
+        ("", "no_key=true\n"),
+    ] {
+        let out = dir.path().join(format!("out-{set}"));
+        fs::write(&out, "").unwrap();
+        let Ok(run) = std::process::Command::new("bash")
+            .args(["-e", "-c", script])
+            .env("KEY_SET", set)
+            .env("GITHUB_OUTPUT", &out)
+            .output()
+        else {
+            eprintln!("bash is missing: skipped");
+            return;
+        };
+        assert!(run.status.success(), "{set}: {run:?}");
+        assert_eq!(fs::read_to_string(&out).unwrap(), want, "{set}");
+    }
 }
 
 /// The `build bosun` step of each gate workflow, run under bash: it fails when cargo fails and

@@ -118,7 +118,7 @@ flowchart LR
 
 | credential | kind | role | purpose | storage | consumers | created | expires | rotate | status |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| anthropic-api-key | api_token | review | CI review (review.yml) when variable BOSUN_REVIEW_CI is true; optional ([github] optional_secrets) | `gh-env:review/ANTHROPIC_API_KEY` | review.yml:review | — | — | — | active |
+| anthropic-api-key | api_token | review | CI review (review.yml) of every PR push; optional ([github] optional_secrets) | `gh-env:review/ANTHROPIC_API_KEY` | review.yml:review | — | — | — | active |
 
 ## bosun
 

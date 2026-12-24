@@ -189,7 +189,7 @@ id = "anthropic-api-key"
 provider = "anthropic"
 kind = "api_token"
 role = "review"
-purpose = "CI review (review.yml) when variable BOSUN_REVIEW_CI is true; optional ([github] optional_secrets)"
+purpose = "CI review (review.yml) of every PR push; optional ([github] optional_secrets)"
 owner = "urbanisierung"
 created_via = "Anthropic console > API keys > Create key; then `hoist secrets set ANTHROPIC_API_KEY`"
 rotation = { strategy = "manual", steps = ["Create a new key in the console", "hoist secrets set ANTHROPIC_API_KEY", "Delete the old key in the console"] }

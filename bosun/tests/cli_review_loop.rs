@@ -366,6 +366,9 @@ fn unattended_ci_mode_names_the_workflow_only_without_a_ci_record() {
     let (_, v) = lp(&f, &["1"]);
     let why = v["data"]["reason"].as_str().unwrap();
     assert!(why.contains(".github/workflows/review.yml"), "{why}");
+    // The agent gets the review itself, with or without a tool that starts sessions.
+    assert!(why.contains("wait for no person"), "{why}");
+    assert!(why.contains("Without a create_session tool"), "{why}");
     let ci = |approved: bool, confidence: f64| {
         let line = format!(
             "Review verdict: x.\n\n{{\"bosun\":\"verdict\",\"session\":\"review-ci\",\"head_sha\":\"sha1\",\"approved\":{approved},\"confidence\":{confidence},\"major\":0}}"

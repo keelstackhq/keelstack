@@ -136,9 +136,9 @@ pub fn release_check(dir: &Path, verbose: bool) -> Result<Report, HoistError> {
                     )
                 } else {
                     (
-                        Action::Pending,
+                        Action::Update,
                         format!(
-                            "pending: newest on {reg} is {latest}, the workspace is at {want}: the release workflow publishes it"
+                            "newest on {reg} is {latest}, the workspace is at {want}: the release workflow publishes it"
                         ),
                     )
                 };

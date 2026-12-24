@@ -17,9 +17,9 @@ name: review
 # the PR's base commit and reads the PR through the API; the diff reaches the model only as data.
 # Event data reaches `run:` lines through `env:` only, never as `${{ }}` in a script.
 #
-# D-007: while the repo runs mode (a) (`subagent`), these jobs would build bosun on every push
-# just to do nothing, so they run only when the repository variable BOSUN_REVIEW_CI is `true`. Set it
-# in the same change that sets `[review] mode = "ci"`.
+# It needs no switch: with ANTHROPIC_API_KEY in the `review` environment every push is reviewed;
+# without it `review` stops after its first step, builds nothing (D-007) and `post` is skipped, so a
+# separate session reviews. The repository variable BOSUN_REVIEW_CI = `false` turns it all off.
 # Config: bosun reads `<git top level>/.bosun/*` (ctx.rs, `git rev-parse --show-toplevel`): the
 # monorepo's root .bosun/ of the checked-out commit (bosun.toml with [[folders]], risk.toml, ...).
 on:
@@ -41,7 +41,7 @@ jobs:
     # Same-repo PRs by the repo's own people only: anyone else's PR would spend the API budget;
     # it is reviewed in a session.
     if: >-
-      vars.BOSUN_REVIEW_CI == 'true' &&
+      vars.BOSUN_REVIEW_CI != 'false' &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
@@ -69,14 +69,14 @@ jobs:
           MINTED: ${{ steps.app.outcome }}
         run: |
           if [ "$MINTED" != success ]; then
-            echo "::error::no gate App token, so a review could not be posted: none is started. Fix: set the variable BOSUN_APP_CLIENT_ID and the secret BOSUN_APP_KEY in the bosun-app environment (.github/SETUP.md), then re-run; or unset BOSUN_REVIEW_CI."
+            echo "::error::no gate App token, so a review could not be posted: none is started. Fix: set the variable BOSUN_APP_CLIENT_ID and the secret BOSUN_APP_KEY in the bosun-app environment (.github/SETUP.md), then re-run; or set the repository variable BOSUN_REVIEW_CI to false."
             exit 3
           fi
 
   review:
     needs: preflight
     if: >-
-      vars.BOSUN_REVIEW_CI == 'true' &&
+      vars.BOSUN_REVIEW_CI != 'false' &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
@@ -96,14 +96,28 @@ jobs:
     outputs:
       # Empty when there is no outcome file.
       artifact: ${{ steps.outcome.outputs.artifact-id }}
+      # `true` only when the first step saw no key; anything else lets `post` run (a red gate).
+      no_key: ${{ steps.key.outputs.no_key }}
     steps:
+      - name: the review key is set
+        id: key
+        env:
+          # Whether it exists, never the key.
+          KEY_SET: ${{ secrets.ANTHROPIC_API_KEY != '' }}
+        run: |
+          if [ "$KEY_SET" != true ]; then
+            echo "::notice::no ANTHROPIC_API_KEY in the review environment: CI does not review this PR, a separate session does. To turn CI review on: hoist secrets set ANTHROPIC_API_KEY."
+            echo "no_key=true" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key.outputs.no_key != 'true'
         with:
           ref: ${{ github.event.pull_request.base.sha }}
           persist-credentials: false
       # bosun is built from this workspace (never downloaded): the checkout above is the base
       # commit or the default branch, so the binary comes from reviewed code, never from the PR head.
       - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        if: steps.key.outputs.no_key != 'true'
         with:
           toolchain: "1.100"
       # No rust-cache here: this job holds a secret, and a cache another job could write must not
@@ -113,12 +127,14 @@ jobs:
       # base whose bosun does not build fails this gate closed (.github/SETUP.md, "Main does not
       # build"); the fallback to the pinned release returns with the first monorepo release.
       - name: build bosun
+        if: steps.key.outputs.no_key != 'true'
         run: |
           if ! cargo build --release --locked -p keel-bosun --bin bosun; then
             echo "::error::bosun does not build at the base commit: this gate cannot judge and fails closed (no pinned-release fallback until the first monorepo release). Fix: a bosun:kind/mainfix PR that makes bosun build on main, merged by the owner past the gates (.github/SETUP.md, Main does not build)."
             exit 1
           fi
       - name: bosun review-ci
+        if: steps.key.outputs.no_key != 'true'
         env:
           GITHUB_TOKEN: ${{ github.token }}
           BOSUN_REPO: ${{ github.repository }}
@@ -128,7 +144,7 @@ jobs:
       # Also after a refusal (exit 1): the file then holds the reason, for a red gate.
       - name: outcome
         id: outcome
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.key.outputs.no_key != 'true' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: review-ci-${{ github.run_attempt }}
@@ -141,11 +157,12 @@ jobs:
   post:
     needs: [preflight, review]
     # Also when `review` failed or timed out: that is a red gate. Not when the run is cancelled
-    # (a newer head has its own run).
+    # (a newer head has its own run), nor when there is no key: then no review was asked for.
     if: >-
       !cancelled() &&
       needs.preflight.result == 'success' &&
-      vars.BOSUN_REVIEW_CI == 'true' &&
+      needs.review.outputs.no_key != 'true' &&
+      vars.BOSUN_REVIEW_CI != 'false' &&
       github.event.pull_request.draft == false &&
       github.event.pull_request.head.repo.full_name == github.repository &&
       contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)

@@ -33,7 +33,11 @@ the one JSON object it prints (`ok`, `exit_code`, `data`, `error.fix`, `next`). 
 6. Review: pack with `bosun review-pack <pr>`. Under the `unattended` policy (D-033) the verdict must
    come from a separate session or from CI review (`[review] mode = "ci"`); one from the PR author's
    session, its subagents or its relay does not count, so there the reviewer session posts its own
-   verdict with `bosun verdict comment --from -`. The reviewer reads the pack and
+   verdict with `bosun verdict comment --from -`. You get that review yourself, for the first head and
+   again after every push, and never ask a person for it: while the `review` run of the head is
+   queued or running, wait for its verdict; when it is skipped (no API key), failed or posted no verdict (a diff over
+   `max_diff_bytes`), make the `create_session` call `bosun review-loop <pr>` returns, or, without that
+   tool, send its prompt to your coordinator, which starts the session. The reviewer reads the pack and
    returns the verdict JSON, listing every chunk number of the pack in `chunks_reviewed` (a
    missing one is refused). The reviewer's final message is only the verdict JSON and it writes no
    file; under every other policy the orchestrator keeps the copy and relays it with `bosun verdict comment --from -`

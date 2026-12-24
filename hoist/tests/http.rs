@@ -443,6 +443,19 @@ fn a_retried_delete_still_reports_404() {
     }
 }
 
+#[test]
+fn delete_takes_a_404_as_done_only_after_an_unclear_attempt() {
+    for bad in [0, 503] {
+        let api = answers("DELETE", &[bad, 404]);
+        github(&api).delete("/x").unwrap();
+        assert_eq!(api.requests().len(), 2);
+    }
+    for statuses in [&[404][..], &[429, 404], &[503, 403]] {
+        let api = answers("DELETE", statuses);
+        github(&api).delete("/x").unwrap_err();
+    }
+}
+
 /// GET and PUT of a route rate limited with `headers`, then fine: the two errors (none when the
 /// call passed) and the number of requests.
 fn limited(status: u16, headers: &[(&str, &str)]) -> (Option<String>, Option<String>, usize) {

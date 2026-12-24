@@ -396,7 +396,7 @@ grep -qF "needs.detect.outputs.rust == 'true'" <<<"$(grep -B2 'cargo package --w
 [ "$fail" = 1 ] || ok "ci.yml: ci-repo runs cargo package --workspace --locked when Rust is affected"
 
 # --- 7. no blobless clones -------------------------------------------------------------------
-partial="$(grep -nE '^[[:space:]]*filter:[[:space:]]*.?blob:none' "$wf"/*.yml | grep -v '/review\.yml:' || true)"
+partial="$(grep -nE '^[[:space:]]*filter:[[:space:]]*.?blob:none' "$wf"/*.yml || true)"
 [ -z "$partial" ] || bad "checkout with filter: blob:none (its lazy blob fetch is not retried): $partial"
 [ "$fail" = 1 ] || ok "no workflow checks out a blobless partial clone"
 

@@ -841,6 +841,22 @@ impl Http {
         self.write(method, path, payload.as_deref(), JSON)
     }
 
+    /// `DELETE` of something that must be gone: a 404 is a success when an earlier attempt of this
+    /// call may have deleted it. Any other 404 stays an error.
+    pub fn delete(&self, path: &str) -> Result<Written, HttpError> {
+        match self.send_json(Method::Delete, path, None) {
+            Err(HttpError::Rejected {
+                status: 404,
+                ambiguous: true,
+                ..
+            }) => Ok(Written {
+                status: 404,
+                body: None,
+            }),
+            sent => sent,
+        }
+    }
+
     /// One write with a raw body (a release asset), sent as `content_type`. Same rules as
     /// `send_json`: no redirects, `Post` never retried; the body never appears in errors or logs.
     pub fn send_bytes(

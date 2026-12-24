@@ -366,7 +366,7 @@ pub fn release_state(
 
 fn delete_asset(gh: &Http, repo: &GithubRepo, asset: u64) -> Result<(), HoistError> {
     let path = format!("{}/releases/assets/{asset}", repo_path(repo));
-    gh.send_json(Method::Delete, &path, None)?;
+    gh.delete(&path)?;
     Ok(())
 }
 

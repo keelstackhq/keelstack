@@ -141,8 +141,11 @@ fn review_ci_splits_the_model_key_from_the_app_token() {
     }
     assert!(!step.contains("continue-on-error"), "{step}");
     assert!(post.contains("path: ${{ runner.temp }}/review-ci-in\n"));
-    // The artifact is data: never an output or an environment variable.
-    assert!(!yaml.contains("GITHUB_OUTPUT") && !yaml.contains("GITHUB_ENV"));
+    // The artifact is data: never an output or an environment variable. The one output a script
+    // sets is the constant of the key check, before anything is read.
+    assert_eq!(yaml.matches("GITHUB_OUTPUT").count(), 1);
+    assert!(review.contains("echo \"no_key=true\" >> \"$GITHUB_OUTPUT\"\n"));
+    assert!(!yaml.contains("GITHUB_ENV"));
     // Then the PR is judged again, as after a verdict comment.
     assert!(post.contains("bosun risk-check \"$PR\" || rc=$?"));
 }
