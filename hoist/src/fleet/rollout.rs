@@ -126,15 +126,17 @@ fn current_argv(opts: &Opts, cell: &Cell) -> Option<Vec<String>> {
     }
 }
 
-/// `fly releases` lists at most this many releases, newest first, and cannot page.
+/// `fly releases` lists at most this many releases, newest first, and cannot page (hardcoded in
+/// flyctl, checked in v0.5.42).
 const FLY_RELEASES_PAGE: usize = 25;
 
 /// The image of the newest successful release in `fly releases --json` (flyctl's `Version`,
 /// `Status`, `ImageRef`; a finished deploy is `complete`, others `pending`, `running`, `failed` or
 /// `interrupted`). `Ok(None)` when no release ever succeeded: a first deploy, or a retry of one,
-/// has nothing to roll back to. `running` is no proof of that: flyctl leaves it behind when it
-/// cannot store the final status of a deploy that worked.
-fn parse_fly_release(stdout: &str) -> Result<Option<String>, String> {
+/// has nothing good to roll back to (a failed one may still serve). `running` is no proof of that: flyctl leaves it behind when it
+/// cannot store the final status of a deploy that worked. `by_hand` ends the errors that a manual
+/// deploy resolves.
+fn parse_fly_release(stdout: &str, by_hand: &str) -> Result<Option<String>, String> {
     let list: Vec<serde_json::Value> = serde_json::from_str(stdout)
         .map_err(|_| "`fly releases --json` did not print a JSON list".to_string())?;
     fn field<'a>(r: &'a serde_json::Value, keys: &[&str]) -> Option<&'a serde_json::Value> {
@@ -164,13 +166,13 @@ fn parse_fly_release(stdout: &str) -> Result<Option<String>, String> {
         .iter()
         .all(|r| status_in(r, &["pending", "failed", "interrupted"]))
     {
-        return Err(
-            "no successful release with an image to roll back to, but one may be live".into(),
-        );
+        return Err(format!(
+            "no successful release with an image to roll back to, but one may be live. {by_hand}"
+        ));
     }
     if list.len() >= FLY_RELEASES_PAGE {
         return Err(format!(
-            "the newest {FLY_RELEASES_PAGE} releases all failed; an older one may be live"
+            "the newest {FLY_RELEASES_PAGE} releases all failed; an older one may be live. {by_hand}"
         ));
     }
     Ok(None)
@@ -188,15 +190,17 @@ fn current_image(
     };
     let out = run_logged(host, cell, &argv, opts.dir, false)?;
     match cell.driver {
-        DriverKind::Fly => parse_fly_release(&out.stdout).map_err(|e| {
-            format!(
-                "{e}. Check `{} releases --app {} --image`; when no deploy is running, deploy this \
-                 cell once by hand: `{}`",
-                opts.fly,
-                cell.fly.as_ref().expect("validated").app,
-                deploy_argv(file, opts, cell).join(" ")
-            )
-        }),
+        DriverKind::Fly => {
+            let by_hand = format!(
+                "When `{fly} releases --app {app} --image` shows no deploy in progress, note the \
+                 image of `{fly} machine list --app {app}`, then deploy this cell once by hand \
+                 (no health gate, no rollback): `{}`",
+                deploy_argv(file, opts, cell).join(" "),
+                fly = opts.fly,
+                app = cell.fly.as_ref().expect("validated").app,
+            );
+            parse_fly_release(&out.stdout, &by_hand)
+        }
         DriverKind::Command => out
             .stdout
             .lines()
@@ -759,9 +763,14 @@ current = ["cur", "{cell}"]
                 .collect();
             serde_json::to_string(&r).unwrap()
         };
-        assert_eq!(parse_fly_release(&page(FLY_RELEASES_PAGE - 1)), Ok(None));
-        let e = parse_fly_release(&page(FLY_RELEASES_PAGE)).unwrap_err();
-        assert!(e.contains("older"), "{e}");
+        assert_eq!(
+            parse_fly_release(&page(FLY_RELEASES_PAGE - 1), ""),
+            Ok(None)
+        );
+        let e = parse_fly_release(&page(FLY_RELEASES_PAGE), "by hand").unwrap_err();
+        assert!(e.contains("older") && e.contains("by hand"), "{e}");
+        let e = parse_fly_release("not json", "by hand").unwrap_err();
+        assert!(!e.contains("by hand"), "{e}");
     }
 
     #[test]

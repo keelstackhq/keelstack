@@ -1,1 +1,1 @@
-- hoist: `hoist fleet rollout` deploys a Fly cell again after its first deploy failed; before, every later rollout refused until a manual `fly deploy`.
+- hoist: `hoist fleet rollout` deploys a Fly cell again after its first deploy failed or was interrupted, instead of refusing until a manual `fly deploy`; when an unlisted or unfinished release may be live it still refuses and names the manual command.

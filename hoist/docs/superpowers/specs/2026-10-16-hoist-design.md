@@ -2286,7 +2286,7 @@ wave, a duplicate name, or an unknown placeholder exit 3 naming the file and key
   migrations). Previous image: `ImageRef` of the newest successful release (`Status` `complete` or
   `succeeded`, highest `Version`) in `fly releases --app APP --image --json`. An empty list, or
   one with only `pending`, `failed` and `interrupted` releases, is a first deploy or its retry
-  (nothing to roll back to). The previous image is unknown when no release was successful but one
+  (nothing good to roll back to; a failed release may still serve and is replaced). The previous image is unknown when no release was successful but one
   may be live: a `running` or unknown status, a success without an image, or 25 releases (all that
   `fly releases` lists). The reason then names the `fly deploy` command to run once by hand.
 - `driver = "command"`, `[cell.command]` `deploy`, `rollback`, optional `current`: argument lists
