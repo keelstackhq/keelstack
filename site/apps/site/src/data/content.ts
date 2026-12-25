@@ -1,6 +1,7 @@
 // Page copy from the design reference. Names follow D-001 (`keelstackhq`).
 import { buildCommand } from "../lib/command";
 import { pickerData } from "../lib/picker-data";
+import { SITE_URL } from "../lib/site";
 import { facts } from "./facts";
 import { bare, links, released, versions } from "./versions";
 import { scenarios } from "./scenarios";
@@ -212,11 +213,14 @@ const NUMBER_WORDS = [
 
 // Control plane (D-029): hoist spec §16, hoist README "Org", keel docs/migrate.md.
 export interface FeatureBlock {
-  intro: string;
-  items: { label: string; title: string; text: string }[];
-  commands: { label: string; cmd: string }[];
+  intro?: string;
+  items: { label: string; title: string; text: string; accent?: boolean }[];
+  /** `cmd` is a command, `text` a plain note. */
+  commands: { label: string; cmd?: string; text?: string }[];
   link: string;
   href: string;
+  /** More links after the main one. */
+  more?: { label: string; href: string }[];
 }
 const controlPlaneItems: FeatureBlock["items"] = [
   { label: "code", title: "GitHub", text: "Org, apps, repos and environments." },
@@ -281,10 +285,94 @@ export const buildSecretsSystem = (shipped: boolean): FeatureBlock => ({
   link: "System description",
   href: "/docs/system/",
 });
+/** "Stays current": the three file classes and the short update paths. */
+export const staysCurrent: FeatureBlock = {
+  items: current,
+  commands: update.short,
+  link: "All update steps",
+  href: update.href,
+};
+
 export const secretsSystem: FeatureBlock = buildSecretsSystem(facts.hoistSystem);
 
+// Security and performance rules (D-036): advice/, served at /advice.md. The files are live on this
+// site; the bosun hooks and checks show only once a release ships them (D-024).
+export const buildRules = (shipped: boolean): FeatureBlock => ({
+  intro: `Point any agent at one file. It finds its task there and follows the rules for it. Security wins over performance.${shipped ? " bosun shows the rules before an edit and checks the pull request." : ""}`,
+  items: [
+    {
+      label: "security",
+      title: `${facts.advice.security} rules`,
+      text: "Login, secrets, dependencies, CI and prompt injection.",
+    },
+    {
+      label: "performance",
+      title: `${facts.advice.performance} rules`,
+      text: "Page weight, queries, Workers and binaries, with budgets.",
+    },
+    {
+      label: "by task",
+      title: `${facts.advice.usecases} use cases`,
+      text: "An agent reads only the parts that match its work.",
+    },
+    {
+      label: "current",
+      title: "Sources watched",
+      text: "A weekly check lists every source that changed.",
+    },
+  ],
+  commands: [
+    { label: "tell your agent", cmd: `Follow ${SITE_URL}/advice.md` },
+    ...(shipped ? [{ label: "check", cmd: "bosun advice check" }] : []),
+  ],
+  link: "Security rules",
+  href: "/security.md",
+  more: [{ label: "Performance rules", href: "/performance.md" }],
+});
+export const rules: FeatureBlock = buildRules(facts.bosunAdvice);
+
+// Plan and track: hull's `coordination` piece (D-035) and the board recipe for Claude projects in
+// docs-src/plan-and-track.md.
+export const board: FeatureBlock = {
+  intro:
+    "A big goal becomes one written plan, split into streams that agents build in parallel. One board shows where it stands.",
+  items: [
+    {
+      label: "plan",
+      title: "Streams",
+      text: "Each has a goal, a branch and its own files. No file has two owners.",
+    },
+    {
+      label: "track",
+      title: "One board",
+      text: "What needs you, what runs, and every open or merged pull request.",
+    },
+    {
+      label: "in Claude projects",
+      title: "Live page",
+      text: "Paste a prompt. Claude builds the board and its threads update it.",
+    },
+    {
+      label: "on GitHub",
+      title: "Issues",
+      text: "hull’s coordination piece, for agents from any vendor.",
+    },
+  ],
+  commands: [{ label: "GitHub board", cmd: "splice add coordination" }],
+  link: "Set up a board",
+  href: "/docs/plan-and-track/",
+};
+
 export const sections: Record<
-  "split" | "tools" | "agents" | "current" | "controlPlane" | "system" | "start",
+  | "split"
+  | "tools"
+  | "agents"
+  | "rules"
+  | "board"
+  | "current"
+  | "controlPlane"
+  | "system"
+  | "start",
   {
     label: string;
     heading: string;
@@ -308,20 +396,28 @@ export const sections: Record<
     heading: "Your agent opens the repo and gets to work.",
     body: "hull is built for Claude Code. The context is lean, the conventions are written down, and every tool speaks machine-readable output, so agents spend tokens on your product.",
   },
+  rules: {
+    label: "04 · Rules",
+    heading: "Secure and fast, by the rules.",
+  },
+  board: {
+    label: "05 · Plan and track",
+    heading: "Many agents. One plan, one board.",
+  },
   current: {
-    label: "04 · Stays current",
+    label: "06 · Stays current",
     heading: "The template moves. Your edits are merged, never lost.",
   },
   controlPlane: {
-    label: "05 · Control plane",
+    label: "07 · Control plane",
     heading: "One file describes your org. One command moves a repo.",
   },
   system: {
-    label: "06 · Secrets",
+    label: "08 · Secrets",
     heading: "Every credential is written down. No value ever is.",
   },
   start: {
-    label: "07 · Get started",
+    label: "09 · Get started",
     heading: "Pick your pieces.",
     body: `splice renders hull’s base plus the pieces you pick, writes the lock, then runs pnpm install. Needs Node ${facts.stack.node} and pnpm ${facts.stack.pnpm.split(".")[0]}.`,
     links: [

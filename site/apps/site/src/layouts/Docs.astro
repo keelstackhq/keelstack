@@ -1,5 +1,4 @@
 ---
-import Nav from "../components/Nav.astro";
 import { docHref, docs, readyDocs, sourceUrl } from "../data/docs";
 import { org } from "../data/tools";
 import Base from "./Base.astro";
@@ -21,8 +20,7 @@ const prev = i > 0 ? ready[i - 1] : undefined;
 const next = i >= 0 ? ready[i + 1] : undefined;
 ---
 
-<Base title={`${page.title} · keelstack docs`} description={page.summary}>
-  <Nav />
+<Base title={`${page.title} · keelstack docs`} description={page.summary} footer={false}>
   <div class:list={["docs", { "has-onpage": showOnPage }]}>
     <details class="toc-mobile">
       <summary>Docs pages</summary>

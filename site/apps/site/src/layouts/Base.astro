@@ -1,5 +1,8 @@
 ---
 import { canonicalUrl } from "../lib/site";
+// Nav and Footer are here so that their CSS is in the one shared stylesheet, not in a second one.
+import Footer from "../components/Footer.astro";
+import Nav from "../components/Nav.astro";
 import Verified from "../components/Verified.astro";
 
 interface Props {
@@ -7,6 +10,7 @@ interface Props {
   description: string;
   /** False for pages that must not claim a canonical URL, such as the 404 page. */
   canonical?: boolean;
+  footer?: boolean;
 }
 import "@fontsource-variable/archivo/wdth.css";
 import archivoLatin from "@fontsource-variable/archivo/files/archivo-latin-wdth-normal.woff2?url";
@@ -15,7 +19,7 @@ import "@fontsource/jetbrains-mono/latin-600.css";
 import "../styles/tokens.css";
 import "../styles/global.css";
 
-const { title, description, canonical = true } = Astro.props;
+const { title, description, canonical = true, footer = true } = Astro.props;
 const url = canonical ? canonicalUrl(Astro.url.pathname) : undefined;
 ---
 
@@ -42,7 +46,9 @@ const url = canonical ? canonicalUrl(Astro.url.pathname) : undefined;
   </head>
   <body>
     <a class="skip" href="#main">Skip to content</a>
+    <Nav />
     <slot />
+    {footer && <Footer />}
     <Verified />
     {/* Scrollable code blocks must be reachable by keyboard, also after a resize. */}
     {/* Dense on purpose: it counts against the 150 KiB page budget. */}

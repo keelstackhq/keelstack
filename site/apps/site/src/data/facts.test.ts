@@ -3,6 +3,7 @@ import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { beforeAll, describe, expect, test } from "vite-plus/test";
 import {
+  adviceCounts,
   facts,
   findRoot,
   loadFacts,
@@ -83,6 +84,19 @@ describe("parsers", () => {
     const src =
       "# t\n\nAn [x](http://a) thing.\nSecond line. Part of [k](http://k): more.\n\n> status\n";
     expect(readmeLead(src)).toBe("An x thing. Second line.");
+  });
+});
+
+test("adviceCounts counts active rules per topic", () => {
+  const rules = [
+    { topic: "security", status: "active" },
+    { topic: "security", status: "retired" },
+    { topic: "performance", status: "active" },
+  ];
+  expect(adviceCounts(JSON.stringify({ usecases: [{}, {}], rules }))).toEqual({
+    security: 1,
+    performance: 1,
+    usecases: 2,
   });
 });
 

@@ -77,6 +77,10 @@ export interface Facts {
   hoistOrg: string[];
   /** `hoist system` and `hoist secrets rotate` are in the shown version (hoist/CHANGELOG.md). */
   hoistSystem: boolean;
+  /** Active rules per topic and use cases in advice/dist/advice.json (D-036). */
+  advice: { security: number; performance: number; usecases: number };
+  /** `bosun advice` is in the shown version (root CHANGELOG.md). */
+  bosunAdvice: boolean;
   /** The date of `version` in bosun/CHANGELOG.md (`## X.Y.Z (YYYY-MM-DD)`), when it has one. */
   versionDate: string | undefined;
 }
@@ -241,6 +245,21 @@ function countFiles(dir: string): number {
   return n;
 }
 
+/** Counts of a `bosun advice build` index: active rules per topic, and use cases. */
+export function adviceCounts(json: string): Facts["advice"] {
+  const index = JSON.parse(json) as {
+    usecases: unknown[];
+    rules: { topic: string; status: string }[];
+  };
+  const active = (topic: string): number =>
+    index.rules.filter((r) => r.topic === topic && r.status === "active").length;
+  return {
+    security: active("security"),
+    performance: active("performance"),
+    usecases: index.usecases.length,
+  };
+}
+
 /**
  * `releasedVersion`: the latest vX.Y.Z release tag reachable from main, as X.Y.Z. `""` means
  * nothing is released yet (the page shows the move version); `undefined` (not given) falls back to the workspace version.
@@ -350,6 +369,8 @@ export function loadFacts(
     hoardAction: `${org}/${repo}/hoard@v${shown}`,
     hoistOrg: parseSubcommands(read("hoist", "src", "cli.rs"), "OrgCommand").map((c) => c.name),
     hoistSystem: shippedIn(read("hoist", "CHANGELOG.md"), "hoist system", shown),
+    advice: adviceCounts(read("advice", "dist", "advice.json")),
+    bosunAdvice: shippedIn(read("CHANGELOG.md"), "bosun advice", shown),
     versionDate: releaseDate(read("bosun", "CHANGELOG.md"), shown),
   };
 }

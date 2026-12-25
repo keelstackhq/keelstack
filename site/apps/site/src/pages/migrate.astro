@@ -1,6 +1,4 @@
 ---
-import Footer from "../components/Footer.astro";
-import Nav from "../components/Nav.astro";
 import { APPENDIX_URL, migrate, QUICKSTART_URL, RUNBOOK_URL } from "../data/migrate";
 import Base from "../layouts/Base.astro";
 import "../styles/docs.css";
@@ -9,7 +7,6 @@ const { local, web, slack, quick, does } = migrate;
 ---
 
 <Base title={`${migrate.title} · keelstack`} description={migrate.summary}>
-  <Nav />
   <main id="main" class="prose migrate">
     <h1>{migrate.title}</h1>
     <p>{migrate.forWho}</p>
@@ -79,7 +76,6 @@ const { local, web, slack, quick, does } = migrate;
       Source: <a href={RUNBOOK_URL}>bosun <code>docs/migrate-booster.md</code></a> · <a href="/">keelstack</a>
     </p>
   </main>
-  <Footer />
 </Base>
 
 <style>
