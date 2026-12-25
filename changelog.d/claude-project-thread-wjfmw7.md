@@ -1,1 +1,0 @@
-- hoist: `publish` exits 3 on a registry read or network error before any write and on an all-unknown dry run, `system rotate` records a failed old-token revoke in pending_ref and treats a Fly token-not-found as revoked; yanked-pins check retries 429/5xx; site service count is generated.

@@ -1,1 +1,0 @@
-- hoard: Vite+ cache is kept per repo and ref, archive restore is size-bounded, retries and 10 s shutdown; splice action never overwrites human commits, YAML block scalars stay intact; `completions` for both, `hoard doctor|prune --json`; `storage=fs` is pruned to `max-size` (5 GB) at shutdown, so `<fs-root>/cache/` must belong to hoard only; Rust dependency bumps.

@@ -1,1 +1,0 @@
-- hull: generated release workflows publish from a job that runs no repo code, refuse tags off the default branch, keep no checkout token, pin keelstack actions at v0.30.0 and never automerge action updates.

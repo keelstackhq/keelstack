@@ -1,1 +1,0 @@
-- bosun: the guard refuses the `gh api`, `curl`, GraphQL and MCP twins of owner steps: dispatches, deployment approvals, secrets, variables, rulesets, protection, environments, releases, and contents writes without a literal non-default branch.

@@ -1,1 +1,0 @@
-- hull: the Rust templates set `codegen-units = 1` next to `lto = "thin"` in `[profile.release]` (faster, smaller binaries; slower release builds).

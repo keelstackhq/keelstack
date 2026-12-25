@@ -1,1 +1,0 @@
-- bosun: the session-start PR line skips the repo's default branch, not only `main`/`master`.

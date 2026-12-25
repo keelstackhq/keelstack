@@ -4,6 +4,10 @@ All notable changes to bosun. The format follows [Keep a Changelog](https://keep
 
 ## Unreleased
 
+## 0.31.0 (2026-12-25)
+
+- Fix review follow-ups: README owner approval follows D-025, `bosun pin` finds the monorepo template, `bosun merge` fails closed on an unparsable base config, `followups tick` skips ticked duplicates, audit severity matches whole words, risk-check treats pseudo-task P as normal risk, keep-commits notes point children to `bosun handoff-pr`.
+
 ## 0.30.0 (2026-12-23)
 
 ## 0.29.0 (2026-12-18)
