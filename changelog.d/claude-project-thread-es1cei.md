@@ -1,0 +1,1 @@
+- hoist: `hoist fleet rollout` deploys a Fly cell again after its first deploy failed; before, every later rollout refused until a manual `fly deploy`.

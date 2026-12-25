@@ -329,7 +329,8 @@ rollout and rolls that cell back to its previous image (`--rollback-wave` also t
 of its wave); later cells are untouched, exit 1. Each command has a deadline
 (`command_timeout_secs`, default 900): a hung one is killed with its process group, counts as
 failed and is rolled back. `plan` runs nothing. Drivers: `fly`
-(`fly deploy --image <image>@<digest> --app APP -c CONFIG`; previous image from the newest successful one in `fly releases`) and
+(`fly deploy --image <image>@<digest> --app APP -c CONFIG`; previous image from the newest successful one in `fly releases`;
+releases that all failed count as a first deploy) and
 `command` (your own `deploy`, `rollback` and `current` argument lists with `{image}` `{digest}`
 `{cell}` `{previous}`), so ECS, Cloud Run, k8s or anything else work. Secrets are never in the
 file; commands run with your environment (`sops exec-env`). Spec §18.

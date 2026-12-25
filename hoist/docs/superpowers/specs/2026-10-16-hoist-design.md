@@ -2284,8 +2284,11 @@ wave, a duplicate name, or an unknown placeholder exit 3 naming the file and key
 - `driver = "fly"`, `[cell.fly]` `app`, `config`: deploys with `fly deploy --image <image> --app APP
   [-c CONFIG]` (`HOIST_FLY` overrides the program; the config's `release_command` runs the
   migrations). Previous image: `ImageRef` of the newest successful release (`Status` `complete` or
-  `succeeded`, highest `Version`) in `fly releases --app APP --image --json`. An empty list is a first
-  deploy (nothing to roll back to); a list with no successful release is an unknown previous image.
+  `succeeded`, highest `Version`) in `fly releases --app APP --image --json`. An empty list, or
+  one with only `pending`, `failed` and `interrupted` releases, is a first deploy or its retry
+  (nothing to roll back to). The previous image is unknown when no release was successful but one
+  may be live: a `running` or unknown status, a success without an image, or 25 releases (all that
+  `fly releases` lists). The reason then names the `fly deploy` command to run once by hand.
 - `driver = "command"`, `[cell.command]` `deploy`, `rollback`, optional `current`: argument lists
   (never a shell string; use `["sh","-c",...]` on purpose). Placeholders `{image}`, `{digest}`,
   `{cell}`; in `rollback` `{image}` and `{previous}` are the previous image. `current` prints the

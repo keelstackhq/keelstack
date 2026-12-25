@@ -126,15 +126,17 @@ fn current_argv(opts: &Opts, cell: &Cell) -> Option<Vec<String>> {
     }
 }
 
+/// `fly releases` lists at most this many releases, newest first, and cannot page.
+const FLY_RELEASES_PAGE: usize = 25;
+
 /// The image of the newest successful release in `fly releases --json` (flyctl's `Version`,
-/// `Status`, `ImageRef`; a finished deploy is `complete`, others `running`, `failed` or
-/// `interrupted`). `Ok(None)` for an empty list: a first deploy has nothing to roll back to.
+/// `Status`, `ImageRef`; a finished deploy is `complete`, others `pending`, `running`, `failed` or
+/// `interrupted`). `Ok(None)` when no release ever succeeded: a first deploy, or a retry of one,
+/// has nothing to roll back to. `running` is no proof of that: flyctl leaves it behind when it
+/// cannot store the final status of a deploy that worked.
 fn parse_fly_release(stdout: &str) -> Result<Option<String>, String> {
     let list: Vec<serde_json::Value> = serde_json::from_str(stdout)
         .map_err(|_| "`fly releases --json` did not print a JSON list".to_string())?;
-    if list.is_empty() {
-        return Ok(None);
-    }
     fn field<'a>(r: &'a serde_json::Value, keys: &[&str]) -> Option<&'a serde_json::Value> {
         keys.iter().find_map(|k| r.get(k))
     }
@@ -143,30 +145,58 @@ fn parse_fly_release(stdout: &str) -> Result<Option<String>, String> {
             .and_then(|x| x.as_str())
             .filter(|s| !s.is_empty())
     };
-    list.iter()
-        .filter(|r| {
-            field(r, &["Status", "status"])
-                .and_then(|x| x.as_str())
-                .is_some_and(|s| {
-                    s.eq_ignore_ascii_case("complete") || s.eq_ignore_ascii_case("succeeded")
-                })
-        })
+    let status_in = |r, any: &[&str]| {
+        field(r, &["Status", "status"])
+            .and_then(|x| x.as_str())
+            .is_some_and(|s| any.iter().any(|a| s.eq_ignore_ascii_case(a)))
+    };
+    let newest = list
+        .iter()
+        .filter(|r| status_in(r, &["complete", "succeeded"]))
         .filter(|r| image(r).is_some())
         // Highest version first whatever the list order; without versions, the first listed.
         .min_by_key(|r| Reverse(field(r, &["Version", "version"]).and_then(|x| x.as_u64())))
-        .and_then(image)
-        .map(|s| Some(s.to_string()))
-        .ok_or_else(|| "no successful release with an image to roll back to".to_string())
+        .and_then(image);
+    if let Some(i) = newest {
+        return Ok(Some(i.to_string()));
+    }
+    if !list
+        .iter()
+        .all(|r| status_in(r, &["pending", "failed", "interrupted"]))
+    {
+        return Err(
+            "no successful release with an image to roll back to, but one may be live".into(),
+        );
+    }
+    if list.len() >= FLY_RELEASES_PAGE {
+        return Err(format!(
+            "the newest {FLY_RELEASES_PAGE} releases all failed; an older one may be live"
+        ));
+    }
+    Ok(None)
 }
 
-/// The previous image of a cell: `Ok(None)` when the driver has no way to ask.
-fn current_image(host: &dyn Host, opts: &Opts, cell: &Cell) -> Result<Option<String>, String> {
+/// The previous image of a cell: `Ok(None)` when it has none or the driver has no way to ask.
+fn current_image(
+    file: &CellsFile,
+    host: &dyn Host,
+    opts: &Opts,
+    cell: &Cell,
+) -> Result<Option<String>, String> {
     let Some(argv) = current_argv(opts, cell) else {
         return Ok(None);
     };
     let out = run_logged(host, cell, &argv, opts.dir, false)?;
     match cell.driver {
-        DriverKind::Fly => parse_fly_release(&out.stdout),
+        DriverKind::Fly => parse_fly_release(&out.stdout).map_err(|e| {
+            format!(
+                "{e}. Check `{} releases --app {} --image`; when no deploy is running, deploy this \
+                 cell once by hand: `{}`",
+                opts.fly,
+                cell.fly.as_ref().expect("validated").app,
+                deploy_argv(file, opts, cell).join(" ")
+            )
+        }),
         DriverKind::Command => out
             .stdout
             .lines()
@@ -231,7 +261,7 @@ pub fn gate(host: &dyn Host, cell: &Cell, digest: &str, expect_new: bool) -> Res
 
 fn roll_back(host: &dyn Host, opts: &Opts, cell: &Cell, previous: Option<&str>) -> String {
     if previous.is_none() && cell.driver == DriverKind::Fly {
-        return "not possible: no previous release (first deploy)".into();
+        return "not possible: no successful release yet (first deploy)".into();
     }
     let argv = rollback_argv(opts, cell, previous);
     if let Err(e) = run_logged(host, cell, &argv, opts.dir, true) {
@@ -265,7 +295,7 @@ pub fn rollout(file: &CellsFile, host: &dyn Host, opts: &Opts) -> Vec<CellResult
         if out.last().is_some_and(|r| r.wave != cell.wave) {
             wave_done.clear();
         }
-        let previous = match current_image(host, opts, cell) {
+        let previous = match current_image(file, host, opts, cell) {
             Ok(p) => p,
             Err(e) => {
                 failed = true;
@@ -668,18 +698,70 @@ current = ["cur", "{cell}"]
     }
 
     #[test]
-    fn no_successful_release_deploys_nothing() {
-        let f = releases(
-            r#"[{"Version":2,"Status":"failed","ImageRef":"reg/app:v2"},
-                {"Version":1,"Status":"interrupted","ImageRef":"reg/app:v1"}]"#,
+    fn only_failed_releases_is_a_first_deploy_again() {
+        let mut f = releases(
+            r#"[{"Version":3,"Status":"pending","ImageRef":"reg/app:v3"},
+                {"Version":2,"Status":"failed","ImageRef":"reg/app:v2"},
+                {"Version":1,"Status":"interrupted","ImageRef":""}]"#,
         );
+        // Still unhealthy: deployed, and never rolled back to an image that failed.
         let r = go(&f, false);
         assert!(
-            matches!(&r[0].state, State::Failed { reason, .. }
-                if reason.contains("nothing deployed") && reason.contains("successful release")),
+            matches!(&r[0].state, State::Failed { reason, rollback }
+                if reason.contains("health gate") && rollback.contains("not possible")),
             "{r:?}"
         );
-        assert!(deploys(&f).is_empty());
+        assert_eq!(deploys(&f).len(), 1);
+
+        f.sick.clear();
+        f.bodies.insert("http://h/stage", D.to_string());
+        let r = go(&f, false);
+        assert!(r.iter().all(|c| matches!(c.state, State::Done(_))), "{r:?}");
+    }
+
+    #[test]
+    fn a_maybe_live_release_deploys_nothing_and_names_the_fix() {
+        for json in [
+            // `running`: a deploy in progress, or a finished one whose final status was lost.
+            r#"[{"Version":2,"Status":"failed","ImageRef":"reg/app:v2"},
+                {"Version":1,"Status":"running","ImageRef":"reg/app:v1"}]"#,
+            // Successful, but its image is unknown.
+            r#"[{"Version":2,"Status":"failed","ImageRef":"reg/app:v2"},
+                {"Version":1,"Status":"complete","ImageRef":""}]"#,
+            // A status hoist does not know.
+            r#"[{"Version":1,"Status":"new-status","ImageRef":"reg/app:v1"}]"#,
+        ] {
+            let f = releases(json);
+            let r = go(&f, false);
+            let State::Failed { reason, .. } = &r[0].state else {
+                panic!("{r:?}")
+            };
+            assert!(reason.contains("nothing deployed"), "{reason}");
+            assert!(
+                reason.contains("`fly releases --app app-stage --image`"),
+                "{reason}"
+            );
+            assert!(
+                reason.contains(&format!(
+                    "`fly deploy --image registry.example/app@{D} --app app-stage -c fly.stage.toml`"
+                )),
+                "{reason}"
+            );
+            assert!(deploys(&f).is_empty());
+        }
+    }
+
+    #[test]
+    fn a_full_page_of_failed_releases_may_hide_a_successful_one() {
+        let page = |n: usize| {
+            let r: Vec<_> = (1..=n)
+                .map(|v| serde_json::json!({"Version": v, "Status": "failed", "ImageRef": "i"}))
+                .collect();
+            serde_json::to_string(&r).unwrap()
+        };
+        assert_eq!(parse_fly_release(&page(FLY_RELEASES_PAGE - 1)), Ok(None));
+        let e = parse_fly_release(&page(FLY_RELEASES_PAGE)).unwrap_err();
+        assert!(e.contains("older"), "{e}");
     }
 
     #[test]
