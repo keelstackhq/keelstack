@@ -48,11 +48,6 @@ a:hover {
 .skip:focus {
   top: 16px;
 }
-.wrap {
-  max-width: 1240px;
-  margin: 0 auto;
-  padding: 0 24px;
-}
 .label {
   font-family: var(--font-mono);
   font-size: 13px;

@@ -1,22 +1,18 @@
 ---
 import Agents from "../components/Agents.astro";
 import Feature from "../components/Feature.astro";
-import Footer from "../components/Footer.astro";
 import GetStarted from "../components/GetStarted.astro";
 import Hero from "../components/Hero.astro";
-import Nav from "../components/Nav.astro";
 import PickPath from "../components/PickPath.astro";
 import Quickstart from "../components/Quickstart.astro";
 import Split from "../components/Split.astro";
 import StatStrip from "../components/StatStrip.astro";
-import StaysCurrent from "../components/StaysCurrent.astro";
 import Tools from "../components/Tools.astro";
-import { controlPlane, hero, sections, secretsSystem } from "../data/content";
+import { board, controlPlane, hero, rules, sections, secretsSystem, staysCurrent } from "../data/content";
 import Base from "../layouts/Base.astro";
 ---
 
 <Base title="keelstack: seconds to a repo, then it's all your logic" description={hero.body}>
-  <Nav />
   <main id="main">
     <Hero />
     <StatStrip />
@@ -25,7 +21,14 @@ import Base from "../layouts/Base.astro";
     <Split />
     <Tools />
     <Agents />
-    <StaysCurrent />
+    <Feature id="rules" label={sections.rules.label} heading={sections.rules.heading} block={rules} />
+    <Feature id="board" label={sections.board.label} heading={sections.board.heading} block={board} />
+    <Feature
+      id="current"
+      label={sections.current.label}
+      heading={sections.current.heading}
+      block={staysCurrent}
+    />
     <Feature
       id="control-plane"
       label={sections.controlPlane.label}
@@ -40,5 +43,4 @@ import Base from "../layouts/Base.astro";
     />
     <GetStarted />
   </main>
-  <Footer />
 </Base>

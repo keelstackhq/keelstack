@@ -1,11 +1,8 @@
 ---
-import Footer from "../components/Footer.astro";
-import Nav from "../components/Nav.astro";
 import Base from "../layouts/Base.astro";
 ---
 
 <Base title="Page not found · keelstack" description="This page does not exist." canonical={false}>
-  <Nav />
   <main id="main" class="missing">
     <h1>Page not found</h1>
     <p>There is nothing at this address. <a href="/">Go to the keelstack home page</a>.</p>
@@ -17,7 +14,6 @@ import Base from "../layouts/Base.astro";
       </ul>
     </nav>
   </main>
-  <Footer />
 </Base>
 
 <style>

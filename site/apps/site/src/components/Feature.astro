@@ -12,11 +12,11 @@ const { id, label, heading, block } = Astro.props;
 
 <section class="feature" id={id} aria-labelledby={`${id}-h`}>
   <SectionHead id={`${id}-h`} label={label} heading={heading} maxWidth="900px" />
-  <p class="intro">{block.intro}</p>
+  {block.intro && <p class="intro">{block.intro}</p>}
   <div class="grid">
     {
       block.items.map((c) => (
-        <div class="item">
+        <div class:list={["item", { accent: c.accent }]}>
           <div class="label kind">{c.label}</div>
           <h3 class="title">{c.title}</h3>
           <div class="text">{c.text}</div>
@@ -28,11 +28,12 @@ const { id, label, heading, block } = Astro.props;
     {
       block.commands.map((x) => (
         <span class="u">
-          <span class="label">{x.label}</span> <code>{x.cmd}</code>
+          <span class="label">{x.label}</span> {x.cmd ? <code>{x.cmd}</code> : x.text}
         </span>
       ))
     }
     <a href={block.href}>{block.link}</a>
+    {block.more?.map((l) => <a href={l.href}>{l.label}</a>)}
   </p>
 </section>
 
@@ -57,6 +58,12 @@ const { id, label, heading, block } = Astro.props;
   .item {
     border-top: 3px solid var(--ink);
     padding-top: 20px;
+  }
+  .accent {
+    border-color: var(--accent-ink);
+  }
+  .accent .kind {
+    color: var(--accent-ink);
   }
   .title {
     margin: 6px 0 0;

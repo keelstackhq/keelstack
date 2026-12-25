@@ -13,7 +13,10 @@ const {
   nav,
   sections,
   secretsSystem,
+  buildRules,
   buildSecretsSystem,
+  board,
+  rules,
   split,
   stats,
   terminal,
@@ -26,8 +29,18 @@ function strings(v: unknown): string[] {
   return [];
 }
 
-test("section labels run 01..07 in order", () => {
-  const keys = ["split", "tools", "agents", "current", "controlPlane", "system", "start"] as const;
+test("section labels run 01..09 in order", () => {
+  const keys = [
+    "split",
+    "tools",
+    "agents",
+    "rules",
+    "board",
+    "current",
+    "controlPlane",
+    "system",
+    "start",
+  ] as const;
   keys.forEach((k, i) => {
     expect(sections[k].label).toMatch(new RegExp(`^0${i + 1} · `));
   });
@@ -222,4 +235,31 @@ test("system section: system.toml, keyless, never values", () => {
   expect(JSON.stringify(secretsSystem)).toMatch(/never values/);
   expect(secretsSystem.href).toBe("/docs/system/");
   expect(secretsSystem.items.length).toBe(4);
+});
+
+test("rules section: counts from advice.json, the files this site serves", () => {
+  expect(rules.items.map((i) => i.title)).toEqual([
+    `${facts.advice.security} rules`,
+    `${facts.advice.performance} rules`,
+    `${facts.advice.usecases} use cases`,
+    "Sources watched",
+  ]);
+  expect(rules.commands[0]!.cmd).toBe("Follow https://keelstack.dev/advice.md");
+  expect([rules.href, ...rules.more!.map((l) => l.href)]).toEqual([
+    "/security.md",
+    "/performance.md",
+  ]);
+});
+
+test("rules section: bosun enforces only once a release ships it (D-024)", () => {
+  expect(JSON.stringify(buildRules(false))).not.toContain("bosun");
+  expect(buildRules(true).commands.map((c) => c.cmd)).toContain("bosun advice check");
+  expect(rules).toEqual(buildRules(facts.bosunAdvice));
+});
+
+test("board section: a released hull piece, a docs page, never a private board", () => {
+  expect(facts.pieces.some((p) => p.id === "coordination")).toBe(true);
+  expect(board.commands.map((c) => c.cmd)).toEqual(["splice add coordination"]);
+  expect(board.href).toBe("/docs/plan-and-track/");
+  expect(JSON.stringify(board)).not.toContain("claude.ai");
 });

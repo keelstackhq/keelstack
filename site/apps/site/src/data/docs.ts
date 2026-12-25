@@ -172,6 +172,18 @@ export const docs: DocPage[] = [
     ready: true,
   },
   {
+    slug: "plan-and-track",
+    title: "Plan and track",
+    summary:
+      "Run a big goal as one plan with parallel streams and follow it on a board: in a Claude project, or with GitHub issues.",
+    sources: [
+      "hull/template/pieces/coordination/piece.toml",
+      "hull/template/pieces/coordination/files/COORDINATION.md.jinja",
+      "decisions/decisions/035-multi-agent-coordination.md",
+    ],
+    ready: true,
+  },
+  {
     slug: "ci",
     title: "CI and gates",
     summary:
