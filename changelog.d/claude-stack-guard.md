@@ -1,1 +1,0 @@
-- bosun: GitHub list reads fail closed: a 2xx page that is not the expected list is an error, so halt checking can no longer read it as "not halted".

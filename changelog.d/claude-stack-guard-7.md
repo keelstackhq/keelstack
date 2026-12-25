@@ -1,1 +1,0 @@
-- bosun: the guard refuses approving reviews (`gh pr review --approve`, REST, GraphQL, MCP); COMMENT and REQUEST_CHANGES pass.

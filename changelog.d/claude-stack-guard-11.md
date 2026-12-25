@@ -1,1 +1,0 @@
-- bosun channel and `bosun adopt --policy`: `unattended` (D-033) is allowed; it needs a pin of 0.28.0 or later.

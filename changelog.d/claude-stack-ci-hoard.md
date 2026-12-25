@@ -1,1 +1,0 @@
-- hoard action: bump vite (override 8.3.8), undici 6.29.2, semver 7.8.6, vitest 5.1.2, biome 2.6.11, typescript 7.1.2, pnpm 10.34.10; rebuilt dist.

@@ -1,1 +1,0 @@
-- site: the home page shows the security and performance rules and the plan-and-track board; new docs page `/docs/plan-and-track/`.

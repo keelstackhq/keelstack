@@ -4,6 +4,11 @@ All notable changes to keel. The format follows [Keep a Changelog](https://keepa
 
 ## Unreleased
 
+## 0.31.0 - 2026-12-25
+
+- keel up/migrate: a failed PR lookup reuses the open settings branch, `migrate --finish` failures show bosun's message and fix, only keel's own worktree is removed (no repo-wide `git worktree prune`), and the migrate lock file is no longer truncated.
+- keel: `up` no longer fails before the first Fly certificate exists (`fly certs list`), a failed `git ls-remote` or an unreadable PR answer is an error, and `KEEL_TOOL_TIMEOUT_SECS` covers every tool call (`git push`/`commit`, `npm install` default to 3600 s).
+
 ## 0.30.0 - 2026-12-23
 
 ## 0.29.0 - 2026-12-18

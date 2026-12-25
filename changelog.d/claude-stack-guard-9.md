@@ -1,1 +1,0 @@
-- setup scripts: the cargo fallback after a bad checksum or failed download builds the pinned version (`--version`).

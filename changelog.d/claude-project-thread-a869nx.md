@@ -1,1 +1,0 @@
-- bosun: CI review (`review.yml`) no longer skips PRs of private organization members; bot and fork PRs are still reviewed in a session.

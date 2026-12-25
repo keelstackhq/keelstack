@@ -1,1 +1,0 @@
-- all tools: built with Rust 1.100, now also the minimum version to install from source.
