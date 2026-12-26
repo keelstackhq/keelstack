@@ -100,7 +100,7 @@ jobs:
         run: pnpm install --frozen-lockfile --prefer-offline
       # step: turbo-cache
       # Turborepo remote cache in the GitHub Actions cache; exports TURBO_API/TURBO_TOKEN/TURBO_TEAM
-      - uses: keelstackhq/keelstack/hoard@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4 # v0.30.0
+      - uses: keelstackhq/keelstack/hoard@de2dc02c61693424ac85578907f34a6bc54472c6 # v0.31.0
         if: steps.affected.outputs.skip != 'true'
       # step: rust-affected
       - name: Rust affected?

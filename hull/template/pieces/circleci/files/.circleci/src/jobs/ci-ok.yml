@@ -78,15 +78,15 @@ steps:
           key: pnpm-v1-{{ checksum "pnpm-lock.yaml" }}
           paths: [~/.local/share/pnpm/store]
   # step: turbo-cache
-  # hoard 0.30.0, verified 2026-12-24; sha256 is the linux-x64 musl archive
+  # hoard 0.31.0, verified 2026-12-26; sha256 is the linux-x64 musl archive
   - when:
       condition:
         equal: [main, << pipeline.git.branch >>]
       steps:
       - hoard:
           step: start
-          version: 0.30.0
-          sha256: 37577938a0de28459463301f137cb887466afe98a9c91cfe04df91d987e31742
+          version: 0.31.0
+          sha256: 418474889efd87f49b253ca15f467906fe0dfd5ea22c6a9d31149fa89f03d614
           restore: false
   - when:
       condition:
@@ -95,8 +95,8 @@ steps:
       steps:
       - hoard:
           step: start
-          version: 0.30.0
-          sha256: 37577938a0de28459463301f137cb887466afe98a9c91cfe04df91d987e31742
+          version: 0.31.0
+          sha256: 418474889efd87f49b253ca15f467906fe0dfd5ea22c6a9d31149fa89f03d614
   # step: rust-affected
   - run:
       name: Rust affected?
@@ -186,7 +186,7 @@ steps:
   # step: duration
   - hoard:
       step: stop
-      version: 0.30.0
+      version: 0.31.0
   - run:
       name: Job duration
       when: always

@@ -117,12 +117,12 @@ test("hoard command is the vendored hoard/circleci/hoard.yml reference and is ca
   const stop = cmd.steps.find((s) => s.when?.condition?.equal?.[0] === "stop").when.steps[0];
   assert.equal(stop.run.when, "always");
   assert.match(stop.run.command, /hoard stop/);
-  // callers: hoard 0.30.0 verified 2026-12-24, linux-x64 musl archive
+  // callers: hoard 0.31.0 verified 2026-12-26, linux-x64 musl archive
   assert.match(
     ciOk,
-    /step: start\n {6,10}version: 0\.30\.0\n {6,10}sha256: 37577938a0de28459463301f137cb887466afe98a9c91cfe04df91d987e31742/,
+    /step: start\n {6,10}version: 0\.31\.0\n {6,10}sha256: 418474889efd87f49b253ca15f467906fe0dfd5ea22c6a9d31149fa89f03d614/,
   );
-  assert.match(ciOk, /step: stop\n {6}version: 0\.30\.0/);
+  assert.match(ciOk, /step: stop\n {6}version: 0\.31\.0/);
 });
 
 test("rendered .circleci/src packs to a well-formed config (structural check)", async () => {
@@ -356,8 +356,8 @@ test("hoard start skips its restore on the default branch and restores on PRs", 
   assert.equal(pr.length, 1, "one hoard start on a PR branch");
   assert.ok(pr[0].restore === undefined || pr[0].restore === true, "PRs restore main's cache");
   for (const call of [...main, ...pr]) {
-    assert.equal(call.version, "0.30.0");
-    assert.equal(call.sha256, "37577938a0de28459463301f137cb887466afe98a9c91cfe04df91d987e31742");
+    assert.equal(call.version, "0.31.0");
+    assert.equal(call.sha256, "418474889efd87f49b253ca15f467906fe0dfd5ea22c6a9d31149fa89f03d614");
   }
 });
 

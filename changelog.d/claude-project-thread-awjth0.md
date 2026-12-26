@@ -1,0 +1,1 @@
+- release: the GitHub release notes hold the root changelog section (it was left out), a release run starts the keelstack.dev deploy itself, and hull's templates and the bosun channel pin the hoard, hoist and splice actions and tools at v0.31.0.

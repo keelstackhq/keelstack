@@ -243,7 +243,7 @@ test("preview-deploy with secrets: hoist secrets action, SHA-pinned, env preview
   assert.equal(withSecrets.jobs.deploy.environment, "preview");
   assert.doesNotMatch(JSON.stringify(withSecrets), /secrets\.CLOUDFLARE/);
   const src = SECRETS_SRC.split("\n").find((l) => l.includes("hoist/secrets@"));
-  assert.match(src, /@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4 # v0\.30\.0$/);
+  assert.match(src, /@de2dc02c61693424ac85578907f34a6bc54472c6 # v0\.31\.0$/);
 });
 
 test("deployable pieces document previews, not a one-time first deploy", async () => {

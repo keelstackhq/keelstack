@@ -27,7 +27,7 @@ pnpm --dir site --filter @keelstackhq/site dev
 
 `site` is a `[[folders]]` entry in `.bosun/bosun.toml` that depends on every tool folder, so any
 change in one runs `ci-site`. `.github/workflows/deploy-site.yml` deploys on pushes to main that
-touch `site/` or a dependency and after `release.yml` (`deploy-site-release.yml` dispatches it), so the site is always main's state. Version facts
+touch `site/` or a dependency and after `release.yml` (its job `site` dispatches it), so the site is always main's state. Version facts
 (version, install commands, `@vX` sources) come from the latest `vX.Y.Z` tag reachable from the built
 commit whose npm packages are all published, never from an untagged Cargo version: job `decide` lists the reachable
 tags (`candidates`), the build's `Published release` step picks the first fully published one

@@ -4,7 +4,7 @@ name: deploy-site
 # page is generated at build time from the tool folders, the root Cargo.toml and hull's pieces, so
 # the site is rebuilt and deployed when:
 #   - a push to main touches site/ or a folder it depends on (folder `site` in .bosun/bosun.toml),
-#   - release.yml finishes (the tag now exists; deploy-site-release.yml dispatches this workflow, so
+#   - release.yml has made a release (the tag now exists; its job `site` dispatches this workflow, so
 #     the new released version reaches the page),
 #   - someone runs it by hand on main.
 # Pull requests are checked and built by ci.yml (job ci-site), not here.

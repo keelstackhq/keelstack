@@ -106,22 +106,22 @@ decide_job="$(job_text "$ds" decide)"
 build_job="$(job_text "$ds" build)"
 deploy="$(job_text "$ds" deploy)"
 # deploy-site.yml has no workflow_run trigger (bosun forbids naming a workflow_run head or
-# downloading an artifact there); deploy-site-release.yml dispatches it after a release, for this
-# repository's dispatched release runs that succeeded or failed.
+# downloading an artifact there); job `site` of release.yml dispatches it after a release (a
+# workflow_run trigger never fires for release.yml: GITHUB_TOKEN starts that run).
 ! grep -q 'workflow_run' "$ds" || bad "deploy-site.yml: names workflow_run (bosun forbids head_sha and artifacts there)"
 grep -qF 'SITE_SHA: ${{ github.sha }}' <<<"$decide_job" || bad "deploy-site.yml: decide does not resolve github.sha"
 ! grep -q 'default_branch' "$ds" || bad "deploy-site.yml: resolves main's moving head by branch name"
-dsr="$wf/deploy-site-release.yml"
-rel_if="$(awk '/^    if: /,/^    runs-on:/' <<<"$(job_text "$dsr" dispatch)")"
-for want in "github.event.workflow_run.event == 'workflow_dispatch'" \
-  "github.event.workflow_run.head_repository.full_name == github.repository" \
-  "github.event.workflow_run.conclusion == 'success'" \
-  "github.event.workflow_run.conclusion == 'failure'"; do
-  grep -qF "$want" <<<"$rel_if" || bad "deploy-site-release.yml dispatch if: lacks $want"
+site_job="$(job_text "$wf/release.yml" site)"
+site_if="$(awk '/^    if: /,/^    runs-on:/' <<<"$site_job")"
+for want in "!cancelled()" "github.event_name == 'workflow_dispatch'" "needs.plan.outputs.release == 'true'" \
+  "needs.release.result == 'success'" "needs.release.result == 'failure'"; do
+  grep -qF "$want" <<<"$site_if" || bad "release.yml site if: lacks $want"
 done
-grep -qF 'gh workflow run deploy-site.yml' "$dsr" || bad "deploy-site-release.yml: does not dispatch deploy-site.yml"
-! grep -v '^ *#' "$dsr" | grep -qE 'secrets\.|checkout|download|head_sha' || bad "deploy-site-release.yml: reads secrets, code, artifacts or a run head"
-grep -q '^# ci-minutes: allow concurrency [a-z]' "$dsr" || bad "deploy-site-release.yml: no ci-minutes allow comment with a reason"
+grep -qF 'gh workflow run deploy-site.yml --ref main' <<<"$site_job" || bad "release.yml: job site does not dispatch deploy-site.yml on main"
+site_code="$(grep -vE '^ *#|^      actions: write$' <<<"$site_job")"
+! grep -qE 'secrets\.|environment:|checkout|download|: write' <<<"$site_code" ||
+  bad "release.yml: job site reads secrets, code or artifacts, or may write more than actions"
+! grep -lE '^    workflows: \[release\]' "$wf"/*.yml || bad "a workflow waits for release.yml with workflow_run: it never fires"
 dd_if="$(awk '/^    if: /,/^    runs-on:/' <<<"$decide_job")"
 grep -qF "github.ref == 'refs/heads/main'" <<<"$dd_if" || bad "deploy-site.yml: a manual run is not limited to main"
 grep -qF 'sha: ${{ steps.release.outputs.sha }}' <<<"$decide_job" || bad "deploy-site.yml: decide has no sha output"
@@ -158,7 +158,7 @@ grep -qF 'needs.build.outputs.digest' <<<"$deploy" || bad "deploy-site.yml: depl
 before_deploy="$(awk '/^      - name: Deploy to Cloudflare/ { exit } { print }' <<<"$deploy")"
 ! grep -qE 'secrets\.' <<<"$(grep -v 'name: Check secrets' <<<"$(awk '/^      - name: Check secrets/ { skip = 1; next } skip && /^      - / { skip = 0 } !skip' <<<"$before_deploy")")" ||
   bad "deploy-site.yml: a deploy step before 'Deploy to Cloudflare Pages' (other than Check secrets) sees secrets"
-unpinned="$(grep -hE '^\s*-?\s*uses:' "$ds" "$dsr" | grep -vE '@[0-9a-f]{40}( |$)' || true)"
+unpinned="$(grep -hE '^\s*-?\s*uses:' "$ds" | grep -vE '@[0-9a-f]{40}( |$)' || true)"
 [ -z "$unpinned" ] || bad "deploy-site.yml: actions not pinned by SHA: $unpinned"
 
 rel_step="$(step_run "$ds" decide 'Latest release tag reachable from the commit')"
@@ -492,6 +492,23 @@ want=$((6 + 4 * 6 + 1 + $(jq length "$repo/splice/npm/splice/platforms.json")))
 [ "$(wc -l <"$log")" -eq "$want" ] || bad "draft: asked $(wc -l <"$log") packages, want $want"
 ! grep -vq -- '--max-time 30 --retry 3' "$log" || bad "draft: a registry curl without --max-time 30 --retry 3"
 [ "$fail" = 1 ] || ok "release draft: deleted only when no crate or npm package has the version"
+
+# --- 10b. release.yml draft: the notes -----------------------------------------------------------
+notes="$(step_run "$rel" draft 'SHA256SUMS and release notes')"
+nd="$tmp/notes"
+mkdir -p "$nd/release" "$nd/release-bundle/dist" "$nd/hoist" "$nd/keel"
+: >"$nd/release-bundle/checksums.generated.ts"
+printf '# Changelog\n\n## Unreleased\n\n## 0.31.0 - 2026-12-25\n\n- **breaking:** root entry\n\n## 0.30.0 - 2026-12-23\n\n- old entry\n' >"$nd/CHANGELOG.md"
+printf '# Changelog\n\n## 0.31.0 - 2026-12-25\n\n- hoist entry\n' >"$nd/hoist/CHANGELOG.md"
+printf '# Changelog\n\n## 0.31.0 - 2026-12-25\n\n## 0.30.0\n\n- old keel\n' >"$nd/keel/CHANGELOG.md"
+git -C "$nd" init -q
+if (cd "$nd" && VERSION=0.31.0 TAG=v0.31.0 GITHUB_ENV="$nd/env" bash -e -c "$notes") >"$nd.out" 2>&1; then
+  want=$'### keelstack\n\n\n- **breaking:** root entry\n\n### hoist\n\n\n- hoist entry'
+  [ "$(cat "$nd/notes.md")" = "$want" ] || bad "release notes: $(cat "$nd/notes.md")"
+else
+  bad "release notes step failed: $(cat "$nd.out")"
+fi
+[ "$fail" = 1 ] || ok "release notes: the root changelog section first, then each folder's"
 
 # --- 11. cargo-deny-npm sha256 inputs, system-check cells --------------------------------------
 cd_wf="$wf/cargo-deny-npm.yml"

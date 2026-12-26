@@ -71,22 +71,22 @@ test("template-rust release.yml: publish has 45 minutes", () => {
   assert.equal(YAML.parse(read(RUST_RELEASE)).jobs.publish["timeout-minutes"], 45);
 });
 
-test("keelstack actions are the monorepo's v0.30.0, pinned by SHA", () => {
-  const sha = "d4f998363f07415ec61b8ab5c3c0f67c0072e6e4";
+test("keelstack actions are the monorepo's v0.31.0, pinned by SHA", () => {
+  const sha = "de2dc02c61693424ac85578907f34a6bc54472c6";
   const seen = new Set();
   for (const f of [...FILES, "scripts/lib/ci-tasks.mjs"]) {
     for (const [, ref, at] of read(f).matchAll(
       /uses: (keelstackhq\/\S+?)@(\S+ # \S+?)(?=\s|"|$)/g,
     )) {
       assert.match(ref, /^keelstackhq\/keelstack\/(hoard|hoist\/secrets|splice\/action)$/, f);
-      assert.equal(at, `${sha} # v0.30.0`, f);
+      assert.equal(at, `${sha} # v0.31.0`, f);
       seen.add(ref);
     }
   }
   assert.equal(seen.size, 3);
   const pins = read("template-rust/pieces/base/files/pins.toml");
   for (const tool of ["splice", "bosun", "hoist"])
-    assert.match(pins, new RegExp(`^${tool} = "0\\.30\\.0"$`, "m"));
+    assert.match(pins, new RegExp(`^${tool} = "0\\.31\\.0"$`, "m"));
 });
 
 test("checkouts do not leave the token in .git/config (release prepare pushes, so it does)", () => {
