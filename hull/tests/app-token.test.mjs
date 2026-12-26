@@ -116,7 +116,7 @@ test("release.yml prepare: App token step pinned and gated, precedence app > PAT
   for (const f of [SPLICE, RUST_SPLICE, TS_SPLICE])
     assert.match(
       readFileSync(path(f), "utf8"),
-      /uses: keelstackhq\/keelstack\/splice\/action@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4 # v0\.30\.0\n/,
+      /uses: keelstackhq\/keelstack\/splice\/action@de2dc02c61693424ac85578907f34a6bc54472c6 # v0\.31\.0\n/,
       f,
     );
   assert.ok(raw.includes("--ignore-scripts"));

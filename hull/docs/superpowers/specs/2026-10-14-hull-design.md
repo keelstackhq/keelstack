@@ -787,7 +787,7 @@ upstream.
   4. `pnpm/action-setup` (version from `packageManager`), `actions/setup-node` with
      `node-version-file: .node-version`, `cache: pnpm`.
   5. `pnpm install --frozen-lockfile --prefer-offline`.
-  6. Turbo cache: `uses: keelstackhq/keelstack/hoard` (v0.30.0, SHA-pinned): a Turborepo
+  6. Turbo cache: `uses: keelstackhq/keelstack/hoard` (v0.31.0, SHA-pinned): a Turborepo
      remote cache in the GitHub Actions cache; it exports `TURBO_API`/`TURBO_TOKEN`/`TURBO_TEAM`
      for the `turbo run` step. No `actions/cache` step.
   7. Rust (present in the plain `ci.yml`, guarded at runtime by

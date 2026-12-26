@@ -34,7 +34,7 @@ jobs:
           permission-contents: write
           permission-pull-requests: write
           permission-workflows: write
-      - uses: keelstackhq/keelstack/splice/action@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4 # v0.30.0
+      - uses: keelstackhq/keelstack/splice/action@de2dc02c61693424ac85578907f34a6bc54472c6 # v0.31.0
         with:
           scope: all
           token: ${{ steps.app.outputs.token || secrets.SPLICE_BOT_TOKEN || github.token }}

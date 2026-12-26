@@ -150,7 +150,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: keelstackhq/keelstack/splice/action@5816246c9d0166474424c9a877c7762ba15b7f4b # v0.25.0
+      - uses: keelstackhq/keelstack/splice/action@de2dc02c61693424ac85578907f34a6bc54472c6 # v0.31.0
         with:
           token: ${{ steps.app-token.outputs.token }}
 ```

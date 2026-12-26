@@ -15,6 +15,7 @@ name: release
 #   release   environment `release-tags` (no reviewers): release commit (baked hoard checksums +
 #             dist), tag vX.Y.Z, GitHub release (all assets), then the v<major> tag for
 #             `uses: keelstackhq/keelstack/hoard@v0` when nothing was held back
+#   site      starts deploy-site.yml on main, so keelstack.dev shows the new release (D-024)
 #
 # Why a PR run only dispatches. A `pull_request` run has github.ref refs/pull/N/merge, and the
 # `release` environment only deploys from the default branch (deployment branch policy), so no
@@ -585,17 +586,19 @@ jobs:
           (cd release && find . -maxdepth 1 -type f -printf '%f\n' | LC_ALL=C sort | xargs sha256sum >../SHA256SUMS)
           mv SHA256SUMS release/SHA256SUMS
           cat release/SHA256SUMS
-          # The notes: the CHANGELOG section of each folder that has one, then GitHub's generated
+          # The notes: the section of the root CHANGELOG (changes across the tools, breaking ones
+          # too), then of each folder that has one, then GitHub's generated
           # notes (appended by `gh release create --generate-notes`).
           : >notes.md
-          for f in bosun hull hoist hoard keel splice; do
+          for f in . bosun hull hoist hoard berth keel splice; do
             [ -f "$f/CHANGELOG.md" ] || continue
+            title=$f; [ "$f" != . ] || title=keelstack
             sec=$(awk -v v="$VERSION" '
               /^## / { if (on) exit; h = substr($0, 4); gsub(/^\[/, "", h); gsub(/^v/, "", h)
                        on = (index(h, v) == 1 && substr(h, length(v) + 1, 1) !~ /[0-9A-Za-z.+-]/); next }
               on' "$f/CHANGELOG.md" | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}')
             if [ -n "$(printf '%s' "$sec" | tr -d '[:space:]')" ]; then
-              printf '### %s\n\n%s\n\n' "$f" "$sec" >>notes.md
+              printf '### %s\n\n%s\n\n' "$title" "$sec" >>notes.md
             fi
           done
           # The start of GitHub's generated notes: the highest stable vX.Y.Z below this one.
@@ -1212,3 +1215,23 @@ jobs:
         run: |
           if [ -n "${SSH_AGENT_PID:-}" ]; then ssh-agent -k >/dev/null || true; fi
           rm -f "$RUNNER_TEMP/release-ssh-agent.sock" "$RUNNER_TEMP/release-known_hosts"
+
+  # keelstack.dev follows the release tag (D-024). This run is started by GITHUB_TOKEN (job
+  # `dispatch`), and GitHub starts no `workflow_run` workflow for such a run, so the deploy is
+  # started from here. Also after a failed `release`: the tag may exist by then, and deploy-site
+  # shows only a release whose npm packages are all published, so an early start is harmless.
+  site:
+    needs: [plan, release]
+    if: >-
+      !cancelled() && github.event_name == 'workflow_dispatch' && needs.plan.outputs.release == 'true' &&
+      (needs.release.result == 'success' || needs.release.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - name: Run deploy-site on main
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: gh workflow run deploy-site.yml --ref main

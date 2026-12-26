@@ -118,7 +118,7 @@ const GITHUB_STEPS = [
     id: "turbo-cache",
     github: yml(
       "      # Turborepo remote cache in the GitHub Actions cache; exports TURBO_API/TURBO_TOKEN/TURBO_TEAM",
-      "      - uses: keelstackhq/keelstack/hoard@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4 # v0.30.0",
+      "      - uses: keelstackhq/keelstack/hoard@de2dc02c61693424ac85578907f34a6bc54472c6 # v0.31.0",
       `        if: ${notSkipped}`,
     ),
   },
@@ -229,8 +229,8 @@ const offDefault = (...steps) => [
 const hoardStart = [
   "  - hoard:",
   "      step: start",
-  "      version: 0.30.0",
-  "      sha256: 37577938a0de28459463301f137cb887466afe98a9c91cfe04df91d987e31742",
+  "      version: 0.31.0",
+  "      sha256: 418474889efd87f49b253ca15f467906fe0dfd5ea22c6a9d31149fa89f03d614",
 ];
 const rustOnly = '[ "$RUST" = true ] || exit 0';
 const CIRCLECI = {
@@ -313,7 +313,7 @@ const CIRCLECI = {
   // hoard's Trust rule (docs/circleci.md): the default branch skips the cache restore and builds
   // clean (`restore: false`); PRs restore what main saved (spec §12 item 15).
   "turbo-cache": yml(
-    "  # hoard 0.30.0, verified 2026-12-24; sha256 is the linux-x64 musl archive",
+    "  # hoard 0.31.0, verified 2026-12-26; sha256 is the linux-x64 musl archive",
     ...onDefault(...hoardStart, "      restore: false"),
     ...offDefault(...hoardStart),
   ),
@@ -406,7 +406,7 @@ const CIRCLECI = {
   duration: yml(
     "  - hoard:",
     "      step: stop",
-    "      version: 0.30.0",
+    "      version: 0.31.0",
     "  - run:",
     "      name: Job duration",
     "      when: always",

@@ -111,7 +111,7 @@ test("the templates' splice.yml runs the splice update bot on all sources", asyn
     // it receives a token with workflows: write, so it is pinned by commit SHA
     assert.equal(
       bot.uses,
-      "keelstackhq/keelstack/splice/action@d4f998363f07415ec61b8ab5c3c0f67c0072e6e4",
+      "keelstackhq/keelstack/splice/action@de2dc02c61693424ac85578907f34a6bc54472c6",
       t,
     );
     assert.equal(bot.with.scope, "all", t);

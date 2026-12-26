@@ -23,9 +23,9 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 | `dtolnay/rust-toolchain` | stable branch, 2026-10-28 | `b725eda525362e7cf34af9a7243cac1e3f01a7ec` |
 | `dtolnay/rust-toolchain` | stable branch, 2026-12-18 | `e3de266d830a87de7ef0d2a8fd0427848d6e58f1` |
 | `keelstackhq/hoard` | v0.6.1 | `4a6d185fb73af3d973eaa256a88bc0d02c68b63a` |
-| `keelstackhq/keelstack/hoard` | v0.30.0 | `d4f998363f07415ec61b8ab5c3c0f67c0072e6e4` |
-| `keelstackhq/keelstack/hoist/secrets` | v0.30.0 | `d4f998363f07415ec61b8ab5c3c0f67c0072e6e4` |
-| `keelstackhq/keelstack/splice/action` | v0.30.0 | `d4f998363f07415ec61b8ab5c3c0f67c0072e6e4` |
+| `keelstackhq/keelstack/hoard` | v0.31.0 | `de2dc02c61693424ac85578907f34a6bc54472c6` |
+| `keelstackhq/keelstack/hoist/secrets` | v0.31.0 | `de2dc02c61693424ac85578907f34a6bc54472c6` |
+| `keelstackhq/keelstack/splice/action` | v0.31.0 | `de2dc02c61693424ac85578907f34a6bc54472c6` |
 | `pnpm/action-setup` | v6.1.1 | `73e46992e05b19abd31f2f3c20e0e7370d762115` |
 | `pnpm/action-setup` | v4.4.0 | `fc06bc1257f339d1d5d8b3a19a8cae5388b55320` |
 | `superfly/flyctl-actions/setup-flyctl` | v1.6.0 | `ed8efb33836e8b2096c7fd3ba1c8afe303ebbff1` |
@@ -50,9 +50,9 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 | `actions/setup-node` | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
 | `dtolnay/rust-toolchain` | stable branch, 2026-12-18 | `e3de266d830a87de7ef0d2a8fd0427848d6e58f1` |
-| `keelstackhq/keelstack/hoard` | v0.30.0 | `d4f998363f07415ec61b8ab5c3c0f67c0072e6e4` |
-| `keelstackhq/keelstack/hoist/secrets` | v0.30.0 | `d4f998363f07415ec61b8ab5c3c0f67c0072e6e4` |
-| `keelstackhq/keelstack/splice/action` | v0.30.0 | `d4f998363f07415ec61b8ab5c3c0f67c0072e6e4` |
+| `keelstackhq/keelstack/hoard` | v0.31.0 | `de2dc02c61693424ac85578907f34a6bc54472c6` |
+| `keelstackhq/keelstack/hoist/secrets` | v0.31.0 | `de2dc02c61693424ac85578907f34a6bc54472c6` |
+| `keelstackhq/keelstack/splice/action` | v0.31.0 | `de2dc02c61693424ac85578907f34a6bc54472c6` |
 | `pnpm/action-setup` | v6.1.1 | `73e46992e05b19abd31f2f3c20e0e7370d762115` |
 | `Swatinem/rust-cache` | v2.9.3 | `d1527c8f67ef9af357290475d4af4b0fab8f12e0` |
 | `taiki-e/install-action` | v2.91.5 | `8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112` |
@@ -115,7 +115,7 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 | --- | --- | --- |
 | `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
 | `actions/setup-node` | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` |
-| `keelstackhq/keelstack/hoist/secrets` | v0.30.0 | `d4f998363f07415ec61b8ab5c3c0f67c0072e6e4` |
+| `keelstackhq/keelstack/hoist/secrets` | v0.31.0 | `de2dc02c61693424ac85578907f34a6bc54472c6` |
 | `pnpm/action-setup` | v6.1.1 | `73e46992e05b19abd31f2f3c20e0e7370d762115` |
 
 ### template/specs
@@ -145,7 +145,7 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 | `actions/download-artifact` | v8.0.2 | `9000827ccba6bdab643e8b6fd33ac0654aef8333` |
 | `actions/setup-node` | v7.2.0 | `8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce` |
 | `actions/upload-artifact` | v7.0.2 | `cf430e030ddbb5b0abf93d22962f4752f3646cd9` |
-| `keelstackhq/keelstack/splice/action` | v0.30.0 | `d4f998363f07415ec61b8ab5c3c0f67c0072e6e4` |
+| `keelstackhq/keelstack/splice/action` | v0.31.0 | `de2dc02c61693424ac85578907f34a6bc54472c6` |
 | `Swatinem/rust-cache` | v2.9.3 | `d1527c8f67ef9af357290475d4af4b0fab8f12e0` |
 | `taiki-e/install-action` | v2.91.5 | `8ec25d6ca4de8cb6c8261af8377a9b9bab4fa112` |
 
@@ -245,7 +245,7 @@ hull itself has no Renovate config: its pins (including the `.yml.jinja` files a
 | --- | --- | --- |
 | `actions/checkout` | v7.0.1 | `3d3c42e5aac5ba805825da76410c181273ba90b1` |
 | `actions/create-github-app-token` | v3.5.0 | `acaece7d8da19e4b5d04e168913c70a76932682e` |
-| `keelstackhq/keelstack/splice/action` | v0.30.0 | `d4f998363f07415ec61b8ab5c3c0f67c0072e6e4` |
+| `keelstackhq/keelstack/splice/action` | v0.31.0 | `de2dc02c61693424ac85578907f34a6bc54472c6` |
 
 ### .github/workflows/verdict.yml
 
