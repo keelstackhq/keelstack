@@ -310,7 +310,7 @@ fn drive(dir: &Path, args: &OrgArgs, mode: Mode, verbose: bool) -> Result<Report
             .chain(gh_writes.iter().map(|w| w.label()))
             .collect();
         if !lines.is_empty() {
-            declined = !yes && !confirm(&lines)?;
+            declined = !yes && !confirm("hoist org apply", &lines)?;
         }
         if !lines.is_empty() && !declined {
             // Bridge secret values are read and validated before the first write (spec §16.8).
@@ -412,7 +412,7 @@ fn drive(dir: &Path, args: &OrgArgs, mode: Mode, verbose: bool) -> Result<Report
 }
 
 /// A declined prompt: every item that would have been written says so; nothing was written.
-fn mark_declined(items: &mut [Item]) {
+pub(crate) fn mark_declined(items: &mut [Item]) {
     for i in items
         .iter_mut()
         .filter(|i| matches!(i.action, Action::Create | Action::Update))
@@ -421,7 +421,8 @@ fn mark_declined(items: &mut [Item]) {
     }
 }
 
-fn confirm(lines: &[String]) -> Result<bool, HoistError> {
+/// List `lines`, the changes `command` will make, and ask; refused without a terminal.
+pub(crate) fn confirm(command: &str, lines: &[String]) -> Result<bool, HoistError> {
     let stdin = std::io::stdin();
     // `HOIST_ASSUME_TTY=1` is for tests only (as for `apply` and `release bootstrap`).
     let assume = std::env::var("HOIST_ASSUME_TTY").is_ok_and(|v| v == "1");
@@ -431,7 +432,7 @@ fn confirm(lines: &[String]) -> Result<bool, HoistError> {
         ));
     }
     crate::ops::apply::ask_lines(
-        &format!("hoist org apply will make {} change(s):", lines.len()),
+        &format!("{command} will make {} change(s):", lines.len()),
         lines,
         "Apply these changes?",
         stdin.lock(),

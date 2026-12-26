@@ -28,6 +28,7 @@ pub mod report;
 pub mod seal;
 pub mod secrets;
 pub mod sshkey;
+pub mod sync;
 pub mod system;
 pub mod timeutil;
 pub mod verify;
@@ -126,6 +127,7 @@ pub fn run(cli: Cli) -> Result<Report, HoistError> {
             },
             cli.verbose,
         ),
+        Command::Sync { ref command } => sync::run(&dir, command, cli.verbose),
         Command::Org { ref command } => org::run(&dir, command, cli.verbose),
         Command::Fleet {
             command:

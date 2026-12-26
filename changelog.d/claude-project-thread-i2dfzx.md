@@ -1,0 +1,1 @@
+- hoist: `hoist sync plan|check|apply` keeps secrets in line at GitHub (repository, environment), Cloudflare (Workers, Pages) and Fly.io from one `sync.toml`; the values come from a store you choose: an `ee` file, a `.env` file, sops, the environment or any command. The bosun guard refuses `hoist sync apply` for agents.

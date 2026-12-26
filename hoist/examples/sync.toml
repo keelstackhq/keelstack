@@ -1,0 +1,59 @@
+# Secrets from your store to GitHub, Cloudflare and Fly.io: `hoist sync plan`, then
+# `hoist sync apply`. Names only: a value never goes into this file.
+version = 1
+store = "ee" # the store of every secret that names none
+
+# ~/.config/envvars/my-app-prod, the file you pick with `ee`
+[stores.ee]
+type = "ee"
+file = "my-app-prod"
+
+# A .env file next to this one (git must ignore it)
+[stores.local]
+type = "dotenv"
+file = ".env.production"
+
+# hoist's own environment, for CI: hoist secrets exec --env E --keys A -- hoist sync apply --yes
+[stores.shell]
+type = "env"
+
+# A sops file, decrypted with your own age key
+[stores.repo]
+type = "sops"
+file = "../secrets/prod/my-app.sops.yaml"
+
+# Any tool that prints one value; {key} is the secret's key
+[stores.op]
+type = "command"
+command = ["op", "read", "--no-newline", "op://prod/{key}"]
+
+# Repository secrets of the repo behind `origin`
+[[target]]
+type = "github"
+secrets = ["SENTRY_AUTH_TOKEN"]
+
+# Secrets of one GitHub environment
+[[target]]
+type = "github"
+repo = "acme/my-app"
+environment = "prod"
+secrets = ["DATABASE_URL", { name = "NPM_TOKEN", key = "npm/token", store = "op" }]
+
+# `account` defaults to CLOUDFLARE_ACCOUNT_ID
+[[target]]
+type = "cloudflare-worker"
+worker = "my-app-api"
+secrets = ["DATABASE_URL", "STRIPE_KEY"]
+
+[[target]]
+type = "cloudflare-pages"
+project = "my-app-site"
+environment = "production" # or "preview"
+store = "local"
+secrets = ["SESSION_SECRET"]
+
+# deploy = false: only store the values, the app's next deploy takes them
+[[target]]
+type = "fly"
+app = "my-app-api"
+secrets = ["DATABASE_URL", { name = "STRIPE_SECRET", key = "STRIPE_KEY" }]

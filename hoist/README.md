@@ -5,7 +5,7 @@ Provision and verify a repo's GitHub and Cloudflare setup from what the repo alr
 static Rust binary. Part of the keelstackhq family (hull, splice, hoard, hoist, berth, bosun).
 
 Status: M3 (releasing) done. `apply`, `secrets set|rotate`, `release prepare` and `release
-publish` write (after a preflight); every other command, including `import`, `release plan` and
+publish`, `sync apply` write (after a preflight); every other command, including `import`, `release plan` and
 `release publish --dry-run`, `release publish --only ... --dry-run` and `release check`, only sends GET requests.
 Design: `docs/superpowers/specs/2026-10-16-hoist-design.md`.
 
@@ -38,6 +38,8 @@ hoist secrets repo init OWNER/NAME [--require-check C] [--dry-run]  # a private 
 hoist secrets revoke NAME [--delete-secret]  # secrets repo: remove a recipient, new data keys, list the values to rotate
 hoist secrets rotate-key NAME [--public AGE1]  # secrets repo: routine rotation of a consumer key, new data keys
 hoist secrets sync [--rotate]  # secrets repo: .sops.yaml from access.toml, re-key changed files; --rotate: new data keys, then exit 2 until you rotate the values
+hoist sync plan|check [--target ID]  # sync.toml: which secrets differ at GitHub, Cloudflare and Fly.io; GET only (spec §19)
+hoist sync apply [--target ID] [--yes] [--prune]  # write them from your store (ee, .env, sops, env, any command)
 hoist import [--write] [--area ...]  # hoist.toml overrides that match the live state; --write writes them
 hoist init [--sha SHA] [--force] [--dry-run]  # write release.yml (thin call of the release action) and, if the repo has no `ci-ok` job, ci.yml; never commits
 hoist changeset add my-crate:minor -m "what changed"  # write .changeset/<branch>.md (or --empty); no HTTP
@@ -318,6 +320,46 @@ records the new id, and running the command again finishes. `hoist system stamp 
 written through). Exit codes: 0 ok, 1 drift (or stale `SYSTEM.md`, failed rotation), 2
 rotation due or human steps, 3 usage or config error. Format: spec section 17; schema:
 `schema/system.schema.json`.
+
+## Secrets sync (`hoist sync`)
+
+`sync.toml` says which secrets belong where; the values stay in a store you choose. `hoist sync plan`
+shows what differs, `hoist sync apply` writes it after a question.
+
+```toml
+version = 1
+store = "ee"
+
+[stores.ee]               # ~/.config/envvars/my-app-prod, the file you pick with `ee`
+type = "ee"
+file = "my-app-prod"
+
+[[target]]
+type = "github"           # the repo behind origin; `environment = "prod"` for one environment
+secrets = ["SENTRY_AUTH_TOKEN"]
+
+[[target]]
+type = "cloudflare-worker" # or cloudflare-pages with `project`
+worker = "my-app-api"
+secrets = ["DATABASE_URL", "STRIPE_KEY"]
+
+[[target]]
+type = "fly"
+app = "my-app"
+secrets = ["DATABASE_URL", { name = "STRIPE_SECRET", key = "STRIPE_KEY" }]
+```
+
+- Stores: `ee`, `dotenv`, `sops`, `env` and `command` (any tool that prints a value, such as
+  `["op", "read", "op://prod/{key}"]`). A secret or a target can name another store.
+- Providers never give a secret back. hoist keeps a keyed hash of what it pushed in
+  `~/.local/state/hoist/sync/`, so it writes only what changed. Without that file it writes all again.
+- `apply` replaces a value that is already at the provider. Read the plan first.
+- A Fly target restarts the app's machines once (`deploy = false`: it does not). Pages takes the values
+  with its next deployment.
+- `--prune` deletes secrets hoist pushed that are no longer in the file, and no others.
+- In an agent session `apply` is refused and `plan` compares names only.
+
+All types and fields: `examples/sync.toml`. Rules: spec §19.
 
 ## Fleet rollout (`hoist fleet`)
 

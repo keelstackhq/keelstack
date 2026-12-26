@@ -241,6 +241,12 @@ fn store(
     })
 }
 
+/// `fly secrets deploy`: the machines of `app` take what is stored. An app that was never deployed
+/// has nothing to update. `Err` says why, without the values of `pairs`.
+pub fn deploy(app: &str, dir: &Path, pairs: &[(&str, &Secret)]) -> Result<(), String> {
+    deploy_secrets(app, pairs, DEADLINE, &|args| fly_command(args, dir))
+}
+
 fn deploy_secrets(
     app: &str,
     pairs: &[(&str, &Secret)],
@@ -281,7 +287,7 @@ fn deploy_secrets(
 /// The end of `text` (where a command says why it failed) on one line, without terminal codes and
 /// without the values `hide`: neither whole nor any of their longer parts (a Fly token is a
 /// scheme and a comma-separated list).
-fn one_line(text: &str, hide: &[&str]) -> String {
+pub(crate) fn one_line(text: &str, hide: &[&str]) -> String {
     static CODES: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\x1b\[[0-9;?]*[ -/]*[@-~]").expect("valid"));
     let mut line = CODES

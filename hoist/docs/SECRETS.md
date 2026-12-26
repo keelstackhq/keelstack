@@ -8,6 +8,11 @@ jobs in `release`), and counts as present only when all of them hold it. A job t
 without an `environment:` is drift, and a repository copy is a human step to delete it (spec
 §8.6). The default, `"repo"`, is unchanged.
 
+`hoist sync plan|check|apply` keeps many secrets in line at once: `sync.toml` lists the names per
+GitHub repo or environment, Cloudflare Worker or Pages project and Fly app, and the store (`ee`,
+`.env`, sops, environment, any command) that holds the values (spec §19, `examples/sync.toml`). The
+commands below work on one GitHub secret or on a secrets repo.
+
 `hoist secrets set NAME` seals a value into the repo's Actions secret `NAME`. The value comes from
 env `NAME`, else a hidden prompt on a terminal, else exit 3; there is no value flag, and
 `secrets set NAME VALUE` or `secrets set NAME=VALUE` exits 3 without echoing the value. `NAME` must

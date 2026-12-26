@@ -1,0 +1,76 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/keelstackhq/keelstack/blob/main/hoist/schema/sync.schema.json",
+  "title": "sync.toml",
+  "description": "Which secrets belong where and which store holds their values (hoist spec §19). Names only, never a value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "target"],
+  "properties": {
+    "version": { "const": 1 },
+    "store": { "type": "string", "description": "The store of every secret that names none." },
+    "stores": { "type": "object", "additionalProperties": { "$ref": "#/$defs/store" } },
+    "target": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/target" } }
+  },
+  "$defs": {
+    "store": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "file"],
+          "properties": {
+            "type": { "enum": ["ee", "dotenv", "sops"] },
+            "file": { "type": "string", "minLength": 1, "description": "ee: the name `ee` lists. dotenv, sops: a path relative to sync.toml, or ~/..." }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "env" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "command"],
+          "properties": {
+            "type": { "const": "command" },
+            "command": { "type": "array", "minItems": 2, "items": { "type": "string" }, "description": "Program and arguments, no shell; {key} in an argument is the secret's key." }
+          }
+        }
+      ]
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "secrets"],
+      "properties": {
+        "type": { "enum": ["github", "cloudflare-worker", "cloudflare-pages", "fly"] },
+        "repo": { "type": "string", "description": "github: owner/name; default: the repo behind origin." },
+        "environment": { "type": "string", "description": "github: an environment (absent: repository secrets). cloudflare-pages: production (default) or preview." },
+        "allow_unknown_plan": { "type": "boolean", "description": "github: the private repo's owner is not on GitHub Free, though the token cannot see the plan." },
+        "worker": { "type": "string", "description": "cloudflare-worker: the deployed script name." },
+        "project": { "type": "string", "description": "cloudflare-pages: the project name." },
+        "account": { "type": "string", "description": "cloudflare-*: account id; default: CLOUDFLARE_ACCOUNT_ID." },
+        "app": { "type": "string", "description": "fly: the app name." },
+        "deploy": { "type": "boolean", "description": "fly: false only stores the values; default true restarts the machines." },
+        "store": { "type": "string", "description": "The store of this target's secrets that name none." },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "type": "string" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "store": { "type": "string" } }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

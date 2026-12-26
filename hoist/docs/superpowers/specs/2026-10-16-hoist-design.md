@@ -2311,3 +2311,109 @@ wave, a duplicate name, or an unknown placeholder exit 3 naming the file and key
   open. SIGINT and SIGTERM are passed on to the group; hoist kills what is left, then ends.
 - Secrets: never in `cells.toml`, never printed. Subprocesses inherit the caller's environment
   (locally through `sops exec-env`, D-032); no GitHub environment secrets are used.
+
+## 19. Secrets sync (`sync.toml`, `hoist sync`)
+
+One file says which secrets belong where and which store holds their values. `plan` shows the
+difference, `apply` writes it. It is for app secrets at GitHub, Cloudflare and Fly.io; the stack's own
+credentials keep their commands (§8, §17.8), and secrets repos stay as they are (§15): a sops file can
+be a store.
+
+### 19.1 CLI
+
+```
+hoist sync plan  [--file PATH] [--target ID]...
+hoist sync check [--file PATH] [--target ID]...
+hoist sync apply [--file PATH] [--target ID]... [--yes] [--prune]
+```
+
+- `plan` and `check` send GET requests only. `plan` exits 0; `check` exits 1 on `create`, `update` or
+  `drift` (an `unknown` alone never fails, as in §3).
+- `apply` lists the changes and asks (`--yes` without a terminal), writes, reads back and reports like
+  `check`. A "no" exits 1.
+- `apply` writes nothing at all, exit 1, when a value is missing in its store, a place does not
+  exist or may not hold secrets, or a place cannot be read. `--target` picks the ones that work.
+- `--target` takes an id (`fly/my-app`, `github/o/r:prod`) or a type (`github`, `cloudflare`,
+  `cloudflare-worker`, `cloudflare-pages`, `fly`).
+- Items: `github/secret`, `github/environment-secret`, `cloudflare/worker-secret`,
+  `cloudflare/pages-secret`, `fly/secret` with key `<place>/<NAME>`; `<area>/sync-target` for a
+  place as a whole; `sync/target` for one that left the file.
+- **Agent sessions** (`CLAUDECODE`, `CLAUDE_CODE_REMOTE`): `apply` is refused (exit 2, a human step).
+  `plan` and `check` read no store: they compare names, and a secret that exists is `unknown`.
+
+### 19.2 `sync.toml`
+
+JSON Schema `hoist/schema/sync.schema.json`, example `hoist/examples/sync.toml`. Unknown keys are an
+error. It holds names only; an error never quotes what was written in place of a name.
+
+- `version = 1`; `store`: the default store; `[stores.<name>]`: §19.3; `[[target]]`: §19.5.
+- `secrets` lists names, or `{ name, key, store }` when the store's key or the store differs. The
+  store is the secret's, else the target's, else the file's.
+- A place is declared once. With `[github] secret_scope = "environment"` in `hoist.toml`, the own
+  repo as a target needs an `environment` (§8.6).
+
+### 19.3 Stores
+
+Each store is read once per run. An empty value counts as missing.
+
+| `type` | Reads | Notes |
+| --- | --- | --- |
+| `ee` | `~/.config/envvars/<file>` | The files the owner's picker `ee` (urbanisierung/ee) sources |
+| `dotenv` | `file`, relative to `sync.toml` or `~/` | Refused when git does not ignore it |
+| `sops` | `file`, the same | `sops decrypt` with your own age key; refused in CI (§15.7.2 guards that) |
+| `env` | hoist's environment | Never hoist's own credentials (`GITHUB_TOKEN`, `FLY_API_TOKEN`, …) |
+| `command` | the stdout of `command` | One run per key, `{key}` replaced, no shell, 60 s, 1 MiB, one trailing newline removed |
+
+- hoist parses env files and never runs them. An `ee` file is shell: quotes, escapes, `export`, `set -a`
+  and values over several lines read as in `sh`; a value that needs a shell (`$X`, `$(…)`, a backtick,
+  `~`) or a line that is no assignment is an error with its line number. In a `.env` file `$` is an
+  ordinary character and `\n` in double quotes is a newline.
+- `sops` and `command` run without hoist's own credentials in their environment, in their own process
+  group and without stdin: unlock the tool first. Their messages are not shown. Unix only.
+- `sync.toml` can name a program: read it before you run `hoist sync` in a repo you do not trust.
+
+### 19.4 State
+
+No provider gives a secret back, so hoist keeps what this computer pushed:
+`$XDG_STATE_HOME/hoist/sync/<folder>-<hash>.json` (default `~/.local/state`), mode 0600, one per
+`sync.toml` path. Per secret: an HMAC-SHA256 of the value (random key in the same file), the
+provider's marker and the time. Never a value.
+
+| Found | Action |
+| --- | --- |
+| Not at the provider | `create` |
+| There, not in the state | `update`: this computer never pushed it |
+| The value's hash differs | `update`: the store changed |
+| The marker differs (GitHub `updated_at`, Fly digest) | `update`: changed outside hoist |
+| All equal | `ok` |
+| In the state, not in `sync.toml` | `drift`; `apply --prune` deletes it |
+
+- Cloudflare gives no marker: a value changed there by hand is not seen.
+- Secrets hoist never pushed are not mentioned and never deleted.
+- Losing the file is safe: the next `apply` writes every secret once more. So does every run on a
+  fresh CI runner.
+- The state is saved before and after each target's write, so a stopped run never counts an
+  unconfirmed write as done.
+
+### 19.5 Targets
+
+| `type` | Fields | Write |
+| --- | --- | --- |
+| `github` | `repo` (default: `origin`), `environment`, `allow_unknown_plan` | Sealed box, one PUT per secret |
+| `cloudflare-worker` | `worker`, `account` (default: `CLOUDFLARE_ACCOUNT_ID`) | `PATCH …/scripts/<worker>/secrets-bulk`, up to 100 per request: one new version, live at once |
+| `cloudflare-pages` | `project`, `environment` (`production`, `preview`), `account` | One `PATCH` of the project; live with the next deployment |
+| `fly` | `app`, `deploy` (default `true`) | One `POST /apps/<app>/secrets`, then `fly secrets deploy` |
+
+- Tokens as in §8.1 and §16.5: `GITHUB_TOKEN` (Secrets and Environments write), `CLOUDFLARE_API_TOKEN`
+  (Workers Scripts or Pages edit), `FLY_API_TOKEN`.
+- GitHub: a private repo on GitHub Free is refused (D-032). When the token cannot see the plan it is
+  refused too, unless `allow_unknown_plan = true`.
+- A failed request of one target does not stop the other targets; exit 1.
+- Fly: the values go through the API as JSON, so any value arrives as it is. A failed `fly secrets
+  deploy` leaves them stored; the state keeps that, `check` stays 1 and the next `apply` only restarts.
+  `deploy = false` never restarts: the app's next deploy takes them.
+
+### 19.6 In CI
+
+`hoist secrets exec --env E --keys A,B -- hoist sync apply --yes` with an `env` store: `exec` keeps the
+guards of §15.7.2. The provider tokens must be in that job too.

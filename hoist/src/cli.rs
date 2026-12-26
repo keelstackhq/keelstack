@@ -49,6 +49,43 @@ pub enum OrgCommand {
     },
 }
 
+#[derive(Debug, clap::Args)]
+pub struct SyncArgs {
+    /// The sync file (default: sync.toml in -C DIR)
+    #[arg(long, value_name = "PATH")]
+    pub file: Option<PathBuf>,
+    /// Only this target: its id (`fly/my-app`) or a type (`github`, `cloudflare`, `fly`)
+    /// (repeatable)
+    #[arg(long, value_name = "ID")]
+    pub target: Vec<String>,
+}
+
+/// `hoist sync` (spec §19): secrets from a store of your choice to GitHub, Cloudflare and Fly.io.
+#[derive(Debug, Subcommand)]
+pub enum SyncCommand {
+    /// Show which secrets would be created, updated or deleted; GET only, exit 0
+    Plan {
+        #[command(flatten)]
+        args: SyncArgs,
+    },
+    /// Plan with an exit code: 1 when something differs; GET only
+    Check {
+        #[command(flatten)]
+        args: SyncArgs,
+    },
+    /// Write the planned secrets, then re-read; asks for confirmation unless --yes
+    Apply {
+        #[command(flatten)]
+        args: SyncArgs,
+        /// Do not ask for confirmation (required in non-interactive runs)
+        #[arg(long)]
+        yes: bool,
+        /// Also delete secrets hoist pushed that sync.toml no longer lists
+        #[arg(long)]
+        prune: bool,
+    },
+}
+
 /// `hoist fleet` (spec §18): roll one image digest over the cells of `cells.toml`.
 #[derive(Debug, Subcommand)]
 pub enum FleetCommand {
@@ -262,6 +299,12 @@ pub enum Command {
     System {
         #[command(subcommand)]
         command: SystemCommand,
+    },
+    /// Sync secrets from a store (ee, .env, sops, a command) to GitHub, Cloudflare and Fly.io
+    /// (sync.toml)
+    Sync {
+        #[command(subcommand)]
+        command: SyncCommand,
     },
     /// Manage GitHub Actions secrets (values come from the environment or a hidden prompt)
     Secrets {
@@ -497,6 +540,15 @@ impl Command {
             Command::Org {
                 command: OrgCommand::Apply { .. },
             } => "org apply",
+            Command::Sync {
+                command: SyncCommand::Plan { .. },
+            } => "sync plan",
+            Command::Sync {
+                command: SyncCommand::Check { .. },
+            } => "sync check",
+            Command::Sync {
+                command: SyncCommand::Apply { .. },
+            } => "sync apply",
             Command::Fleet {
                 command: FleetCommand::Plan { .. },
             } => "fleet plan",
