@@ -94,14 +94,17 @@ pub fn read(http: &Http, place: &Place) -> Found {
             allow_unknown_plan,
         } => {
             let repo = format!("{owner}/{name}");
+            let no_repo = format!("{repo} does not exist or the token cannot see it");
             match protection(http, &repo) {
-                Protection::FreePrivate => {
+                // Whether any branch could read the secrets is unknown: never write (D-032).
+                Err(got) => return failed(got, no_repo),
+                Ok(Protection::FreePrivate) => {
                     return Found::Blocked(format!(
                         "{repo} is a private repo on GitHub Free: a workflow on any branch could \
                          read its secrets (D-032); keep them out of GitHub"
                     ));
                 }
-                Protection::UnknownPlan if !allow_unknown_plan => {
+                Ok(Protection::UnknownPlan) if !allow_unknown_plan => {
                     return Found::Blocked(format!(
                         "{repo} is private and this token cannot see its owner's plan; on GitHub \
                          Free any branch could read the secrets (D-032). If it is not on Free, \
@@ -118,10 +121,7 @@ pub fn read(http: &Http, place: &Place) -> Found {
                         "{repo} has no environment `{e}` (or the token cannot see it); `hoist apply` makes the ones its workflows use"
                     ),
                 ),
-                None => (
-                    format!("{base}/actions/secrets"),
-                    format!("{repo} does not exist or the token cannot see it"),
-                ),
+                None => (format!("{base}/actions/secrets"), no_repo),
             };
             match http.get_all(&path, Some("secrets")) {
                 Ok(Fetched::Ok(v)) => found(listed(Some(&v), Some("updated_at"))),
@@ -186,9 +186,9 @@ pub fn read(http: &Http, place: &Place) -> Found {
 fn failed(got: Result<Fetched, HttpError>, absent: String) -> Found {
     match got {
         Ok(Fetched::NotFound) => Found::Blocked(absent),
-        Ok(Fetched::Forbidden(why)) => Found::Unknown(format!("cannot read its secrets: {why}")),
+        Ok(Fetched::Forbidden(why)) => Found::Unknown(format!("cannot be read: {why}")),
         Ok(Fetched::Ok(_)) => Found::Unknown("unexpected answer".into()),
-        Err(e) => Found::Unknown(format!("cannot read its secrets: {e}")),
+        Err(e) => Found::Unknown(format!("cannot be read: {e}")),
     }
 }
 

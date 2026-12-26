@@ -359,7 +359,19 @@ fn make_plan<'a>(scopes: &[Scope<'a>], values: Option<&Values>, state: &State) -
         let Some(known) = known else { continue };
         let kept = |name: &String| target.secrets.iter().any(|s| &s.name == name);
         for name in known.secrets.keys().filter(|n| !kept(n)) {
-            if live.contains_key(name) {
+            if let Some(there) = live.get(name) {
+                if known.secrets[name].marker != there.marker {
+                    // Someone else's value now, or never surely hoist's: not hoist's to delete.
+                    plan.items.push(item(
+                        place,
+                        name,
+                        Action::Unknown,
+                        "no longer in sync.toml; hoist wrote to it, but it may hold a value from \
+                         elsewhere now, so hoist leaves it. Delete it at the provider if nothing \
+                         uses it",
+                    ));
+                    continue;
+                }
                 plan.items.push(item(
                     place,
                     name,
@@ -428,6 +440,12 @@ fn judge(
             ),
         );
     };
+    if !entry.confirmed() {
+        return (
+            Action::Update,
+            format!("an earlier write was not confirmed; it gets the value from {from}"),
+        );
+    }
     if entry.hash != state.hash(target, &s.name, value) {
         return (
             Action::Update,
@@ -549,11 +567,15 @@ impl Writer<'_> {
             })
             .collect();
         if !changes.is_empty() {
-            // Until the write is confirmed nothing is known about these names.
+            // Until the write is confirmed the values of these names are unknown.
+            let now = format_rfc3339(now_secs());
             let known = self.state.targets.entry(key.clone()).or_default();
+            let before = known.secrets.clone();
             for (name, value) in &changes {
                 if value.is_some() {
-                    known.secrets.remove(*name);
+                    let there = matches!(&scope.found, Found::Listed(l) if l.contains_key(*name));
+                    let entry = Entry::pending(before.get(*name), there, &now);
+                    known.secrets.insert(name.to_string(), entry);
                 }
             }
             let was_staged = known.staged;
@@ -561,13 +583,20 @@ impl Writer<'_> {
             self.state.save(self.path)?;
             let done = remote::write(http, place, &changes);
             scope.found = remote::read(http, place);
-            let now = format_rfc3339(now_secs());
             let landed = |r: &Result<(), Failure>| r.as_ref().err().is_none_or(|f| f.maybe);
             if !done.iter().any(landed) {
                 self.state.targets.entry(key.clone()).or_default().staged = was_staged;
             }
             for ((name, value), result) in changes.iter().zip(&done) {
+                let known = self.state.targets.entry(key.clone()).or_default();
                 if let Err(f) = result {
+                    if !f.maybe {
+                        // Nothing changed at the provider: what was known still holds.
+                        match before.get(*name) {
+                            Some(e) => known.secrets.insert(name.to_string(), e.clone()),
+                            None => known.secrets.remove(*name),
+                        };
+                    }
                     let maybe = match f.maybe {
                         true => " (it may be stored all the same)",
                         false => "",
@@ -577,14 +606,15 @@ impl Writer<'_> {
                         .push(item(place, name, Action::Drift, format!("failed: {why}")));
                     continue;
                 }
-                let entry = match (value, &scope.found) {
-                    (Some(v), Found::Listed(live)) => live.get(*name).map(|l| Entry {
+                let entry = value.map(|v| match &scope.found {
+                    Found::Listed(live) if live.contains_key(*name) => Entry {
                         hash: self.state.hash(&key, name, v),
-                        marker: l.marker.clone(),
+                        marker: live[*name].marker.clone(),
                         at: now.clone(),
-                    }),
-                    _ => None,
-                };
+                    },
+                    // Written, not seen: hoist's own, and written once more by the next apply.
+                    _ => Entry::pending(before.get(*name), false, &now),
+                });
                 let known = self.state.targets.entry(key.clone()).or_default();
                 match entry {
                     Some(e) => known.secrets.insert(name.to_string(), e),
@@ -592,6 +622,17 @@ impl Writer<'_> {
                 };
             }
             self.state.save(self.path)?;
+            if let Found::Unknown(why) | Found::Blocked(why) = &scope.found {
+                // An `unknown` alone would be exit 0.
+                self.failed.push(target_item(
+                    place,
+                    Action::Drift,
+                    format!(
+                        "written, but not confirmed: {why}. Run `hoist sync apply` again; it \
+                         writes these secrets once more"
+                    ),
+                ));
+            }
             if done.iter().any(Result::is_err) {
                 // Half a change is not put live; `staged` keeps the restart for the next apply.
                 return Ok(());
@@ -608,7 +649,7 @@ impl Writer<'_> {
                 .collect();
             // `deploy = false`: the app's own next deploy takes them.
             let result = match deploy {
-                true => crate::fly::deploy(app, self.dir, &pairs),
+                true => crate::fly::deploy(app, self.dir, &fly_config(self.path)?, &pairs),
                 false => Ok(()),
             };
             match result {
@@ -621,13 +662,28 @@ impl Writer<'_> {
                     Action::Drift,
                     format!(
                         "the secrets are stored, but the machines may still run the old values: \
-                         {why}. Run `hoist sync apply` again, or `fly secrets deploy -a {app}`"
+                         {why}. Run `hoist sync apply` again"
                     ),
                 )),
             }
         }
         Ok(())
     }
+}
+
+/// An own config folder for `fly`, next to the state (see [`crate::fly::deploy`]).
+fn fly_config(state: &Path) -> Result<PathBuf, HoistError> {
+    let dir = state
+        .parent()
+        .unwrap_or(Path::new("."))
+        .with_file_name("fly-config");
+    let mut make = std::fs::DirBuilder::new();
+    make.recursive(true);
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+    make.create(&dir)
+        .map_err(|e| HoistError::Io(format!("cannot create {}: {}", dir.display(), e.kind())))?;
+    Ok(dir)
 }
 
 /// Places where a stored value is not live yet, for the owner to know.

@@ -649,3 +649,127 @@ fn the_example_parses_and_the_schema_lists_its_keys() {
         }
     }
 }
+
+#[test]
+fn an_unreadable_repo_gets_no_secret() {
+    let w = World::new("[[target]]\ntype = \"github\"\nsecrets = [\"DB\"]\n");
+    // Its visibility decides whether any branch could read the secret (D-032).
+    for (status, body) in [(500, "{}"), (403, "{}"), (200, "{}")] {
+        let live = api(&[
+            ("GET /repos/acme/x", status, body),
+            (G_LIST, 200, r#"{"secrets":[]}"#),
+        ]);
+        let r = w.run(&live, &["apply", "--yes"], &[], 1);
+        assert_eq!(item(&r, "acme/x")["action"], "unknown", "{status}: {r}");
+        live.assert_only_get();
+    }
+}
+
+#[test]
+fn a_refused_update_does_not_forget_the_secret() {
+    let w = World::new(WORKER);
+    pushed_all(&w);
+    w.ee("DB=s3cr3t-new\nKEY=s3cr3t-key\n");
+    let no = api(&[(W_LIST, 200, W_BOTH), (W_BULK, 400, r#"{"success":false}"#)]);
+    w.run(&no, &["apply", "--yes"], &[], 1);
+    let r = w.run(&no, &["plan"], &[], 0);
+    assert!(reason(&r, "api/DB").contains("changed since"), "{r}");
+    // Out of the file: still hoist's, so --prune deletes it.
+    w.toml(&WORKER.replace("\"DB\", ", ""));
+    let ok = api(&[(W_LIST, 200, W_BOTH), (W_BULK, 200, OK)]);
+    w.run(&ok, &["apply", "--yes", "--prune"], &[], 0);
+    assert_eq!(
+        writes(&ok)[0].1,
+        serde_json::json!({"secrets": {"DB": null}})
+    );
+}
+
+#[test]
+fn an_unclear_write_keeps_what_is_hoists_and_claims_nothing_else() {
+    let gone = "[[target]]\ntype = \"cloudflare-worker\"\nworker = \"api\"\nsecrets = []\n";
+    let unclear = [(W_LIST, 200, W_BOTH), (W_BULK, 500, "{}")];
+    // Pushed before: the update may have landed, the secret is hoist's either way.
+    let w = World::new(WORKER);
+    pushed_all(&w);
+    w.ee("DB=s3cr3t-new\nKEY=s3cr3t-key\n");
+    w.run(&api(&unclear), &["apply", "--yes"], &[], 1);
+    let r = w.run(&api(&unclear), &["plan"], &[], 0);
+    assert!(reason(&r, "api/DB").contains("not confirmed"), "{r}");
+    w.toml(gone);
+    let r = w.run(&api(&unclear), &["plan"], &[], 0);
+    assert_eq!(item(&r, "api/DB")["action"], "drift");
+    // There before hoist's first write, which may not have landed: said, never deleted.
+    let w = World::new(WORKER);
+    w.run(&api(&unclear), &["apply", "--yes"], &[], 1);
+    w.toml(gone);
+    let live = api(&[(W_LIST, 200, W_BOTH), (W_BULK, 200, OK)]);
+    let r = w.run(&live, &["apply", "--yes", "--prune"], &[], 0);
+    assert!(reason(&r, "api/DB").contains("hoist leaves it"), "{r}");
+    live.assert_only_get();
+}
+
+#[test]
+fn a_write_that_cannot_be_read_back_is_exit_1() {
+    let w = World::new(WORKER);
+    let live = api(&[
+        (W_LIST, 200, W_NONE),
+        (W_LIST, 500, "{}"),
+        (W_BULK, 200, OK),
+    ]);
+    let r = w.run(&live, &["apply", "--yes"], &[], 1);
+    assert_eq!(item(&r, "api")["action"], "drift");
+    assert!(reason(&r, "api").contains("not confirmed"), "{r}");
+    // The next apply writes them once more; dropped from the file they are hoist's to delete.
+    let both = api(&[(W_LIST, 200, W_BOTH), (W_BULK, 200, OK)]);
+    let r = w.run(&both, &["plan"], &[], 0);
+    assert_eq!(item(&r, "api/DB")["action"], "update");
+    w.toml("[[target]]\ntype = \"cloudflare-worker\"\nworker = \"api\"\nsecrets = []\n");
+    let r = w.run(&both, &["plan"], &[], 0);
+    assert_eq!(item(&r, "api/DB")["action"], "drift");
+}
+
+#[test]
+fn prune_leaves_a_secret_someone_else_replaced() {
+    let w = World::new(FLY);
+    let bin = tempfile::tempdir().unwrap();
+    let fly = stub(bin.path(), "fly", "exit 0");
+    let env = [("HOIST_FLY", fly.to_str().unwrap())];
+    let live = api(&[
+        (F_LIST, 200, r#"{"secrets":null}"#),
+        (F_LIST, 200, F_DB),
+        (F_SET, 200, r#"{"version":2}"#),
+    ]);
+    w.run(&live, &["apply", "--yes"], &env, 0);
+    w.toml("[[target]]\ntype = \"fly\"\napp = \"app1\"\nsecrets = []\n");
+    let other = api(&[(
+        F_LIST,
+        200,
+        r#"{"secrets":[{"name":"DB","digest":"other"}]}"#,
+    )]);
+    let r = w.run(&other, &["apply", "--yes", "--prune"], &env, 0);
+    other.assert_only_get();
+    assert!(reason(&r, "app1/DB").contains("hoist leaves it"), "{r}");
+}
+
+#[test]
+fn the_fly_restart_never_uses_the_secrets_version_flyctl_saved() {
+    let w = World::new(FLY);
+    let bin = tempfile::tempdir().unwrap();
+    let fly = stub(bin.path(), "fly", "echo \"$FLY_CONFIG_DIR\" >\"$0.config\"");
+    let env = [
+        ("HOIST_FLY", fly.to_str().unwrap()),
+        ("FLY_CONFIG_DIR", "/the/operators/own"),
+    ];
+    let live = api(&[
+        (F_LIST, 200, r#"{"secrets":null}"#),
+        (F_LIST, 200, F_DB),
+        (F_SET, 200, r#"{"version":2}"#),
+    ]);
+    w.run(&live, &["apply", "--yes"], &env, 0);
+    let used = fs::read_to_string(bin.path().join("fly.config")).unwrap();
+    let own = w.home.path().join("state/hoist/fly-config");
+    assert_eq!(Path::new(used.trim()), own);
+    use std::os::unix::fs::PermissionsExt;
+    let mode = fs::metadata(&own).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}

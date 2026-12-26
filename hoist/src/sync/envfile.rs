@@ -124,7 +124,7 @@ impl Parser<'_> {
             let Some(name) = self.name() else {
                 // `export NAME` marks a variable set on another line.
                 if exported && self.dialect == Dialect::Shell && self.bare_name() {
-                    match self.line_done()? {
+                    match self.line_done(true)? {
                         true => return Ok(()),
                         false => continue,
                     }
@@ -136,7 +136,7 @@ impl Parser<'_> {
                 Dialect::Dotenv => self.dotenv_value()?,
             };
             out.insert(name, Secret::from(value.as_str()));
-            if self.line_done()? {
+            if self.line_done(false)? {
                 return Ok(());
             }
         }
@@ -151,8 +151,10 @@ impl Parser<'_> {
         len > 0 && !rest.starts_with(|c: char| c.is_ascii_digit())
     }
 
-    /// After a value: the end of the line (skipped), or, in a shell, another assignment.
-    fn line_done(&mut self) -> Result<bool, Failed> {
+    /// After a value: the end of the line (skipped), or, in a shell, another assignment. `names`:
+    /// after `export NAME`, where another bare name may follow too (after a value it is more likely
+    /// a blank that needed quotes).
+    fn line_done(&mut self, names: bool) -> Result<bool, Failed> {
         let before = self.at;
         self.blanks();
         match self.peek() {
@@ -162,7 +164,7 @@ impl Parser<'_> {
             Some(_) if self.dialect == Dialect::Shell && self.at > before => {
                 // `A=hello world` runs `world`; only another assignment may follow.
                 let here = self.at;
-                let more = self.name().is_some();
+                let more = self.name().is_some() || (names && self.bare_name());
                 self.at = here;
                 return match more {
                     true => Ok(false),
@@ -302,7 +304,7 @@ mod tests {
     }
 
     /// `(line, value)`; the shell cases are compared with a real `sh` below.
-    const SHELL: [(&str, &str); 14] = [
+    const SHELL: [(&str, &str); 15] = [
         ("A=plain", "plain"),
         ("export A=plain # note", "plain"),
         ("A=with#hash", "with#hash"),
@@ -315,6 +317,7 @@ mod tests {
         ("A=a\\ b", "a b"),
         ("A=old\nA=new", "new"),
         ("set -a\nA=x\nset +a", "x"),
+        ("A=x\nexport B A # both", "x"),
         ("A=x\nexport A", "x"),
         ("A=postgres://u:p@h/db?x=1", "postgres://u:p@h/db?x=1"),
     ];

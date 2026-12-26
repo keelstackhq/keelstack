@@ -2344,7 +2344,8 @@ hoist sync apply [--file PATH] [--target ID]... [--yes] [--prune]
 ### 19.2 `sync.toml`
 
 JSON Schema `hoist/schema/sync.schema.json`, example `hoist/examples/sync.toml`. Unknown keys are an
-error. It holds names only; an error never quotes what was written in place of a name.
+error. It holds names only. An error gives the position of a wrong name and never quotes it, and a name
+or key that starts like a known credential (`ghp_`, `sk-`, …) is refused.
 
 - `version = 1`; `store`: the default store; `[stores.<name>]`: §19.3; `[[target]]`: §19.5.
 - `secrets` lists names, or `{ name, key, store }` when the store's key or the store differs. The
@@ -2385,15 +2386,18 @@ provider's marker and the time. Never a value.
 | There, not in the state | `update`: this computer never pushed it |
 | The value's hash differs | `update`: the store changed |
 | The marker differs (GitHub `updated_at`, Fly digest) | `update`: changed outside hoist |
+| An earlier write was not confirmed | `update` |
 | All equal | `ok` |
 | In the state, not in `sync.toml` | `drift`; `apply --prune` deletes it |
+| The same, but the marker differs or hoist's write was never confirmed over a secret that was there before | `unknown`: hoist leaves it |
 
 - Cloudflare gives no marker: a value changed there by hand is not seen.
 - Secrets hoist never pushed are not mentioned and never deleted.
 - Losing the file is safe: the next `apply` writes every secret once more. So does every run on a
   fresh CI runner.
 - The state is saved before and after each target's write, so a stopped run never counts an
-  unconfirmed write as done.
+  unconfirmed write as done. A refused write leaves the entry as it was.
+- A write that cannot be read back is a failure (exit 1); the next `apply` writes it once more.
 
 ### 19.5 Targets
 
@@ -2407,11 +2411,14 @@ provider's marker and the time. Never a value.
 - Tokens as in §8.1 and §16.5: `GITHUB_TOKEN` (Secrets and Environments write), `CLOUDFLARE_API_TOKEN`
   (Workers Scripts or Pages edit), `FLY_API_TOKEN`.
 - GitHub: a private repo on GitHub Free is refused (D-032). When the token cannot see the plan it is
-  refused too, unless `allow_unknown_plan = true`.
+  refused too, unless `allow_unknown_plan = true`. A repo that cannot be read gets nothing.
 - A failed request of one target does not stop the other targets; exit 1.
 - Fly: the values go through the API as JSON, so any value arrives as it is. A failed `fly secrets
   deploy` leaves them stored; the state keeps that, `check` stays 1 and the next `apply` only restarts.
   `deploy = false` never restarts: the app's next deploy takes them.
+- `fly secrets deploy` asks for at least the secrets version that flyctl's own last `fly secrets set`
+  saved in its config; it cannot know hoist's write. hoist runs it with an own empty config folder
+  (`$XDG_STATE_HOME/hoist/fly-config`): without a saved version Fly takes the current one.
 
 ### 19.6 In CI
 

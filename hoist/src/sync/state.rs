@@ -17,7 +17,8 @@ use std::path::{Path, PathBuf};
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Entry {
-    /// HMAC-SHA256 of the value, keyed with the file's random key.
+    /// HMAC-SHA256 of the value, keyed with the file's random key. Empty: a write was not
+    /// confirmed, so the value is unknown.
     pub hash: String,
     /// What the provider said about the stored secret right after the write (GitHub's
     /// `updated_at`, Fly's digest); it changes when someone else writes the secret.
@@ -26,6 +27,28 @@ pub struct Entry {
     /// When it was pushed (RFC 3339).
     pub at: String,
 }
+
+impl Entry {
+    /// Before a write of a secret that has the entry `old`, or none and is at the provider or not
+    /// (`there`): hoist must not forget it, and must not take a stranger's secret for its own.
+    pub fn pending(old: Option<&Entry>, there: bool, at: &str) -> Entry {
+        Entry {
+            hash: String::new(),
+            marker: match old {
+                Some(e) => e.marker.clone(),
+                None => there.then(|| NOT_OURS.to_string()),
+            },
+            at: old.map_or(at, |e| &e.at).to_string(),
+        }
+    }
+
+    pub fn confirmed(&self) -> bool {
+        !self.hash.is_empty()
+    }
+}
+
+/// A marker no provider sends: the secret was there before hoist's first, unconfirmed write.
+const NOT_OURS: &str = "not-ours";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

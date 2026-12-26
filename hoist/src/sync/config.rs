@@ -242,13 +242,14 @@ fn github_name(name: &str) -> Result<(), &'static str> {
     }
 }
 
-/// Shown only when it looks like a name: a value pasted in its place must not be echoed.
-fn shown(s: &str) -> String {
-    match KEY.is_match(s) && s.len() <= 40 {
-        true => format!("`{s}`"),
-        false => "(not shown)".into(),
-    }
-}
+/// How the credentials of common providers start: a value pasted where a name belongs. Such a text
+/// may be a valid name, and names are printed.
+static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i)^(gh[pousr]_|github_pat_|glpat-|sk-|sk_live_|sk_test_|rk_live_|rk_test_|whsec_|xox[a-z]-|npm_[a-z0-9]{30}|(AKIA|ASIA)[A-Z0-9]{16}$|AIza[a-z0-9_-]{30}|fo1_|fm[12][a-z]?_|eyJ[a-z0-9_-]{10}|age-secret-key-)",
+    )
+    .expect("valid")
+});
 
 impl SyncFile {
     pub fn parse(text: &str, file: &str, defaults: &Defaults) -> Result<SyncFile, HoistError> {
@@ -416,23 +417,31 @@ fn secrets(
     stores: &BTreeMap<String, Store>,
 ) -> Result<Vec<SecretRef>, String> {
     let mut out: Vec<SecretRef> = Vec::new();
-    for s in &t.secrets {
+    for (i, s) in t.secrets.iter().enumerate() {
+        // By position until the text is known to be a name: a pasted value is never echoed.
+        let nth = i + 1;
         let (name, key, store) = match s {
             RawSecret::Name(n) => (n, n, None),
             RawSecret::Mapped(m) => (&m.name, m.key.as_ref().unwrap_or(&m.name), m.store.as_ref()),
         };
         if !NAME.is_match(name) {
             return Err(format!(
-                "secret name {} must match [A-Za-z_][A-Za-z0-9_]* (names only, never NAME=value)",
-                shown(name)
+                "secret {nth}: the name must match [A-Za-z_][A-Za-z0-9_]* (names only, never \
+                 NAME=value)"
+            ));
+        }
+        if CREDENTIAL.is_match(name) || CREDENTIAL.is_match(key) {
+            return Err(format!(
+                "secret {nth} looks like a credential, not like a name. sync.toml holds names \
+                 only; if it is a real value, replace it at its provider"
             ));
         }
         if t.kind == Kind::Github {
-            github_name(name).map_err(|why| format!("secret name `{name}`: {why}"))?;
+            github_name(name).map_err(|why| format!("secret {nth}: {why}"))?;
         }
         if !KEY.is_match(key) {
             return Err(format!(
-                "secret `{name}`: `key` may hold only letters, digits and `_./:@-`"
+                "secret {nth}: `key` may hold only letters, digits and `_./:@-`"
             ));
         }
         if out.iter().any(|s| &s.name == name) {
@@ -446,7 +455,7 @@ fn secrets(
         };
         let Some(cfg) = stores.get(store) else {
             return Err(format!(
-                "secret `{name}`: there is no [stores.{store}]; declared: {}",
+                "secret `{name}`: its `store` is not declared; declared: {}",
                 stores.keys().cloned().collect::<Vec<_>>().join(", ")
             ));
         };
@@ -538,7 +547,7 @@ mod tests {
             ),
             (
                 target("type = \"github\"\nsecrets = [{ name = \"A\", store = \"no\" }]"),
-                "[stores.no]",
+                "its `store` is not declared",
             ),
             (
                 target(
@@ -572,6 +581,40 @@ mod tests {
             let err = parse(&text).unwrap_err();
             assert!(err.contains(needle), "{needle}: {err}");
             assert!(!err.contains("hunter2"), "{err}");
+        }
+    }
+
+    #[test]
+    fn a_credential_pasted_as_a_name_or_key_is_refused_and_not_echoed() {
+        // Built here, so no scanner takes the source for a leak.
+        let pasted = [
+            format!("sk-{}", "ant-canary-123456"),
+            format!("ghp{}", "_canarycanarycanarycanary"),
+            format!("github{}", "_pat_canary"),
+            format!("sk_{}", "live_canary"),
+            "lower_canary".to_string(),
+            "canary/with+more=".to_string(),
+        ];
+        for p in &pasted {
+            let secrets = format!("secrets = [\"A\", \"{p}\"]");
+            let err =
+                parse(&format!("{HEAD}[[target]]\ntype = \"github\"\n{secrets}")).unwrap_err();
+            assert!(err.contains("secret 2"), "{err}");
+            assert!(!err.contains("canary"), "{err}");
+        }
+        for p in &pasted[..4] {
+            let secrets = format!("secrets = [{{ name = \"A\", key = \"{p}\" }}, \"{p}\"]");
+            let err = parse(&format!(
+                "{HEAD}[[target]]\ntype = \"fly\"\napp = \"a\"\n{secrets}"
+            ))
+            .unwrap_err();
+            assert!(err.contains("looks like a credential"), "{err}");
+            assert!(!err.contains("canary"), "{err}");
+        }
+        for name in ["SK_KEY", "NPM_TOKEN", "SKIP", "GHCR_TOKEN"] {
+            let text =
+                format!("{HEAD}[[target]]\ntype = \"fly\"\napp = \"a\"\nsecrets = [\"{name}\"]");
+            assert!(parse(&text).is_ok(), "{name}");
         }
     }
 }
