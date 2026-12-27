@@ -65,31 +65,66 @@ pub fn decrypt(
             "sops is not on PATH; install sops 3.13.3 (spec §15.9.1)",
         )
     })?;
-    let mut child = Command::new(program)
-        .args([
-            "decrypt",
-            "--input-type",
-            "yaml",
-            "--output-type",
-            "json",
-            "/dev/stdin",
-        ])
-        .env_clear()
-        .env("SOPS_AGE_KEY", age_key)
-        .current_dir("/")
-        .stdin(Stdio::piped())
+    let mut cmd = Command::new(program);
+    cmd.args([
+        "decrypt",
+        "--input-type",
+        "yaml",
+        "--output-type",
+        "json",
+        "/dev/stdin",
+    ])
+    .env_clear()
+    .env("SOPS_AGE_KEY", age_key)
+    .current_dir("/");
+    // sops escapes `<`, `>`, `&` and control characters as `\u003c`: 6 bytes for 1.
+    let (cap, limit) = (2 * text.len() + 4096, 6 * text.len() + 64 * 1024);
+    let input = Some(text.as_bytes().to_vec()); // the encrypted file only
+    let (code, out) =
+        capture(cmd, "sops", input, cap, limit, deadline).map_err(|why| fail(what, &why))?;
+    if code != 0 {
+        let hint = "is this runner's key a recipient? (`hoist secrets check`)";
+        let why = format!("sops could not decrypt it (exit {code}); {hint}");
+        return Err(fail(what, &why));
+    }
+    let picked = pick(&out, keys).ok_or_else(|| fail(what, "sops did not print a JSON object"))?;
+    let mut values = BTreeMap::new();
+    for &key in keys {
+        let value = match picked.get(key) {
+            Some(Some(v)) => v.clone(),
+            Some(None) => return Err(fail(what, &format!("key `{key}` is not a single value"))),
+            None => return Err(fail(what, &format!("key `{key}` is not in it"))),
+        };
+        values.insert(key.to_string(), value);
+    }
+    Ok(values)
+}
+
+/// Run `cmd` (called `name` in errors) in its own process group with `input` on stdin, else no
+/// stdin, and its stderr dropped. Its exit code and stdout, in a buffer that is wiped. Past
+/// `deadline`, or printing more than `limit` bytes, the group is killed and the run fails.
+pub(crate) fn capture(
+    mut cmd: Command,
+    name: &str,
+    input: Option<Vec<u8>>,
+    cap: usize,
+    limit: usize,
+    deadline: Duration,
+) -> Result<(i32, Zeroizing<Vec<u8>>), String> {
+    let mut child = cmd
+        .stdin(match input {
+            Some(_) => Stdio::piped(),
+            None => Stdio::null(),
+        })
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .process_group(0)
         .spawn()
-        .map_err(|e| fail(what, &format!("could not start sops ({})", e.kind())))?;
+        .map_err(|e| format!("could not start {name} ({})", e.kind()))?;
     let end = Instant::now() + deadline;
-    // sops escapes `<`, `>`, `&` and control characters as `\u003c`: 6 bytes for 1.
-    let (cap, limit) = (2 * text.len() + 4096, 6 * text.len() + 64 * 1024);
     // Feed stdin while reading stdout, so a large file cannot fill both pipes. Neither thread is
     // joined: a process still holding a pipe after the kill cannot hang hoist.
-    if let Some(mut stdin) = child.stdin.take() {
-        let input = text.as_bytes().to_vec(); // the encrypted file only
+    if let (Some(mut stdin), Some(input)) = (child.stdin.take(), input) {
         std::thread::spawn(move || stdin.write_all(&input));
     }
     let (tx, rx) = mpsc::channel();
@@ -103,49 +138,35 @@ pub fn decrypt(
         _ => None,
     };
     if status.is_some() {
-        // Reaped: kill what sops left in its group. The id stays reserved while any member lives,
+        // Reaped: kill what it left in its group. The id stays reserved while any member lives,
         // so this reaches only them; with none left it fails (a process taking the id and leading
         // a group within that instant is the one, accepted, miss). A grandchild that called
         // setsid has left the group and escapes either kill.
         kill_pgid(group);
     }
-    let Some(status) = status else {
+    let (Some(status), Ok(Ok(out))) = (status, &read) else {
         kill_group(&mut child);
         let why = match read {
             Ok(Err(e)) if e.kind() == ErrorKind::FileTooLarge => {
-                format!("sops printed more than {limit} bytes")
+                format!("{name} printed more than {limit} bytes")
             }
-            Ok(Err(_)) => "could not read sops' output".into(),
-            _ => format!("sops did not finish within {deadline:?}"),
+            Ok(Err(_)) => format!("could not read the output of {name}"),
+            _ => format!("{name} did not finish within {deadline:?}"),
         };
-        return Err(fail(what, &format!("{why}; killed")));
+        return Err(format!("{why}; killed"));
     };
-    let Some(code) = status.code() else {
-        return Err(fail(what, "sops was killed by a signal"));
-    };
-    let out = match read {
-        Ok(Ok(out)) if code == 0 => out,
-        _ => {
-            let hint = "is this runner's key a recipient? (`hoist secrets check`)";
-            let why = format!("sops could not decrypt it (exit {code}); {hint}");
-            return Err(fail(what, &why));
-        }
-    };
-    let mut de = serde_json::Deserializer::from_slice(&out);
-    let picked = (&mut de)
-        .deserialize_map(Pick(keys))
-        .and_then(|p| de.end().map(|()| p))
-        .map_err(|_| fail(what, "sops did not print a JSON object"))?;
-    let mut values = BTreeMap::new();
-    for &key in keys {
-        let value = match picked.get(key) {
-            Some(Some(v)) => v.clone(),
-            Some(None) => return Err(fail(what, &format!("key `{key}` is not a single value"))),
-            None => return Err(fail(what, &format!("key `{key}` is not in it"))),
-        };
-        values.insert(key.to_string(), value);
+    match status.code() {
+        Some(code) => Ok((code, out.clone())),
+        None => Err(format!("{name} was killed by a signal")),
     }
-    Ok(values)
+}
+
+/// The `keys` of the JSON object `json` that it has: `None` for one that is not a single value.
+pub(crate) fn pick(json: &[u8], keys: &[&str]) -> Option<Picked> {
+    let mut de = serde_json::Deserializer::from_slice(json);
+    let picked = (&mut de).deserialize_map(Pick(keys)).ok()?;
+    de.end().ok()?;
+    Some(picked)
 }
 
 /// Whether `sops decrypt -- <rel>` in `dir` succeeds with the caller's own age key (its
@@ -234,7 +255,7 @@ fn read_all(r: &mut impl Read, cap: usize, limit: usize) -> std::io::Result<Zero
 
 /// The asked keys of a JSON object: `Some` value for a scalar, `None` for null, a list or a map.
 struct Pick<'k>(&'k [&'k str]);
-type Picked = BTreeMap<String, Option<Zeroizing<String>>>;
+pub(crate) type Picked = BTreeMap<String, Option<Zeroizing<String>>>;
 
 impl<'de> Visitor<'de> for Pick<'_> {
     type Value = Picked;

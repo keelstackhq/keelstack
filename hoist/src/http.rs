@@ -1079,7 +1079,8 @@ fn with_query(path: &str, param: &str) -> String {
     format!("{path}{sep}{param}")
 }
 
-/// Permission hint: GitHub `message`, Cloudflare `errors[0].message`, else the status text.
+/// Permission hint: GitHub `message`, Cloudflare `errors[0].message`, Fly.io `error`, else the
+/// status text.
 fn hint(body: &[u8], status: u16) -> String {
     let json: Option<Value> = serde_json::from_slice(body).ok();
     let from_body = json.as_ref().and_then(|v| {
@@ -1091,6 +1092,7 @@ fn hint(body: &[u8], status: u16) -> String {
                     .and_then(|e| e.get("message").or_else(|| e.get("detail")))
                     .and_then(Value::as_str)
             })
+            .or_else(|| v.get("error").and_then(Value::as_str))
             .map(str::to_string)
     });
     from_body.unwrap_or_else(|| match status {

@@ -2,7 +2,7 @@
 //! §15.8.2). GET only.
 
 use crate::error::HoistError;
-use crate::http::{Fetched, Http, seg};
+use crate::http::{Fetched, Http, HttpError, seg};
 use serde_json::Value;
 
 /// Environment `env` of repository `owner/name`.
@@ -130,6 +130,38 @@ fn owner_plan(http: &Http, owner: &str, is_user: bool) -> Option<String> {
     plan(&o)
 }
 
+/// Whether GitHub enforces protection rules in a repo (D-032).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Protection {
+    /// Public, or on a paid plan.
+    Enforced,
+    /// Private, on GitHub Free: any branch's workflow can read the secrets of any environment.
+    FreePrivate,
+    /// Private, and GitHub does not show the owner's plan to this token.
+    UnknownPlan,
+}
+
+/// `Err`: the repo cannot be read, or the answer does not say whether it is private; what GitHub
+/// answered, for the caller to decide.
+pub fn protection(http: &Http, repo: &str) -> Result<Protection, Result<Fetched, HttpError>> {
+    let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
+    let r = match http.get_json(&format!("/repos/{}/{}", seg(owner), seg(name))) {
+        Ok(Fetched::Ok(r)) => r,
+        other => return Err(other),
+    };
+    match r["private"].as_bool() {
+        Some(true) => {}
+        Some(false) => return Ok(Protection::Enforced),
+        None => return Err(Ok(Fetched::Ok(r))),
+    }
+    let plan = owner_plan(http, owner, r["owner"]["type"] == "User");
+    Ok(match plan.as_deref() {
+        Some("free") => Protection::FreePrivate,
+        Some(_) => Protection::Enforced,
+        None => Protection::UnknownPlan,
+    })
+}
+
 /// Refuses a private repo whose owner is on the Free plan (D-032): GitHub enforces no
 /// environment protection there, so `SOPS_AGE_KEY` would be readable from any branch. A private
 /// repo whose plan is unreadable is refused too, unless `allow_unknown_plan`. An unreadable repo
@@ -139,18 +171,10 @@ pub fn refuse_free_private(
     repo: &str,
     allow_unknown_plan: bool,
 ) -> Result<(), HoistError> {
-    let (owner, name) = repo.split_once('/').unwrap_or((repo, ""));
-    let Ok(Fetched::Ok(r)) = http.get_json(&format!("/repos/{}/{}", seg(owner), seg(name))) else {
-        return Ok(());
-    };
-    if r["private"] != Value::Bool(true) {
-        return Ok(());
-    }
-    match owner_plan(http, owner, r["owner"]["type"] == "User").as_deref() {
-        Some(p) if p != "free" => return Ok(()),
-        Some(_) => {}
-        None if allow_unknown_plan => return Ok(()),
-        None => {
+    match protection(http, repo) {
+        Err(_) | Ok(Protection::Enforced) => return Ok(()),
+        Ok(Protection::UnknownPlan) if allow_unknown_plan => return Ok(()),
+        Ok(Protection::UnknownPlan) => {
             return Err(HoistError::Usage(format!(
                 "secrets grant: the plan of {repo}'s owner is unknown (GitHub does not show it to \
                  this token) and the repo is private: on GitHub Free environment protection is not \
@@ -158,6 +182,7 @@ pub fn refuse_free_private(
                  `--allow-unknown-plan`"
             )));
         }
+        Ok(Protection::FreePrivate) => {}
     }
     Err(HoistError::Usage(format!(
         "secrets grant: {repo} is a private repo on the GitHub Free plan, which enforces no \

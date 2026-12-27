@@ -1,0 +1,104 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/keelstackhq/keelstack/blob/main/hoist/schema/sync.schema.json",
+  "title": "sync.toml",
+  "description": "Which secrets belong where and which store holds their values (hoist spec §19). Names only, never a value.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version"],
+  "anyOf": [{ "required": ["target"] }, { "required": ["resource"] }],
+  "properties": {
+    "version": { "const": 1 },
+    "store": { "type": "string", "description": "The store of every secret that names none." },
+    "stores": { "type": "object", "additionalProperties": { "$ref": "#/$defs/store" } },
+    "resource": { "type": "array", "items": { "$ref": "#/$defs/resource" } },
+    "target": { "type": "array", "items": { "$ref": "#/$defs/target" } }
+  },
+  "$defs": {
+    "store": {
+      "oneOf": [
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "file"],
+          "properties": {
+            "type": { "enum": ["ee", "dotenv", "sops"] },
+            "file": { "type": "string", "minLength": 1, "description": "ee: the name `ee` lists. dotenv, sops: a path relative to sync.toml, or ~/..." }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type"],
+          "properties": { "type": { "const": "env" } }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["type", "command"],
+          "properties": {
+            "type": { "const": "command" },
+            "command": { "type": "array", "minItems": 2, "items": { "type": "string" }, "description": "Program and arguments, no shell; {key} in an argument is the secret's key." },
+            "write": { "type": "array", "minItems": 2, "items": { "type": "string" }, "description": "Keeps a new value, read from stdin; {key} as in command. Needed for generate and credentials." }
+          }
+        }
+      ]
+    },
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["cloudflare-r2", "cloudflare-kv", "cloudflare-d1", "cloudflare-queue", "cloudflare-pages-project", "fly-app", "wrangler"] },
+        "name": { "type": "string", "description": "Every type but wrangler: the name at the provider." },
+        "account": { "type": "string", "description": "cloudflare-*, wrangler: account id; default: CLOUDFLARE_ACCOUNT_ID." },
+        "location": { "enum": ["wnam", "enam", "weur", "eeur", "apac", "oc"], "description": "cloudflare-r2, cloudflare-d1: where to create it; a hint, used once." },
+        "retention_days": { "type": "integer", "minimum": 1, "maximum": 3650, "description": "cloudflare-r2: objects under `prefix` are deleted after this many days." },
+        "prefix": { "type": "string", "description": "cloudflare-r2: the object prefix of retention_days; default: every object." },
+        "cors_origins": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "cloudflare-r2: origins a browser may use the bucket from." },
+        "cors_methods": { "type": "array", "minItems": 1, "items": { "enum": ["GET", "PUT", "POST", "DELETE", "HEAD"] } },
+        "cors_headers": { "type": "array", "items": { "type": "string" } },
+        "cors_max_age": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "credentials": { "type": "string", "description": "cloudflare-r2: make an S3 access key for this bucket and keep it in the store as <credentials>_ACCESS_KEY_ID, _SECRET_ACCESS_KEY, _BUCKET and _ENDPOINT." },
+        "store": { "type": "string", "description": "cloudflare-r2: the store of `credentials`; default: the file's." },
+        "branch": { "type": "string", "description": "cloudflare-pages-project: the production branch; default when created: main." },
+        "org": { "type": "string", "description": "fly-app: the Fly organization slug." },
+        "file": { "type": "string", "description": "wrangler: path relative to sync.toml (.jsonc, .json or .toml); default: wrangler.jsonc." }
+      }
+    },
+    "target": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type", "secrets"],
+      "properties": {
+        "type": { "enum": ["github", "cloudflare-worker", "cloudflare-pages", "fly"] },
+        "repo": { "type": "string", "description": "github: owner/name; default: the repo behind origin." },
+        "environment": { "type": "string", "description": "github: an environment (absent: repository secrets). cloudflare-pages: production (default) or preview." },
+        "allow_unknown_plan": { "type": "boolean", "description": "github: the private repo's owner is not on GitHub Free, though the token cannot see the plan." },
+        "worker": { "type": "string", "description": "cloudflare-worker: the deployed script name." },
+        "project": { "type": "string", "description": "cloudflare-pages: the project name." },
+        "account": { "type": "string", "description": "cloudflare-*: account id; default: CLOUDFLARE_ACCOUNT_ID." },
+        "app": { "type": "string", "description": "fly: the app name." },
+        "deploy": { "type": "boolean", "description": "fly: false only stores the values; default true restarts the machines." },
+        "store": { "type": "string", "description": "The store of this target's secrets that name none." },
+        "secrets": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "type": "string" },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name"],
+                "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "store": { "type": "string" },
+                  "generate": { "enum": ["hex", "base64", "base64url"], "description": "When the store has no value: make a random one and keep it there." },
+                  "bytes": { "type": "integer", "minimum": 16, "maximum": 512, "default": 32, "description": "generate: the number of random bytes." }
+                }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

@@ -55,6 +55,23 @@ new package. No npm or crates.io token exists to leak or rotate.
 Exact steps per credential: `SYSTEM.md`, section "Rotation". `hoist system check` flags
 undeclared, unused or expired secrets.
 
+## App secrets from your own store (`hoist sync`)
+
+For the secrets of an app at GitHub, Cloudflare (Workers, Pages) and Fly.io, and the R2 buckets,
+databases, queues and apps it needs. `sync.toml` lists names and targets; the values stay in your store: an `ee` file, a `.env` file, a sops file, or a password
+manager's command. Example: `hoist/examples/sync.toml`, rules: hoist spec §19.
+
+| Step | Command (owner's computer) |
+| --- | --- |
+| Start from what exists | `hoist sync import --write` |
+| See what differs | `hoist sync plan` |
+| Write it | `hoist sync apply` (asks first; `--target fly/my-app` for one place) |
+| Rotate a value | `hoist sync rotate NAME` (store and every place; then revoke the old one at its provider) |
+| Delete one | Remove its name from `sync.toml`, then `hoist sync apply --prune` |
+
+An agent may write `sync.toml` and run `hoist sync plan`, which then reads no value.
+`apply` and `rotate` refuse agents. A private repo on GitHub Free is refused as a target (D-032).
+
 ## Keys that approve PRs
 
 `bosun keygen` makes an ed25519 key, mode 0600, and refuses a path inside a git repo. With
@@ -135,7 +152,8 @@ On a private repo on the Free plan GitHub enforces no rulesets, no environment p
 ## What an agent may and may not do
 
 May:
-- Run `hoist secrets check` and `hoist system check`. They never decrypt or print values.
+- Run `hoist secrets check`, `hoist system check`, `hoist sync plan` and `hoist sync import`. For an agent they never read a value.
+- Write names and targets into `sync.toml`.
 - Name a secret in a plan or in `system.toml`. Names and metadata only.
 - Hand a human step to the owner with `bosun hold`.
 
@@ -143,6 +161,7 @@ May not:
 - Read `.env*` files (`.claude/settings.json` deny list).
 - Decrypt secrets, read `/proc/*/environ`, dump the environment or read `$SOPS_AGE_KEY*`.
   The guard hook refuses them (`bosun/src/core/guard.rs`, "decrypt-lock").
+- Run `hoist sync apply` or `hoist sync rotate`. hoist and the guard hook refuse them.
 - Run `hoist secrets exec`. It refuses agent sessions, pull requests, forks and non-default branches.
 - Write secrets, variables or workflow runs with the GitHub tools. The guard refuses it.
 - Edit `.github/**` or scripts without owner approval, tag, release or publish (D-006, D-022).
