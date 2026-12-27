@@ -89,7 +89,8 @@ pub fn run(
             false => std::fs::read_to_string(&path)
                 .map_err(|e| HoistError::Io(format!("{}: {}", path.display(), e.kind())))?,
         };
-        let (full, added) = add(&old, &file, &resources, &targets, account.as_deref())?;
+        let keyed = own_keys(&file, &targets);
+        let (full, added) = add(&old, &file, &resources, &keyed, account.as_deref())?;
         // What `plan` would refuse is never written.
         let parsed = parse(&full, &path)?;
         if write {
@@ -138,12 +139,72 @@ fn start(path: &Path) -> String {
     )
 }
 
+/// A place's secrets to add: name and store key.
+type Keyed = (Place, Vec<(String, String)>);
+
+/// The same name at two places may stand for two values, and nobody can see which: each place gets
+/// a key of its own, so that one new value never replaces both. The owner joins them by hand.
+fn own_keys(file: &SyncFile, targets: &[(Place, Vec<String>)]) -> Vec<Keyed> {
+    let mut taken: BTreeSet<String> = file
+        .targets
+        .iter()
+        .flat_map(|t| &t.secrets)
+        .flat_map(|s| [s.name.clone(), s.key.clone()])
+        .collect();
+    let keys = file.resources.iter().filter_map(Resource::credentials);
+    taken.extend(keys.flat_map(|c| c.keys()));
+    let mut seen = BTreeSet::new();
+    for name in targets.iter().flat_map(|(_, names)| names) {
+        if !seen.insert(name) {
+            taken.insert(name.clone());
+        }
+    }
+    let mut used: BTreeSet<String> = seen.into_iter().chain(&taken).cloned().collect();
+    let mut key = |place: &Place, name: &String| {
+        if !taken.contains(name) {
+            return name.clone();
+        }
+        // Letters, digits and `_` fit every store.
+        let at: String = place
+            .label()
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+            .take(80)
+            .collect();
+        let base = format!("{name}__{}", at.to_ascii_uppercase());
+        let mut key = base.clone();
+        let mut n = 2;
+        while !used.insert(key.clone()) {
+            key = format!("{base}_{n}");
+            n += 1;
+        }
+        key
+    };
+    targets
+        .iter()
+        .map(|(place, names)| {
+            let names = names.iter().map(|n| (n.clone(), key(place, n))).collect();
+            (place.clone(), names)
+        })
+        .collect()
+}
+
+fn entry(name: &str, key: &str) -> toml_edit::Value {
+    if name == key {
+        return name.into();
+    }
+    let mut t = toml_edit::InlineTable::new();
+    t.insert("name", name.into());
+    t.insert("key", key.into());
+    t.into()
+}
+
 /// `old` with the new entries, and those entries alone.
 fn add(
     old: &str,
     file: &SyncFile,
     resources: &[Resource],
-    targets: &[(Place, Vec<String>)],
+    targets: &[Keyed],
     account: Option<&str>,
 ) -> Result<(String, String), HoistError> {
     let bad = |m: &str| HoistError::Config {
@@ -180,11 +241,13 @@ fn add(
             .and_then(|a| a.get_mut(i))
             .and_then(|t| t["secrets"].as_array_mut())
             .ok_or_else(|| bad("write `target` as `[[target]]` tables first"))?;
-        list.extend(names.iter().map(String::as_str));
+        let new: Vec<_> = names.iter().map(|(n, k)| entry(n, k)).collect();
+        let shown: Vec<String> = new.iter().map(|v| v.to_string()).collect();
+        list.extend(new);
         notes.push_str(&format!(
-            "# add to `secrets` of {}: \"{}\"\n",
+            "# add to `secrets` of {}: {}\n",
             place.id(),
-            names.join("\", \"")
+            shown.join(", ")
         ));
     }
     Ok((doc.to_string(), format!("{notes}{alone}")))
@@ -209,7 +272,7 @@ fn own_account(t: &mut Table, account: &str, default: Option<&str>) {
     }
 }
 
-fn target_table(place: &Place, names: &[String], account: Option<&str>) -> Table {
+fn target_table(place: &Place, names: &[(String, String)], account: Option<&str>) -> Table {
     let mut t = Table::new();
     match place {
         Place::Github {
@@ -244,13 +307,13 @@ fn target_table(place: &Place, names: &[String], account: Option<&str>) -> Table
             t["app"] = value(app);
         }
     }
-    let names: toml_edit::Array = names.iter().map(String::as_str).collect();
+    let names: toml_edit::Array = names.iter().map(|(n, k)| entry(n, k)).collect();
     t["secrets"] = value(names);
     t
 }
 
 /// Whether sync.toml would take these entries.
-fn valid(resources: &[Resource], targets: &[(Place, Vec<String>)]) -> bool {
+fn valid(resources: &[Resource], secret: Option<(&Place, &str)>) -> bool {
     const BASE: &str = "version = 1\nstore = \"s\"\n[stores.s]\ntype = \"dotenv\"\nfile = \"f\"\n";
     let none = SyncFile {
         store: None,
@@ -264,7 +327,11 @@ fn valid(resources: &[Resource], targets: &[(Place, Vec<String>)]) -> bool {
         account: None,
         wrangler: &|_| Err(HoistError::Usage(String::new())),
     };
-    add(BASE, &none, resources, targets, None)
+    let targets: Vec<Keyed> = secret
+        .iter()
+        .map(|(p, n)| ((*p).clone(), vec![(n.to_string(), n.to_string())]))
+        .collect();
+    add(BASE, &none, resources, &targets, None)
         .is_ok_and(|(text, _)| SyncFile::parse(&text, FILE, &defaults).is_ok())
 }
 
@@ -309,7 +376,7 @@ impl Finder<'_> {
         {
             return;
         }
-        match valid(std::slice::from_ref(&r), &[]) {
+        match valid(std::slice::from_ref(&r), None) {
             true => self.resources.push(r),
             false => self.items.push(r.item(
                 Action::Unknown,
@@ -352,7 +419,7 @@ impl Finder<'_> {
         let all = names.len();
         let names: Vec<String> = names
             .into_iter()
-            .filter(|n| valid(&[], &[(place.clone(), vec![n.clone()])]))
+            .filter(|n| valid(&[], Some((&place, n))))
             .collect();
         if names.len() < all {
             let why = format!(
@@ -421,7 +488,7 @@ impl Finder<'_> {
         let list = self.list("github", "environments", got);
         for e in list.iter().flatten().filter_map(|e| e["name"].as_str()) {
             let own = place(Some(e.to_string()));
-            match valid(&[], &[(own.clone(), vec!["A".into()])]) {
+            match valid(&[], Some((&own, "A"))) {
                 true => self.place(&http, own),
                 false => self.unread(
                     "github",

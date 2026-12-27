@@ -2376,7 +2376,7 @@ Each store is read once per run. An empty value counts as missing.
 | `type` | Reads | Notes |
 | --- | --- | --- |
 | `ee` | `~/.config/envvars/<file>` | The files the owner's picker `ee` (urbanisierung/ee) sources |
-| `dotenv` | `file`, relative to `sync.toml` or `~/` | Refused when git does not ignore it |
+| `dotenv` | `file`, relative to `sync.toml` or `~/` | Refused when git does not ignore it, or the file it links to |
 | `sops` | `file`, the same | `sops decrypt` with your own age key; refused in CI (§15.7.2 guards that) |
 | `env` | hoist's environment | Never hoist's own credentials (`GITHUB_TOKEN`, `FLY_API_TOKEN`, …) |
 | `command` | the stdout of `command` | One run per key, `{key}` replaced, no shell, 60 s, 1 MiB, one trailing newline removed |
@@ -2484,9 +2484,11 @@ values, or a bucket's `credentials` prefix. Without NAME it lists what there is.
   (`--stdin` with `--yes` in a script). It is never taken from the environment, where a shell that
   sourced the store has the old one, and never from the command line. The same value again is refused.
 - Every place is read first; one that cannot be read or written to stops it before any change.
-- The store gets the value first. When a place then fails, `hoist sync apply` finishes the job.
+- The store gets the value first, and hoist reads it back: a store that does not give the new value
+  back stops it before any place changes (a new access key is revoked). When a place then fails, `hoist sync apply` finishes the job.
 - The old access key is revoked once every place has the new one. When a place takes new values only
-  with its next deploy (Pages, `deploy = false`) or failed, the old key stays and a human step names it.
+  with its next deploy (Pages, `deploy = false`) or failed, the old key stays and a human step names it. So does a key that no token of hoist's
+  name is behind.
 - For any other secret the old value works until you revoke it at its provider.
 
 ### 19.9 `import`
@@ -2499,6 +2501,9 @@ values, or a bucket's `credentials` prefix. Without NAME it lists what there is.
   else `personal`. `--target` narrows it. What cannot be read is `unknown` and the rest goes on.
 - Left out: plain-text variables, the credentials `hoist apply` puts at GitHub, repository secrets when
   `hoist.toml` does not allow them, and names `sync.toml` cannot hold.
+- A name found at two places, or already in `sync.toml`, gets a store key per place
+  (`DATABASE_URL__APP1`): the values may differ, and one `rotate` must not replace both. Give them the
+  same `key` when they are one secret.
 - No provider shows a value, so an imported secret is `unknown` and left alone until its store has a
   value or `rotate` sets a new one.
 - Without a `sync.toml`, `--write` starts one with an `ee` store named after the folder.

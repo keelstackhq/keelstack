@@ -173,7 +173,7 @@ impl State {
     }
 }
 
-/// Write a new file next to `path`, then rename it over `path`: a crash leaves the old or the new
+/// Write a new file in a folder next to `path`, then rename it over `path`: a crash leaves the old or the new
 /// file. Only you can read it, unless `mode` says otherwise.
 pub(super) fn replace(
     path: &Path,
@@ -185,14 +185,19 @@ pub(super) fn replace(
         .fill(&mut random)
         .map_err(|_| std::io::Error::other("no randomness"))?;
     let hex: String = random.iter().map(|b| format!("{b:02x}")).collect();
-    let mut name = path.file_name().unwrap_or_default().to_os_string();
-    name.push(format!(".tmp-{hex}"));
-    let tmp = path.with_file_name(name);
+    // git ignores the folder whatever .gitignore says about `path`: a crash may leave it behind.
+    let folder = path.with_file_name(format!(".hoist-tmp-{hex}"));
+    let tmp = folder.join("new");
+    let mut make = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut make, 0o700);
+    make.create(&folder)?;
     let mut open = std::fs::OpenOptions::new();
     open.write(true).create_new(true);
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
-    let done = open.open(&tmp).and_then(|mut f| {
+    let ignored = std::fs::write(folder.join(".gitignore"), "*\n");
+    let done = ignored.and_then(|()| open.open(&tmp)).and_then(|mut f| {
         f.write_all(text.as_bytes())?;
         if let Some(mode) = mode {
             f.set_permissions(mode)?;
@@ -200,9 +205,8 @@ pub(super) fn replace(
         f.sync_all()?;
         std::fs::rename(&tmp, path)
     });
-    done.inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
-    })
+    let _ = std::fs::remove_dir_all(&folder);
+    done
 }
 
 #[cfg(test)]

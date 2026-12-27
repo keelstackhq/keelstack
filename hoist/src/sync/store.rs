@@ -108,8 +108,17 @@ fn env_text(path: &Path, fresh: bool) -> Result<Option<Zeroizing<String>>, Strin
     Ok(Some(text))
 }
 
-/// A `.env` file with values must be ignored by git (or be outside a repository).
+/// A `.env` file with values must be ignored by git (or be outside a repository), and so must the
+/// file behind a link.
 fn refuse_committed(path: &Path) -> Result<(), String> {
+    refuse_one(path)?;
+    match path.canonicalize() {
+        Ok(real) => refuse_one(&real),
+        Err(_) => Ok(()),
+    }
+}
+
+fn refuse_one(path: &Path) -> Result<(), String> {
     let (Some(parent), Some(name)) = (path.parent(), path.file_name()) else {
         return Ok(());
     };
@@ -232,8 +241,30 @@ fn run(
     Ok(Secret::from(text.strip_suffix('\r').unwrap_or(text)))
 }
 
-/// Put new values into the store, in this order, in place of the ones it has.
+/// Put new values into the store, in this order, in place of the ones it has, and read them back: a
+/// tool may say it kept a value and not have it.
 pub fn put(
+    name: &str,
+    store: &Store,
+    dir: &Path,
+    pairs: &[(String, Secret)],
+) -> Result<(), HoistError> {
+    write(name, store, dir, pairs)?;
+    let keys: Vec<&str> = pairs.iter().map(|(k, _)| k.as_str()).collect();
+    let kept = read(name, store, dir, &keys, true)?;
+    match pairs
+        .iter()
+        .find(|(k, v)| kept.get(k).is_none_or(|got| got.expose() != v.expose()))
+    {
+        None => Ok(()),
+        Some((k, _)) => Err(HoistError::Usage(format!(
+            "[stores.{name}]: it does not give back the new value of `{k}`, so hoist sent it \
+             nowhere; check the store"
+        ))),
+    }
+}
+
+fn write(
     name: &str,
     store: &Store,
     dir: &Path,

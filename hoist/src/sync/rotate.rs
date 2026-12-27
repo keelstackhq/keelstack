@@ -195,6 +195,7 @@ pub fn run(
     }
     let mut items = Vec::new();
     let mut failed = Vec::new();
+    let mut steps = Vec::new();
     let mut keys = keys.into_iter();
     let mut replaced = Vec::new();
     for job in &jobs {
@@ -222,7 +223,27 @@ pub fn run(
                         })
                     })
                     .map_err(|i| *i);
-                replaced.push((r, made.http, tokens));
+                if done.is_ok() {
+                    // The access key id is the token's id.
+                    let foreign = old
+                        .get(&job.ids[0])
+                        .is_some_and(|id| tokens.iter().all(|t| t != id.expose()));
+                    if foreign {
+                        steps.push(HumanStep {
+                            id: format!("revoke-other:{}", r.id()),
+                            title: format!(
+                                "the replaced access key of bucket `{}` does not belong to a token \
+                                 named `{}`, so hoist leaves it. If it still exists, delete its \
+                                 token once every place runs with the new key",
+                                r.name,
+                                r.token_name()
+                            ),
+                            url: TOKENS_URL.into(),
+                            status: "confirm".into(),
+                        });
+                    }
+                    replaced.push((r, made.http, tokens));
+                }
                 done
             }
             _ => {
@@ -242,7 +263,10 @@ pub fn run(
     if !failed.is_empty() {
         let some = !items.is_empty();
         items.append(&mut failed);
-        let mut report = finish(NAME, items, Vec::new());
+        let old = replaced.iter().filter(|(_, _, tokens)| !tokens.is_empty());
+        steps.extend(old.map(|(r, _, _)| still_works(r)));
+        let mut report = finish(NAME, items, steps);
+        report.exit_code = 1;
         if some {
             report.hint = Some(
                 "no provider got a new value yet; `hoist sync apply` sends the ones that are in \
@@ -272,7 +296,7 @@ pub fn run(
     };
     writer.write_all(&mut scopes, &changes, &BTreeSet::new())?;
     let failed = writer.failed;
-    let mut steps = after_steps(&scopes, &changes, &failed);
+    steps.extend(after_steps(&scopes, &changes, &failed));
     for (r, http, tokens) in replaced {
         // Something may still use the old key: it goes only when nothing can.
         let mine: BTreeSet<Id> = r.credentials().iter().flat_map(|c| c.refs()).collect();
@@ -294,17 +318,7 @@ pub fn run(
                 .count();
         }
         if left > 0 {
-            steps.push(HumanStep {
-                id: format!("revoke:{}", r.id()),
-                title: format!(
-                    "the old access key of bucket `{}` still works. Once every place runs with \
-                     the new one, delete the older token named `{}`",
-                    r.name,
-                    r.token_name()
-                ),
-                url: "https://dash.cloudflare.com/profile/api-tokens".into(),
-                status: "confirm".into(),
-            });
+            steps.push(still_works(r));
         }
     }
     steps.extend(deploy_steps(&scopes));
@@ -333,6 +347,22 @@ pub fn run(
         );
     }
     Ok(report)
+}
+
+const TOKENS_URL: &str = "https://dash.cloudflare.com/profile/api-tokens";
+
+fn still_works(r: &Resource) -> HumanStep {
+    HumanStep {
+        id: format!("revoke:{}", r.id()),
+        title: format!(
+            "the old access key of bucket `{}` still works. Once every place runs with the new \
+             one, delete the older token named `{}`",
+            r.name,
+            r.token_name()
+        ),
+        url: TOKENS_URL.into(),
+        status: "confirm".into(),
+    }
 }
 
 fn copy(s: &Secret) -> Secret {

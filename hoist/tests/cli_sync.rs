@@ -1344,7 +1344,9 @@ fn import_reads_what_exists_and_writes_it_down_once() {
     assert!(text.starts_with(&before[..before.len() - 4]), "{text}");
     assert!(text.contains("key = \"KEY\" }, \"OTHER\"]"), "{text}");
     assert!(text.contains("type = \"fly-app\"\nname = \"app1\"\norg = \"acme\"\n"));
-    assert!(text.contains("environment = \"prod\"\nsecrets = [\"KEY\"]\n"));
+    assert!(text.contains(
+        "environment = \"prod\"\nsecrets = [{ name = \"KEY\", key = \"KEY__ACME_X_PROD\" }]\n"
+    ));
     w.run(&live, &["import"], &[], 0);
     assert_eq!(file(), text);
 
@@ -1377,4 +1379,140 @@ fn import_starts_a_file_with_an_empty_store_that_rotate_can_fill() {
     assert_eq!(writes(&live).len(), 1);
     let r = w.run(&live, &["plan"], &[], 0);
     assert_eq!(item(&r, "api/DB")["action"], "ok");
+}
+
+#[test]
+fn import_never_gives_two_places_one_value() {
+    // `DB` is at three places and `KEY` is a key of the file: nobody knows if the values differ.
+    let w = World::new(
+        "[[target]]\ntype = \"cloudflare-worker\"\nworker = \"api\"\nsecrets = [\"DB\", { name = \"STRIPE\", key = \"KEY\" }]\n",
+    );
+    let all = r#"{"secrets":[{"name":"DB","digest":"d"},{"name":"KEY","digest":"k"},{"name":"SAME","digest":"s"}]}"#;
+    let app = |n: &str| format!(r#"{{"name":"{n}","organization":{{"slug":"acme"}}}}"#);
+    let (one, two) = (app("app-1"), app("app-2"));
+    let live = api(&[
+        (
+            "GET /apps",
+            200,
+            r#"{"apps":[{"name":"app-1"},{"name":"app-2"}]}"#,
+        ),
+        ("GET /apps/app-1", 200, &one),
+        ("GET /apps/app-2", 200, &two),
+        ("GET /apps/app-1/secrets", 200, all),
+        ("GET /apps/app-2/secrets", 200, all),
+        ("POST /apps/app-2/secrets", 200, r#"{"version":2}"#),
+    ]);
+    let args = ["import", "--write", "--target", "fly"];
+    w.run(&live, &args, &[], 0);
+    let text = fs::read_to_string(w.repo.path().join("sync.toml")).unwrap();
+    for name in ["DB", "KEY", "SAME"] {
+        for at in ["APP_1", "APP_2"] {
+            let want = format!("{{ name = \"{name}\", key = \"{name}__{at}\" }}");
+            assert!(text.contains(&want), "{want} in {text}");
+        }
+    }
+    let r = w.run(&live, &["rotate", "SAME", "--yes"], &[], 3);
+    let why = r["error"]["message"].as_str().unwrap();
+    assert!(why.contains("ee/SAME__APP_1, ee/SAME__APP_2"), "{why}");
+    let bin = tempfile::tempdir().unwrap();
+    let fly = stub(bin.path(), "fly", "exit 0");
+    let env = [("HOIST_FLY", fly.to_str().unwrap())];
+    let args = ["rotate", "SAME__APP_2", "--stdin", "--yes"];
+    w.feed(&live, &args, &env, "s3cr3t-new", 0);
+    let sent = writes(&live);
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].0, "POST /apps/app-2/secrets");
+}
+
+#[test]
+fn rotate_sends_nothing_when_the_store_did_not_keep_the_value() {
+    let store = "[stores.c]\ntype = \"command\"\ncommand = [\"echo\", \"old-{key}\"]\nwrite = [\"true\", \"{key}\"]\n";
+    let with = |body: &str| {
+        let w = World::new(body);
+        let path = w.repo.path().join("sync.toml");
+        let text = fs::read_to_string(&path).unwrap() + store;
+        fs::write(path, text.replace("store = \"ee\"", "store = \"c\"")).unwrap();
+        w
+    };
+    let live = api(&[
+        (W_LIST, 200, W_BOTH),
+        (W_BULK, 200, OK),
+        (TOKENS, 200, ITS_TOKEN),
+        ("GET /user/tokens/permission_groups", 200, GROUPS),
+        (
+            "POST /user/tokens",
+            200,
+            r#"{"success":true,"result":{"id":"tid2","value":"tok-3n-new"}}"#,
+        ),
+        ("DELETE /user/tokens/tid2", 200, OK),
+        ("DELETE /user/tokens/tid", 200, OK),
+    ]);
+    let args = ["rotate", "DB", "--stdin", "--yes"];
+    let r = with(WORKER).feed(&live, &args, &[], "s3cr3t-new", 1);
+    assert!(reason(&r, "c/DB").contains("does not give back"), "{r}");
+    live.assert_only_get();
+    let r = with(KEYED).run(&live, &["rotate", "UP", "--yes"], &[], 1);
+    assert!(
+        reason(&r, "hoist:sync:acc:r2:uploads").contains("was revoked"),
+        "{r}"
+    );
+    let sent: Vec<String> = writes(&live).into_iter().map(|(p, _)| p).collect();
+    assert_eq!(sent, ["POST /user/tokens", "DELETE /user/tokens/tid2"]);
+}
+
+#[test]
+fn rotate_names_an_old_access_key_it_did_not_revoke() {
+    let new = r#"{"success":true,"result":{"id":"tid2","value":"tok-3n-new"}}"#;
+    let listed = r#"{"success":true,"result":[{"name":"UP_ACCESS_KEY_ID"},{"name":"UP_SECRET_ACCESS_KEY"}]}"#;
+    let live = api(&[
+        (W_LIST, 200, listed),
+        (W_BULK, 200, OK),
+        (TOKENS, 200, NO_TOKENS),
+        (TOKENS, 200, ITS_TOKEN),
+        ("GET /user/tokens/permission_groups", 200, GROUPS),
+        ("POST /user/tokens", 200, new),
+    ]);
+    // Made by hand: its token does not have hoist's name.
+    let w = World::new(KEYED);
+    w.ee("UP_ACCESS_KEY_ID=byhand\nUP_SECRET_ACCESS_KEY=s3cr3t-key\n");
+    let r = w.run(&live, &["rotate", "UP", "--yes"], &[], 0);
+    let steps = r["human_steps"].to_string();
+    assert!(steps.contains("hoist leaves it"), "{steps}");
+    assert!(!steps.contains("byhand"));
+    // The next secret fails after the key was replaced: nothing was sent, the old key stays.
+    let w = World::new(&format!(
+        "[stores.c]\ntype = \"command\"\ncommand = [\"true\", \"{{key}}\"]\nwrite = [\"false\", \"{{key}}\"]\n\
+         {KEYED}[[target]]\ntype = \"fly\"\napp = \"app1\"\nsecrets = [{{ name = \"DB\", store = \"c\", generate = \"hex\" }}]\n"
+    ));
+    w.ee("UP_ACCESS_KEY_ID=tid\nUP_SECRET_ACCESS_KEY=s3cr3t-key\n");
+    let live = api(&[
+        (W_LIST, 200, listed),
+        (F_LIST, 200, F_DB),
+        (TOKENS, 200, ITS_TOKEN),
+        ("GET /user/tokens/permission_groups", 200, GROUPS),
+        ("POST /user/tokens", 200, new),
+    ]);
+    let r = w.run(&live, &["rotate", "UP", "DB", "--yes"], &[], 1);
+    assert!(r["human_steps"].to_string().contains("still works"), "{r}");
+    assert_eq!(writes(&live).len(), 1);
+}
+
+#[test]
+fn an_ignored_env_file_that_links_to_a_tracked_one_is_refused() {
+    let w = with_store("type = \"dotenv\"\nfile = \".env\"\n", "DB");
+    let dir = w.repo.path();
+    fs::write(dir.join(".gitignore"), ".env\n").unwrap();
+    fs::write(dir.join("shared.txt"), "DB=s3cr3t-db\n").unwrap();
+    std::os::unix::fs::symlink("shared.txt", dir.join(".env")).unwrap();
+    assert!(refused(&w, &[]).contains("shared.txt is not ignored by git"));
+    let none = api(&[]);
+    w.feed(
+        &none,
+        &["rotate", "DB", "--stdin", "--yes"],
+        &[],
+        "s3cr3t-new",
+        3,
+    );
+    let kept = fs::read_to_string(dir.join("shared.txt")).unwrap();
+    assert_eq!(kept, "DB=s3cr3t-db\n");
 }
