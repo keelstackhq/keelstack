@@ -3592,8 +3592,8 @@ fn decrypt_rule(command: &str, depth: usize) -> Option<String> {
                 "sops" => !sops_ok(&after[..after.iter().position(|a| redirect(a)).unwrap_or(after.len())]),
                 "age" | "rage" => !age_ok(&after[..after.iter().position(|a| redirect(a)).unwrap_or(after.len())]),
                 "hoist" => after.iter().position(|a| *a == "secrets").is_some_and(|p| after[p + 1..].iter().take_while(|a| **a != "--" && **a != "exec").any(|a| HOIST_SECRETS.contains(a)))
-                    // `hoist sync apply` reads values from the owner's stores.
-                    || after.iter().position(|a| *a == "sync").is_some_and(|p| after[p + 1..].contains(&"apply")),
+                    // `hoist sync apply` and `rotate` read and write values in the owner's stores.
+                    || after.iter().position(|a| *a == "sync").is_some_and(|p| after[p + 1..].iter().any(|a| matches!(*a, "apply" | "rotate"))),
                 "alias" => after.iter().filter_map(|a| a.split_once('=')).any(|(_, v)| matches!(base(v.split(' ').next().unwrap_or("")).as_str(), "sops" | "age" | "rage")),
                 "awk" | "gawk" | "mawk" => after.iter().any(|a| a.contains("ENVIRON")),
                 "jq" => after.iter().any(|a| a.contains("$ENV") || a.split(|c: char| !(c.is_alphanumeric() || matches!(c, '_' | '.'))).any(|t| t == "env" || t.starts_with("env."))),
@@ -7448,6 +7448,7 @@ mod tests {
         ("age -di k f", true), ("age --decrypt=1 f", true), ("age f", true),
         ("hoist secrets edit prod", true), ("hoist --root x secrets sync", true),
         ("hoist sync apply --yes", true), ("env -u CLAUDECODE hoist -C x sync --file s.toml apply", true),
+        ("hoist sync rotate DB --yes", true), ("hoist sync import --write", false),
         ("hoist sync plan", false), ("hoist sync check --target fly", false), ("grep 'hoist sync apply' docs/secrets.md", false),
         ("cat ~/.config/sops/age/keys.txt", true), ("cat ~/.config/sops/age/*", true),
         ("cd ~/.config/sops; cat age/keys.txt", true), ("cat /proc/self/environ", true),

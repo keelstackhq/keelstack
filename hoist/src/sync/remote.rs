@@ -28,7 +28,9 @@ pub type Listing = BTreeMap<String, Live>;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Found {
     Listed(Listing),
-    /// The place does not exist, or must not hold a secret: the reason, with the fix.
+    /// The place does not exist: the reason, with the fix.
+    Absent(String),
+    /// It must not hold a secret: the reason, with the fix.
     Blocked(String),
     /// No access or no answer.
     Unknown(String),
@@ -48,10 +50,20 @@ pub struct Failure {
 pub type Done = Vec<Result<(), Failure>>;
 
 pub fn client(place: &Place, verbose: bool) -> Result<Http, HoistError> {
-    let (service, token) = match place {
-        Place::Github { .. } => (Service::Github, github_token()?),
-        Place::Worker { .. } | Place::Pages { .. } => (Service::Cloudflare, cloudflare_token()?),
-        Place::Fly { .. } => (Service::Fly, fly_token()?),
+    let service = match place {
+        Place::Github { .. } => Service::Github,
+        Place::Worker { .. } | Place::Pages { .. } => Service::Cloudflare,
+        Place::Fly { .. } => Service::Fly,
+    };
+    service_client(service, verbose)
+}
+
+/// A client of one of the three providers, with the token of the environment.
+pub fn service_client(service: Service, verbose: bool) -> Result<Http, HoistError> {
+    let token = match service {
+        Service::Github => github_token()?,
+        Service::Cloudflare => cloudflare_token()?,
+        _ => fly_token()?,
     };
     Ok(Http::new(service, token).verbose(verbose))
 }
@@ -133,7 +145,9 @@ pub fn read(http: &Http, place: &Place) -> Found {
                 Ok(Fetched::Ok(v)) => found(listed(v.get("result"), None)),
                 other => failed(
                     other,
-                    format!("there is no Worker `{name}` in this account; deploy it first"),
+                    format!(
+                        "there is no Worker `{name}` in this account yet; deploy it, then run `hoist sync apply` again"
+                    ),
                 ),
             }
         }
@@ -163,7 +177,7 @@ pub fn read(http: &Http, place: &Place) -> Found {
             other => failed(
                 other,
                 format!(
-                    "there is no Pages project `{project}` in this account; `hoist apply` makes it"
+                    "there is no Pages project `{project}` in this account; add a [[resource]] of type `cloudflare-pages-project`"
                 ),
             ),
         },
@@ -176,7 +190,7 @@ pub fn read(http: &Http, place: &Place) -> Found {
             other => failed(
                 other,
                 format!(
-                    "there is no Fly app `{app}` this token can see; create it first (`fly apps create`)"
+                    "there is no Fly app `{app}` this token can see; add a [[resource]] of type `fly-app`"
                 ),
             ),
         },
@@ -185,7 +199,7 @@ pub fn read(http: &Http, place: &Place) -> Found {
 
 fn failed(got: Result<Fetched, HttpError>, absent: String) -> Found {
     match got {
-        Ok(Fetched::NotFound) => Found::Blocked(absent),
+        Ok(Fetched::NotFound) => Found::Absent(absent),
         Ok(Fetched::Forbidden(why)) => Found::Unknown(format!("cannot be read: {why}")),
         Ok(Fetched::Ok(_)) => Found::Unknown("unexpected answer".into()),
         Err(e) => Found::Unknown(format!("cannot be read: {e}")),

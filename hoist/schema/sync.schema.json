@@ -5,12 +5,14 @@
   "description": "Which secrets belong where and which store holds their values (hoist spec §19). Names only, never a value.",
   "type": "object",
   "additionalProperties": false,
-  "required": ["version", "target"],
+  "required": ["version"],
+  "anyOf": [{ "required": ["target"] }, { "required": ["resource"] }],
   "properties": {
     "version": { "const": 1 },
     "store": { "type": "string", "description": "The store of every secret that names none." },
     "stores": { "type": "object", "additionalProperties": { "$ref": "#/$defs/store" } },
-    "target": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/target" } }
+    "resource": { "type": "array", "items": { "$ref": "#/$defs/resource" } },
+    "target": { "type": "array", "items": { "$ref": "#/$defs/target" } }
   },
   "$defs": {
     "store": {
@@ -36,10 +38,33 @@
           "required": ["type", "command"],
           "properties": {
             "type": { "const": "command" },
-            "command": { "type": "array", "minItems": 2, "items": { "type": "string" }, "description": "Program and arguments, no shell; {key} in an argument is the secret's key." }
+            "command": { "type": "array", "minItems": 2, "items": { "type": "string" }, "description": "Program and arguments, no shell; {key} in an argument is the secret's key." },
+            "write": { "type": "array", "minItems": 2, "items": { "type": "string" }, "description": "Keeps a new value, read from stdin; {key} as in command. Needed for generate and credentials." }
           }
         }
       ]
+    },
+    "resource": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["type"],
+      "properties": {
+        "type": { "enum": ["cloudflare-r2", "cloudflare-kv", "cloudflare-d1", "cloudflare-queue", "cloudflare-pages-project", "fly-app", "wrangler"] },
+        "name": { "type": "string", "description": "Every type but wrangler: the name at the provider." },
+        "account": { "type": "string", "description": "cloudflare-*, wrangler: account id; default: CLOUDFLARE_ACCOUNT_ID." },
+        "location": { "enum": ["wnam", "enam", "weur", "eeur", "apac", "oc"], "description": "cloudflare-r2, cloudflare-d1: where to create it; a hint, used once." },
+        "retention_days": { "type": "integer", "minimum": 1, "maximum": 3650, "description": "cloudflare-r2: objects under `prefix` are deleted after this many days." },
+        "prefix": { "type": "string", "description": "cloudflare-r2: the object prefix of retention_days; default: every object." },
+        "cors_origins": { "type": "array", "minItems": 1, "items": { "type": "string" }, "description": "cloudflare-r2: origins a browser may use the bucket from." },
+        "cors_methods": { "type": "array", "minItems": 1, "items": { "enum": ["GET", "PUT", "POST", "DELETE", "HEAD"] } },
+        "cors_headers": { "type": "array", "items": { "type": "string" } },
+        "cors_max_age": { "type": "integer", "minimum": 1, "maximum": 86400 },
+        "credentials": { "type": "string", "description": "cloudflare-r2: make an S3 access key for this bucket and keep it in the store as <credentials>_ACCESS_KEY_ID, _SECRET_ACCESS_KEY, _BUCKET and _ENDPOINT." },
+        "store": { "type": "string", "description": "cloudflare-r2: the store of `credentials`; default: the file's." },
+        "branch": { "type": "string", "description": "cloudflare-pages-project: the production branch; default when created: main." },
+        "org": { "type": "string", "description": "fly-app: the Fly organization slug." },
+        "file": { "type": "string", "description": "wrangler: path relative to sync.toml (.jsonc, .json or .toml); default: wrangler.jsonc." }
+      }
     },
     "target": {
       "type": "object",
@@ -65,7 +90,10 @@
                 "type": "object",
                 "additionalProperties": false,
                 "required": ["name"],
-                "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "store": { "type": "string" } }
+                "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "store": { "type": "string" },
+                  "generate": { "enum": ["hex", "base64", "base64url"], "description": "When the store has no value: make a random one and keep it there." },
+                  "bytes": { "type": "integer", "minimum": 16, "maximum": 512, "default": 32, "description": "generate: the number of random bytes." }
+                }
               }
             ]
           }

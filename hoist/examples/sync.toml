@@ -1,5 +1,5 @@
-# Secrets from your store to GitHub, Cloudflare and Fly.io: `hoist sync plan`, then
-# `hoist sync apply`. Names only: a value never goes into this file.
+# What must exist at Cloudflare and Fly.io, and the secrets from your store to GitHub, Cloudflare and
+# Fly.io: `hoist sync plan`, then `hoist sync apply`. Names only: a value never goes into this file.
 version = 1
 store = "ee" # the store of every secret that names none
 
@@ -22,10 +22,50 @@ type = "env"
 type = "sops"
 file = "../secrets/prod/my-app.sops.yaml"
 
-# Any tool that prints one value; {key} is the secret's key
+# Any tool that prints one value; {key} is the secret's key. `write` keeps a new value, which it
+# reads from stdin (needed only for `generate` and `credentials`)
 [stores.op]
 type = "command"
 command = ["op", "read", "--no-newline", "op://prod/{key}"]
+write = ["my-op-write", "{key}"]
+
+# The R2 buckets, D1 databases and queues your Worker binds
+[[resource]]
+type = "wrangler"
+file = "wrangler.jsonc"
+
+# A bucket with a browser rule, old uploads deleted, and an access key for the Fly app below: hoist
+# keeps UPLOADS_ACCESS_KEY_ID, UPLOADS_SECRET_ACCESS_KEY, UPLOADS_BUCKET and UPLOADS_ENDPOINT in the store
+[[resource]]
+type = "cloudflare-r2"
+name = "my-app-uploads"
+location = "weur"
+retention_days = 90
+prefix = "tmp/"
+cors_origins = ["https://app.example.com"]
+credentials = "UPLOADS"
+
+[[resource]]
+type = "cloudflare-kv"
+name = "my-app-cache"
+
+[[resource]]
+type = "cloudflare-d1"
+name = "my-app-db"
+
+[[resource]]
+type = "cloudflare-queue"
+name = "my-app-jobs"
+
+[[resource]]
+type = "cloudflare-pages-project"
+name = "my-app-site"
+branch = "main"
+
+[[resource]]
+type = "fly-app"
+name = "my-app-api"
+org = "personal"
 
 # Repository secrets of the repo behind `origin`
 [[target]]
@@ -50,10 +90,17 @@ type = "cloudflare-pages"
 project = "my-app-site"
 environment = "production" # or "preview"
 store = "local"
-secrets = ["SESSION_SECRET"]
+# Not in the store yet: hoist makes 32 random bytes and keeps them there
+secrets = [{ name = "SESSION_SECRET", generate = "hex" }]
 
 # deploy = false: only store the values, the app's next deploy takes them
 [[target]]
 type = "fly"
 app = "my-app-api"
-secrets = ["DATABASE_URL", { name = "STRIPE_SECRET", key = "STRIPE_KEY" }]
+secrets = [
+  "DATABASE_URL",
+  { name = "STRIPE_SECRET", key = "STRIPE_KEY" },
+  "UPLOADS_ACCESS_KEY_ID",
+  "UPLOADS_SECRET_ACCESS_KEY",
+  { name = "ENCRYPTION_KEY", generate = "base64", bytes = 32 },
+]

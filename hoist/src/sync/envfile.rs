@@ -4,6 +4,7 @@
 
 use crate::auth::Secret;
 use std::collections::BTreeMap;
+use std::ops::Range;
 use zeroize::Zeroizing;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -16,24 +17,127 @@ struct Parser<'t> {
     text: &'t str,
     at: usize,
     dialect: Dialect,
+    /// Where each value stands in `text`, with its quotes.
+    spans: Vec<(String, Range<usize>)>,
 }
 
 type Failed = (usize, &'static str);
 
 /// Every variable of `text`; the last assignment of a name wins, as in a shell.
 pub fn parse(text: &str, dialect: Dialect) -> Result<BTreeMap<String, Secret>, String> {
+    scan(text, dialect).map(|(values, _)| values)
+}
+
+type Scanned = (BTreeMap<String, Secret>, Vec<(String, Range<usize>)>);
+
+fn scan(text: &str, dialect: Dialect) -> Result<Scanned, String> {
     let mut p = Parser {
-        text: text.strip_prefix('\u{feff}').unwrap_or(text),
+        text: text.strip_prefix(BOM).unwrap_or(text),
         at: 0,
         dialect,
+        spans: Vec::new(),
     };
     let mut out = BTreeMap::new();
     while p.at < p.text.len() {
         p.line(&mut out)
             .map_err(|(at, why)| format!("line {}: {why}", line_of(p.text, at)))?;
     }
+    Ok((out, p.spans))
+}
+
+/// `text` with new values: each in place of the old one, or on a line of its own at the end.
+/// Everything else stays as it is.
+pub fn set(
+    text: &str,
+    dialect: Dialect,
+    pairs: &[(String, Secret)],
+) -> Result<Zeroizing<String>, String> {
+    let (_, spans) = scan(text, dialect)?;
+    let body = text.strip_prefix(BOM).unwrap_or(text);
+    let quoted: Vec<(&str, Zeroizing<String>)> = pairs
+        .iter()
+        .map(|(k, v)| Ok((k.as_str(), quote(k, v.expose(), dialect)?)))
+        .collect::<Result<_, String>>()?;
+    let new = |name: &str| quoted.iter().find(|(k, _)| *k == name).map(|(_, q)| q);
+    // Room for all of it: a value may stand on several lines.
+    let more: usize = spans
+        .iter()
+        .filter_map(|(n, _)| new(n))
+        .chain(quoted.iter().map(|(_, q)| q))
+        .map(|q| q.len())
+        .sum();
+    let names: usize = quoted.iter().map(|(k, _)| k.len() + 16).sum();
+    let mut out = Zeroizing::new(String::with_capacity(text.len() + more + names));
+    out.push_str(&text[..text.len() - body.len()]);
+    let mut at = 0;
+    for (name, span) in &spans {
+        if let Some(q) = new(name) {
+            out.push_str(&body[at..span.start]);
+            out.push_str(q);
+            at = span.end;
+        }
+    }
+    out.push_str(&body[at..]);
+    for (key, q) in &quoted {
+        if spans.iter().any(|(n, _)| n == key) {
+            continue;
+        }
+        if !out.is_empty() && !out.ends_with('\n') {
+            out.push('\n');
+        }
+        if dialect == Dialect::Shell {
+            out.push_str("export ");
+        }
+        for part in [key, "=", q, "\n"] {
+            out.push_str(part);
+        }
+    }
+    // Nobody can look at the file through hoist, so hoist checks its own work.
+    let after = parse(&out, dialect)?;
+    match pairs
+        .iter()
+        .all(|(k, v)| after.get(k).is_some_and(|a| a.expose() == v.expose()))
+    {
+        true => Ok(out),
+        false => Err("the new value does not fit into this file".into()),
+    }
+}
+
+/// A value as one word of the file; it holds in a shell or in a `.env` file whatever is in it.
+fn quote(key: &str, v: &str, dialect: Dialect) -> Result<Zeroizing<String>, String> {
+    if v.contains('\0') {
+        return Err(format!("the new value of `{key}` has a NUL character"));
+    }
+    let mut out = Zeroizing::new(String::with_capacity(v.len() * 4 + 2));
+    if dialect == Dialect::Shell || !v.contains(['\'', '\n', '\r']) {
+        out.push('\'');
+        for c in v.chars() {
+            match c {
+                '\'' => out.push_str("'\\''"),
+                c => out.push(c),
+            }
+        }
+        out.push('\'');
+        return Ok(out);
+    }
+    out.push('"');
+    for c in v.chars() {
+        match c {
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+    }
+    out.push('"');
     Ok(out)
 }
+
+/// A mark some editors put at the start of a file.
+const BOM: char = '\u{feff}';
 
 fn line_of(text: &str, at: usize) -> usize {
     crate::secrets::line_at(text, at)
@@ -131,10 +235,17 @@ impl Parser<'_> {
                 }
                 return Err((start, NOT_ASSIGNMENT));
             };
+            let from = self.at;
             let value = match self.dialect {
                 Dialect::Shell => self.shell_value()?,
                 Dialect::Dotenv => self.dotenv_value()?,
             };
+            // An unquoted `.env` value was read up to its comment: the blanks before it stay.
+            let end = match self.dialect {
+                Dialect::Shell => self.at,
+                Dialect::Dotenv => from + self.text[from..self.at].trim_end().len(),
+            };
+            self.spans.push((name.clone(), from..end));
             out.insert(name, Secret::from(value.as_str()));
             if self.line_done(false)? {
                 return Ok(());
@@ -301,6 +412,33 @@ mod tests {
         let all = got(text, dialect);
         assert_eq!(all.len(), 1, "{text:?}");
         all[0].1.clone()
+    }
+
+    #[test]
+    fn new_values_replace_the_old_ones_and_leave_the_rest_alone() {
+        let odd = "it's \"a\" $x \\ `b`\nline 2 # no";
+        for (text, dialect, want) in [
+            (
+                "# top\nexport A='old' # why\nB=2\nA=older",
+                Dialect::Shell,
+                "# top\nexport A='new' # why\nB=2\nA='new'\nexport C='c'\n",
+            ),
+            (
+                "\u{feff}A = old # why\r\nB=2\n",
+                Dialect::Dotenv,
+                "\u{feff}A ='new' # why\r\nB=2\nC='c'\n",
+            ),
+            ("", Dialect::Dotenv, "A='new'\nC='c'\n"),
+        ] {
+            let pair = |k: &str, v: &str| (k.to_string(), Secret::from(v));
+            let out = set(text, dialect, &[pair("A", "new"), pair("C", "c")]).unwrap();
+            assert_eq!(out.as_str(), want);
+            let out = set(&out, dialect, &[pair("A", odd)]).unwrap();
+            let all = parse(&out, dialect).unwrap();
+            assert_eq!(all["A"].expose(), odd);
+            assert_eq!(all["C"].expose(), "c");
+            assert!(set(text, dialect, &[pair("A", "a\0b")]).is_err());
+        }
     }
 
     /// `(line, value)`; the shell cases are compared with a real `sh` below.

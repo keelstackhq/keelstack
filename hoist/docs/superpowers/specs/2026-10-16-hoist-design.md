@@ -26,9 +26,10 @@ Success:
 
 ### Non-goals (v1)
 
-- A general infrastructure tool. Breadth (databases, DNS zones, other clouds) stays with
-  Terraform/OpenTofu. hoist covers GitHub, Cloudflare (Pages, Workers, custom domains, API tokens),
-  npm, crates.io and GitHub Releases, nothing else. No provider plugin system.
+- A provider for everything. hoist covers GitHub, Cloudflare (Pages, Workers, custom domains, API
+  tokens, and the resources of §19.7), Fly.io apps, npm, crates.io and GitHub Releases, nothing else.
+  Breadth (other clouds, managed databases) stays with Terraform/OpenTofu. No provider plugin system.
+  (Amended 2026-12-27: the owner wants the infrastructure a project needs created by the same tool.)
 - Managing files in the repo. Workflows and configs are rendered by hull and kept current by
   splice; hoist only reads them (and the release PR edits versions, changelogs and lockfiles).
 - A hosted service or bot server. Everything runs as a CLI, locally or in GitHub Actions.
@@ -2312,10 +2313,11 @@ wave, a duplicate name, or an unknown placeholder exit 3 naming the file and key
 - Secrets: never in `cells.toml`, never printed. Subprocesses inherit the caller's environment
   (locally through `sops exec-env`, D-032); no GitHub environment secrets are used.
 
-## 19. Secrets sync (`sync.toml`, `hoist sync`)
+## 19. Resources and secrets sync (`sync.toml`, `hoist sync`)
 
-One file says which secrets belong where and which store holds their values. `plan` shows the
-difference, `apply` writes it. It is for app secrets at GitHub, Cloudflare and Fly.io; the stack's own
+One file says which resources must exist, which secrets belong where and which store holds their
+values. `plan` shows the difference, `apply` makes it so, `rotate` replaces a value everywhere and
+`import` writes down what already exists. It is for app secrets at GitHub, Cloudflare and Fly.io; the stack's own
 credentials keep their commands (§8, §17.8), and secrets repos stay as they are (§15): a sops file can
 be a store.
 
@@ -2325,21 +2327,30 @@ be a store.
 hoist sync plan  [--file PATH] [--target ID]...
 hoist sync check [--file PATH] [--target ID]...
 hoist sync apply [--file PATH] [--target ID]... [--yes] [--prune]
+hoist sync rotate NAME... [--file PATH] [--yes] [--stdin]            # §19.8
+hoist sync import [--file PATH] [--target ID]... [--fly-org SLUG]... [--write]   # §19.9
 ```
 
-- `plan` and `check` send GET requests only. `plan` exits 0; `check` exits 1 on `create`, `update` or
+- `plan`, `check` and `import` send GET requests only. `plan` exits 0; `check` exits 1 on `create`, `update` or
   `drift` (an `unknown` alone never fails, as in §3).
 - `apply` lists the changes and asks (`--yes` without a terminal), writes, reads back and reports like
   `check`. A "no" exits 1.
-- `apply` writes nothing at all, exit 1, when a value is missing in its store, a place does not
-  exist or may not hold secrets, or a place cannot be read. `--target` picks the ones that work.
+- `apply` writes nothing at all, exit 1, when a value it must send is missing in its store, a place
+  does not exist or may not hold secrets, or a place or resource cannot be read. `--target` picks the
+  ones that work. A Worker that is not deployed yet is `pending` (exit 2) and does not stop the rest;
+  a Fly app or Pages project that a picked `[[resource]]` makes counts as there.
+- Order: resources, access keys, generated values, then secrets. A failure in the first three stops
+  before any secret is sent. Only what was in the confirmed plan is written.
 - `--target` takes an id (`fly/my-app`, `github/o/r:prod`) or a type (`github`, `cloudflare`,
-  `cloudflare-worker`, `cloudflare-pages`, `fly`).
+  `cloudflare-worker`, `cloudflare-pages`, `fly`, or a resource type of §19.7).
 - Items: `github/secret`, `github/environment-secret`, `cloudflare/worker-secret`,
   `cloudflare/pages-secret`, `fly/secret` with key `<place>/<NAME>`; `<area>/sync-target` for a
-  place as a whole; `sync/target` for one that left the file.
-- **Agent sessions** (`CLAUDECODE`, `CLAUDE_CODE_REMOTE`): `apply` is refused (exit 2, a human step).
-  `plan` and `check` read no store: they compare names, and a secret that exists is `unknown`.
+  place as a whole; `sync/target` for one that left the file; `sync/new-secret` for a value hoist
+  makes; resources: `cloudflare/r2_bucket`, `r2_cors`, `r2_lifecycle`, `r2_token`, `kv_namespace`,
+  `d1_database`, `queue`, `pages_project` and `fly/app`.
+- **Agent sessions** (`CLAUDECODE`, `CLAUDE_CODE_REMOTE`): `apply` and `rotate` are
+  refused (exit 2, a human step).
+  `plan` and `check` read no store: they compare names, and a secret that exists is `unknown`. `import` reads names only, so it works.
 
 ### 19.2 `sync.toml`
 
@@ -2347,9 +2358,14 @@ JSON Schema `hoist/schema/sync.schema.json`, example `hoist/examples/sync.toml`.
 error. It holds names only. An error gives the position of a wrong name and never quotes it, and a name
 or key that starts like a known credential (`ghp_`, `sk-`, …) is refused.
 
-- `version = 1`; `store`: the default store; `[stores.<name>]`: §19.3; `[[target]]`: §19.5.
+- `version = 1`; `store`: the default store; `[stores.<name>]`: §19.3; `[[target]]`: §19.5;
+  `[[resource]]`: §19.7.
 - `secrets` lists names, or `{ name, key, store }` when the store's key or the store differs. The
   store is the secret's, else the target's, else the file's.
+- `{ name, generate = "hex" | "base64" | "base64url", bytes = 32 }` (16 to 512): when the store has no
+  value, `apply` makes a random one, keeps it in the store and then sends it. It never does so when a
+  place already has the secret (data may be encrypted with that value; `rotate` replaces it), or when
+  a place left out with `--target` uses the same key.
 - A place is declared once. With `[github] secret_scope = "environment"` in `hoist.toml`, the own
   repo as a target needs an `environment` (§8.6).
 
@@ -2365,12 +2381,16 @@ Each store is read once per run. An empty value counts as missing.
 | `env` | hoist's environment | Never hoist's own credentials (`GITHUB_TOKEN`, `FLY_API_TOKEN`, …) |
 | `command` | the stdout of `command` | One run per key, `{key}` replaced, no shell, 60 s, 1 MiB, one trailing newline removed |
 
+- New values (`generate`, `credentials`, `rotate`) go into the store first. `ee` and `dotenv`: in place
+  of the old one, else on a new line; the rest of the file stays, a new file is mode 0600. `sops`:
+  `sops set` with the value on stdin (sops 3.13.3). `command`: the store's `write = [...]`, which
+  reads the value on stdin. `env` cannot keep one.
 - hoist parses env files and never runs them. An `ee` file is shell: quotes, escapes, `export`, `set -a`
   and values over several lines read as in `sh`; a value that needs a shell (`$X`, `$(…)`, a backtick,
   `~`) or a line that is no assignment is an error with its line number. In a `.env` file `$` is an
   ordinary character and `\n` in double quotes is a newline.
 - `sops` and `command` run without hoist's own credentials in their environment, in their own process
-  group and without stdin: unlock the tool first. Their messages are not shown. Unix only.
+  group and without stdin (but for a new value): unlock the tool first. Their messages are not shown. Unix only.
 - `sync.toml` can name a program: read it before you run `hoist sync` in a repo you do not trust.
 
 ### 19.4 State
@@ -2383,6 +2403,7 @@ provider's marker and the time. Never a value.
 | Found | Action |
 | --- | --- |
 | Not at the provider | `create` |
+| There, not in the state, no value in the store | `unknown`: left as it is until the store has a value |
 | There, not in the state | `update`: this computer never pushed it |
 | The value's hash differs | `update`: the store changed |
 | The marker differs (GitHub `updated_at`, Fly digest) | `update`: changed outside hoist |
@@ -2424,3 +2445,60 @@ provider's marker and the time. Never a value.
 
 `hoist secrets exec --env E --keys A,B -- hoist sync apply --yes` with an `env` store: `exec` keeps the
 guards of §15.7.2. The provider tokens must be in that job too.
+
+### 19.7 Resources
+
+`[[resource]]` names what must exist. A resource is found by its name, so there is no state to lose and
+nothing to import first. hoist creates what is missing and corrects the fields marked *kept*. **It never
+deletes a resource**, also not with `--prune`.
+
+| `type` | Fields | Notes |
+| --- | --- | --- |
+| `cloudflare-r2` | `name`, `location`; kept: `retention_days`, `prefix`, `cors_*` (§6.2); `credentials`, `store` | |
+| `cloudflare-kv` | `name` (the title) | |
+| `cloudflare-d1` | `name`, `location` | |
+| `cloudflare-queue` | `name` | |
+| `cloudflare-pages-project` | `name`; kept: `branch` (`main` when created without it) | |
+| `fly-app` | `name`, `org` | |
+| `wrangler` | `file` (default `wrangler.jsonc`) | The R2 buckets, D1 databases and queues it binds, in every `env` |
+
+- `account` defaults to `CLOUDFLARE_ACCOUNT_ID`. `location` is a hint, used once at creation.
+- `plan` shows the id of a KV namespace, D1 database and queue, for the wrangler config. A KV binding
+  has only an id there, so its namespace needs a `[[resource]]` of its own. A binding with a
+  jurisdiction is skipped with a warning.
+- `credentials = "UP"` makes an S3 access key for this bucket only (API token
+  `hoist:sync:<account>:r2:<bucket>`) and keeps `UP_BUCKET`, `UP_ENDPOINT`, `UP_ACCESS_KEY_ID` and
+  `UP_SECRET_ACCESS_KEY` in the store. A key the store did not take is revoked.
+- A bucket's rules and access key are declared in `hoist.toml` (`[cloudflare.r2]`) or here, not in both.
+- The token needs edit rights for each type, and for `credentials` also "API Tokens edit".
+- Not covered: R2, KV and D1 jurisdictions, Vectorize, Hyperdrive, Fly volumes and databases. DNS,
+  custom domains, Fly certificates and GitHub environments stay with `hoist apply` and `hoist org`.
+
+### 19.8 `rotate`
+
+`hoist sync rotate NAME` gives a secret a new value in its store and in every place of `sync.toml` that
+uses it, and writes nothing else. NAME is the secret's name, `store/key` when a name stands for several
+values, or a bucket's `credentials` prefix. Without NAME it lists what there is.
+
+- The new value: a random one for `generate`, a new access key for `credentials`, else a hidden prompt
+  (`--stdin` with `--yes` in a script). It is never taken from the environment, where a shell that
+  sourced the store has the old one, and never from the command line. The same value again is refused.
+- Every place is read first; one that cannot be read or written to stops it before any change.
+- The store gets the value first. When a place then fails, `hoist sync apply` finishes the job.
+- The old access key is revoked once every place has the new one. When a place takes new values only
+  with its next deploy (Pages, `deploy = false`) or failed, the old key stays and a human step names it.
+- For any other secret the old value works until you revoke it at its provider.
+
+### 19.9 `import`
+
+`hoist sync import` lists what exists and is not in `sync.toml`, as entries to add; `--write` adds them
+(comments stay). It exits 1 when there is something to add.
+
+- It looks at the repo behind `origin` and its environments; every Cloudflare account of
+  `CLOUDFLARE_ACCOUNT_ID` and `sync.toml`; the Fly.io organizations of `--fly-org`, else of `sync.toml`,
+  else `personal`. `--target` narrows it. What cannot be read is `unknown` and the rest goes on.
+- Left out: plain-text variables, the credentials `hoist apply` puts at GitHub, repository secrets when
+  `hoist.toml` does not allow them, and names `sync.toml` cannot hold.
+- No provider shows a value, so an imported secret is `unknown` and left alone until its store has a
+  value or `rotate` sets a new one.
+- Without a `sync.toml`, `--write` starts one with an `ee` store named after the folder.

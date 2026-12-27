@@ -148,15 +148,19 @@ impl R2Run<'_> {
 
     pub fn execute(&self, cf: &Http, d: &Desired, change: &R2Change) -> Result<(), HoistError> {
         match change {
-            R2Change::Bucket { bucket } => r2::create_bucket(cf, d, bucket),
-            R2Change::Lifecycle { bucket, rule } => r2::write_lifecycle(cf, d, bucket, rule),
-            R2Change::Cors { bucket, rule } => r2::write_cors(cf, d, bucket, rule),
+            R2Change::Bucket { bucket } => {
+                Ok(r2::create_bucket(cf, r2::account(d)?, bucket, None)?)
+            }
+            R2Change::Lifecycle { bucket, rule } => {
+                r2::write_lifecycle(cf, r2::account(d)?, bucket, rule)
+            }
+            R2Change::Cors { bucket, rule } => r2::write_cors(cf, r2::account(d)?, bucket, rule),
             R2Change::Token { name, bucket } => {
                 if self.sink.is_none() {
                     return Err(HoistError::Usage("R2 token was not prepared".into()));
                 }
-                let (id, value) = r2::mint_token(cf, d, name, bucket, &self.groups)?;
-                let creds = r2::credentials(d, bucket, &id, &value)?;
+                let (id, value) = r2::mint_token(cf, r2::account(d)?, name, bucket, &self.groups)?;
+                let creds = r2::credentials(r2::account(d)?, bucket, &id, &value);
                 drop(value);
                 match self.deliver(d, &creds) {
                     Ok(()) => Ok(()),

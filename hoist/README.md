@@ -5,7 +5,7 @@ Provision and verify a repo's GitHub and Cloudflare setup from what the repo alr
 static Rust binary. Part of the keelstackhq family (hull, splice, hoard, hoist, berth, bosun).
 
 Status: M3 (releasing) done. `apply`, `secrets set|rotate`, `release prepare` and `release
-publish`, `sync apply` write (after a preflight); every other command, including `import`, `release plan` and
+publish`, `sync apply|rotate` write (after a preflight); every other command, including `import`, `release plan` and
 `release publish --dry-run`, `release publish --only ... --dry-run` and `release check`, only sends GET requests.
 Design: `docs/superpowers/specs/2026-10-16-hoist-design.md`.
 
@@ -38,8 +38,10 @@ hoist secrets repo init OWNER/NAME [--require-check C] [--dry-run]  # a private 
 hoist secrets revoke NAME [--delete-secret]  # secrets repo: remove a recipient, new data keys, list the values to rotate
 hoist secrets rotate-key NAME [--public AGE1]  # secrets repo: routine rotation of a consumer key, new data keys
 hoist secrets sync [--rotate]  # secrets repo: .sops.yaml from access.toml, re-key changed files; --rotate: new data keys, then exit 2 until you rotate the values
-hoist sync plan|check [--target ID]  # sync.toml: which secrets differ at GitHub, Cloudflare and Fly.io; GET only (spec §19)
-hoist sync apply [--target ID] [--yes] [--prune]  # write them from your store (ee, .env, sops, env, any command)
+hoist sync plan|check [--target ID]  # sync.toml: which resources and secrets differ at GitHub, Cloudflare and Fly.io; GET only (spec §19)
+hoist sync apply [--target ID] [--yes] [--prune]  # create what is missing, write the secrets from your store (ee, .env, sops, env, any command)
+hoist sync rotate NAME  # a new value in the store and everywhere it is used
+hoist sync import [--write]  # list what already exists; --write adds it to sync.toml
 hoist import [--write] [--area ...]  # hoist.toml overrides that match the live state; --write writes them
 hoist init [--sha SHA] [--force] [--dry-run]  # write release.yml (thin call of the release action) and, if the repo has no `ci-ok` job, ci.yml; never commits
 hoist changeset add my-crate:minor -m "what changed"  # write .changeset/<branch>.md (or --empty); no HTTP
@@ -321,10 +323,17 @@ written through). Exit codes: 0 ok, 1 drift (or stale `SYSTEM.md`, failed rotati
 rotation due or human steps, 3 usage or config error. Format: spec section 17; schema:
 `schema/system.schema.json`.
 
-## Secrets sync (`hoist sync`)
+## Resources and secrets sync (`hoist sync`)
 
-`sync.toml` says which secrets belong where; the values stay in a store you choose. `hoist sync plan`
-shows what differs, `hoist sync apply` writes it after a question.
+`sync.toml` says what must exist at Cloudflare and Fly.io and which secrets belong where; the values
+stay in a store you choose.
+
+| You want to | Command |
+| --- | --- |
+| Start from what already exists | `hoist sync import --write` |
+| See what differs | `hoist sync plan` |
+| Create what is missing and write the secrets | `hoist sync apply` (asks first) |
+| Replace a secret everywhere | `hoist sync rotate STRIPE_KEY` |
 
 ```toml
 version = 1
@@ -333,6 +342,11 @@ store = "ee"
 [stores.ee]               # ~/.config/envvars/my-app-prod, the file you pick with `ee`
 type = "ee"
 file = "my-app-prod"
+
+[[resource]]
+type = "cloudflare-r2"    # also -kv, -d1, -queue, -pages-project, fly-app, or all in a wrangler config
+name = "my-app-uploads"
+credentials = "UPLOADS"   # make an access key, keep it in the store as UPLOADS_ACCESS_KEY_ID and so on
 
 [[target]]
 type = "github"           # the repo behind origin; `environment = "prod"` for one environment
@@ -346,18 +360,27 @@ secrets = ["DATABASE_URL", "STRIPE_KEY"]
 [[target]]
 type = "fly"
 app = "my-app"
-secrets = ["DATABASE_URL", { name = "STRIPE_SECRET", key = "STRIPE_KEY" }]
+secrets = [
+  "DATABASE_URL",
+  "UPLOADS_SECRET_ACCESS_KEY",
+  { name = "STRIPE_SECRET", key = "STRIPE_KEY" },
+  { name = "SESSION_KEY", generate = "hex" }, # made by hoist when the store has none
+]
 ```
 
 - Stores: `ee`, `dotenv`, `sops`, `env` and `command` (any tool that prints a value, such as
   `["op", "read", "op://prod/{key}"]`). A secret or a target can name another store.
 - Providers never give a secret back. hoist keeps a keyed hash of what it pushed in
   `~/.local/state/hoist/sync/`, so it writes only what changed. Without that file it writes all again.
-- `apply` replaces a value that is already at the provider. Read the plan first.
+- `apply` replaces a value that is already at the provider when the store has one. Read the plan first.
+- hoist creates and corrects resources. It never deletes one.
+- `rotate` makes the new value itself (`generate`, `credentials`) or asks for it, puts it in the store,
+  then sends it to every place. It revokes an old R2 access key when nothing uses it any more. If a
+  place fails, `hoist sync apply` finishes the job.
 - A Fly target restarts the app's machines once (`deploy = false`: it does not). Pages takes the values
   with its next deployment.
 - `--prune` deletes secrets hoist pushed that are no longer in the file, and no others.
-- In an agent session `apply` is refused and `plan` compares names only.
+- In an agent session `apply` and `rotate` are refused and `plan` compares names only.
 
 All types and fields: `examples/sync.toml`. Rules: spec §19.
 

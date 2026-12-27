@@ -27,7 +27,7 @@ src/seal.rs      sealed GitHub secrets; src/timeutil.rs  RFC 3339, HOIST_NOW
 src/org/         `hoist org` (spec §16): mod (org.toml, drive), github, cloudflare, npm, crates, search_console, bridge (Worker deploy, `bridge_worker.js`), fly; each `read(cfg, http)` (GET only) + `apply`
 src/fleet/       `hoist fleet` (spec §18): model (cells.toml), rollout (engine, `Host` trait fakes subprocess/HTTP/sleep), run (report, `SystemHost`)
 schema/cells.schema.json   JSON Schema of cells.toml
-src/sync/        `hoist sync` (spec §19): config (sync.toml), envfile (parser, never runs a file), store (ee, dotenv, sops, env, command), remote (github, worker, pages, fly), state (keyed hashes)
+src/sync/        `hoist sync` (spec §19): config (sync.toml), infra (`[[resource]]`, generated values, R2 access keys), rotate, import, envfile (parser and editor, never runs a file), store (ee, dotenv, sops, env, command), remote (github, worker, pages, fly), state (keyed hashes)
 schema/sync.schema.json   JSON Schema of sync.toml
 src/system/      `hoist system` (spec §17): mod (system.toml model + validation), init, check, explain, stamp, live (LiveProbe + live/<provider>.rs probes)
 schema/system.schema.json   JSON Schema of system.toml
@@ -60,8 +60,8 @@ Run the fast checks (fmt, clippy, test) before every commit. Release: lockstep, 
   Logs go to stderr.
 - **Actions** are `create`, `update`, `ok`, `drift`, `pending`, `unknown`.
 - **Reads stay GET-only:** `explain`, `plan`, `check`, `auth check`, `import`, `release plan`,
-  `release publish --dry-run` (also with `--only`), `release check`, `release bootstrap --dry-run`, `org plan`, `org check`, `sync plan`, `sync check` send only GET requests (`system init|check|explain` send none; `system check --live` only GETs) (tests
-  assert it); only `apply`, `org apply`, `sync apply`, `init` (one repo file, never commits), the `secrets` commands, `changeset add` and `changeset init` (local `.changeset/` files only, never commit), `system init`, `system stamp` and `system explain --write` (`system.toml`, `SYSTEM.md` only, never commit), `release prepare`, `release publish` and
+  `release publish --dry-run` (also with `--only`), `release check`, `release bootstrap --dry-run`, `org plan`, `org check`, `sync plan`, `sync check`, `sync import` (`--write` edits sync.toml only) send only GET requests (`system init|check|explain` send none; `system check --live` only GETs) (tests
+  assert it); only `apply`, `org apply`, `sync apply`, `sync rotate`, `init` (one repo file, never commits), the `secrets` commands, `changeset add` and `changeset init` (local `.changeset/` files only, never commit), `system init`, `system stamp` and `system explain --write` (`system.toml`, `SYSTEM.md` only, never commit), `release prepare`, `release publish` and
   `release bootstrap` write.
 - **Never leak secrets:** token values never reach stdout, stderr, JSON or logs. Tokens come
   from env or `gh auth token`, never argv.

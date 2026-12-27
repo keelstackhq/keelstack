@@ -56,7 +56,20 @@ impl World {
     }
 
     fn run(&self, api: &FakeApi, args: &[&str], envs: &[(&str, &str)], code: i32) -> Value {
+        self.feed(api, args, envs, "", code)
+    }
+
+    /// `run` with something on stdin.
+    fn feed(
+        &self,
+        api: &FakeApi,
+        args: &[&str],
+        envs: &[(&str, &str)],
+        stdin: &str,
+        code: i32,
+    ) -> Value {
         let mut c = hoist();
+        c.write_stdin(stdin);
         c.env("HOME", self.home.path())
             .env("XDG_STATE_HOME", self.home.path().join("state"))
             .env_remove("CLAUDECODE")
@@ -632,9 +645,11 @@ fn the_example_parses_and_the_schema_lists_its_keys() {
     let defaults = hoist::sync::config::Defaults {
         repo: &|| Ok(("acme".into(), "my-app".into())),
         account: Some("acc".into()),
+        wrangler: &|_| Ok(serde_json::json!({"r2_buckets": [{"bucket_name": "my-app-assets"}]})),
     };
     let file = hoist::sync::config::SyncFile::parse(&text, "sync.toml", &defaults).unwrap();
     assert_eq!((file.stores.len(), file.targets.len()), (5, 5));
+    assert_eq!(file.resources.len(), 7);
     let schema = fs::read_to_string(root.join("schema/sync.schema.json")).unwrap();
     let schema: Value = serde_json::from_str(&schema).unwrap();
     assert_eq!(schema["additionalProperties"], false);
@@ -642,10 +657,12 @@ fn the_example_parses_and_the_schema_lists_its_keys() {
     for k in doc.as_table().unwrap().keys() {
         assert!(schema["properties"].get(k).is_some(), "{k}");
     }
-    for t in doc["target"].as_array().unwrap() {
-        for k in t.as_table().unwrap().keys() {
-            let known = &schema["$defs"]["target"]["properties"];
-            assert!(known.get(k).is_some(), "target.{k}");
+    for table in ["target", "resource"] {
+        for t in doc[table].as_array().unwrap() {
+            for k in t.as_table().unwrap().keys() {
+                let known = &schema["$defs"][table]["properties"];
+                assert!(known.get(k).is_some(), "{table}.{k}");
+            }
         }
     }
 }
@@ -772,4 +789,592 @@ fn the_fly_restart_never_uses_the_secrets_version_flyctl_saved() {
     use std::os::unix::fs::PermissionsExt;
     let mode = fs::metadata(&own).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o700);
+}
+
+const R2: &str = "GET /accounts/acc/r2/buckets/uploads";
+const R2_NEW: &str = "POST /accounts/acc/r2/buckets";
+const NOT_FOUND: (u16, &str) = (404, r#"{"success":false,"errors":[{"message":"no"}]}"#);
+const BUCKET: &str = r#"{"success":true,"result":{"name":"uploads"}}"#;
+
+#[test]
+fn missing_resources_are_created_once_and_never_deleted() {
+    let w = World::new(
+        "[[resource]]\ntype = \"wrangler\"\n\
+         [[resource]]\ntype = \"cloudflare-r2\"\nname = \"uploads\"\nlocation = \"weur\"\ncors_origins = [\"https://a.example\"]\n\
+         [[resource]]\ntype = \"cloudflare-kv\"\nname = \"cache\"\n\
+         [[resource]]\ntype = \"cloudflare-pages-project\"\nname = \"site\"\n",
+    );
+    fs::write(
+        w.repo.path().join("wrangler.jsonc"),
+        r#"{ // the Worker's bindings
+            "r2_buckets": [{"binding": "U", "bucket_name": "uploads"}],
+            "d1_databases": [{"binding": "D", "database_name": "app"}],
+            "queues": {"producers": [{"binding": "Q", "queue": "jobs"}]}
+        }"#,
+    )
+    .unwrap();
+    const KV: &str = "GET /accounts/acc/storage/kv/namespaces";
+    const D1: &str = "GET /accounts/acc/d1/database";
+    const QUEUES: &str = "GET /accounts/acc/queues";
+    const SITE: &str = "GET /accounts/acc/pages/projects/site";
+    const CORS: &str = "GET /accounts/acc/r2/buckets/uploads/cors";
+    const CORS_SET: &str = "PUT /accounts/acc/r2/buckets/uploads/cors";
+    const LIFE: &str = "GET /accounts/acc/r2/buckets/uploads/lifecycle";
+    let (gone, no) = NOT_FOUND;
+    let page = |list: &str| {
+        format!(
+            r#"{{"success":true,"result":[{list}],"result_info":{{"page":1,"per_page":20,"total_pages":1}}}}"#
+        )
+    };
+    let rule = r#"{"success":true,"result":{"rules":[{"id":"hoist: cors","allowed":{"origins":["https://a.example"],"methods":["GET","PUT","HEAD"],"headers":["content-type"]},"maxAgeSeconds":3600}]}}"#;
+    let (none, kv, d1, queue) = (
+        page(""),
+        page(r#"{"id":"kv-id","title":"cache"}"#),
+        page(r#"{"uuid":"d1-id","name":"app"}"#),
+        page(r#"{"queue_id":"q-id","queue_name":"jobs"}"#),
+    );
+    let site = r#"{"success":true,"result":{"name":"site","production_branch":"trunk"}}"#;
+    let empty = api(&[
+        (R2, gone, no),
+        (KV, 200, &none),
+        (D1, 200, &none),
+        (QUEUES, 200, &none),
+        (SITE, gone, no),
+    ]);
+    // An agent may plan it, too: names only.
+    let r = w.run(&empty, &["plan"], &[("CLAUDECODE", "1")], 0);
+    empty.assert_only_get();
+    for key in ["uploads", "cache", "app", "jobs", "site"] {
+        assert_eq!(item(&r, key)["action"], "create", "{key}");
+    }
+    w.run(&empty, &["check"], &[], 1);
+
+    let live = api(&[
+        (R2, gone, no),
+        (R2, 200, BUCKET),
+        (KV, 200, &none),
+        (KV, 200, &kv),
+        (D1, 200, &none),
+        (D1, 200, &d1),
+        (QUEUES, 200, &none),
+        (QUEUES, 200, &queue),
+        (SITE, gone, no),
+        (SITE, 200, site),
+        (CORS, gone, no),
+        (CORS, 200, rule),
+        (LIFE, gone, no),
+        (R2_NEW, 200, OK),
+        (CORS_SET, 200, OK),
+        ("POST /accounts/acc/storage/kv/namespaces", 200, OK),
+        ("POST /accounts/acc/d1/database", 200, OK),
+        ("POST /accounts/acc/queues", 200, OK),
+        ("POST /accounts/acc/pages/projects", 200, OK),
+    ]);
+    let r = w.run(&live, &["apply", "--yes"], &[], 0);
+    assert!(reason(&r, "cache").contains("kv-id"), "{r}");
+    assert!(reason(&r, "app").contains("d1-id"), "{r}");
+    let sent = writes(&live);
+    let body = |path: &str| &sent.iter().find(|(p, _)| p == path).unwrap().1;
+    assert_eq!(
+        body(R2_NEW),
+        &serde_json::json!({"name": "uploads", "locationHint": "weur"})
+    );
+    assert_eq!(
+        body("POST /accounts/acc/storage/kv/namespaces"),
+        &serde_json::json!({"title": "cache"})
+    );
+    assert_eq!(
+        body("POST /accounts/acc/queues"),
+        &serde_json::json!({"queue_name": "jobs"})
+    );
+    assert_eq!(
+        body("POST /accounts/acc/pages/projects"),
+        &serde_json::json!({"name": "site", "production_branch": "main"})
+    );
+    let seen = sent.len();
+    // In sync: nothing more. Out of the file: not mentioned, not deleted.
+    w.run(&live, &["apply", "--yes", "--prune"], &[], 0);
+    w.toml("[[resource]]\ntype = \"cloudflare-kv\"\nname = \"cache\"\n");
+    w.run(&live, &["apply", "--yes", "--prune"], &[], 0);
+    assert_eq!(writes(&live).len(), seen);
+}
+
+#[test]
+fn a_failed_resource_stops_before_any_secret_is_made_or_sent() {
+    let w = World::new(
+        "[[resource]]\ntype = \"fly-app\"\nname = \"app1\"\norg = \"acme\"\n\
+         [[target]]\ntype = \"fly\"\napp = \"app1\"\nsecrets = [\"DB\", { name = \"S\", generate = \"hex\" }]\n",
+    );
+    let (gone, no) = NOT_FOUND;
+    let taken = api(&[
+        ("GET /apps/app1", gone, no),
+        (F_LIST, gone, no),
+        (
+            "POST /apps",
+            422,
+            r#"{"error":"Name has already been taken"}"#,
+        ),
+    ]);
+    let r = w.run(&taken, &["plan"], &[], 0);
+    assert_eq!(item(&r, "app1/DB")["action"], "create");
+    assert_eq!(item(&r, "ee/S")["action"], "create");
+    let r = w.run(&taken, &["apply", "--yes"], &[], 1);
+    assert!(reason(&r, "app1").contains("already been taken"), "{r}");
+    assert_eq!(writes(&taken).len(), 1);
+    let store = fs::read_to_string(w.home.path().join(".config/envvars/app")).unwrap();
+    assert!(!store.contains("S="), "no value was made");
+}
+
+#[test]
+fn a_new_app_gets_its_secrets_and_a_generated_one_is_kept_first() {
+    let w = World::new(
+        "[[resource]]\ntype = \"fly-app\"\nname = \"app1\"\norg = \"acme\"\n\
+         [[target]]\ntype = \"fly\"\napp = \"app1\"\nsecrets = [\"DB\", { name = \"S\", generate = \"hex\", bytes = 16 }]\n",
+    );
+    // No newline at the end of the store's file: the new line must not join the last one.
+    w.ee("DB=s3cr3t-db");
+    let bin = tempfile::tempdir().unwrap();
+    let fly = stub(bin.path(), "fly", "exit 0");
+    let env = [("HOIST_FLY", fly.to_str().unwrap())];
+    let (gone, no) = NOT_FOUND;
+    let both = r#"{"secrets":[{"name":"DB","digest":"d1"},{"name":"S","digest":"s1"}]}"#;
+    let live = api(&[
+        ("GET /apps/app1", gone, no),
+        (
+            "GET /apps/app1",
+            200,
+            r#"{"name":"app1","organization":{"slug":"acme"}}"#,
+        ),
+        (F_LIST, gone, no),
+        (F_LIST, 200, r#"{"secrets":null}"#),
+        (F_LIST, 200, both),
+        ("POST /apps", 201, "{}"),
+        (F_SET, 200, r#"{"version":1}"#),
+    ]);
+    let r = w.run(&live, &["apply", "--yes"], &env, 0);
+    let sent = writes(&live);
+    assert_eq!(
+        sent[0].1,
+        serde_json::json!({"app_name": "app1", "org_slug": "acme"})
+    );
+    let value = sent[1].1["values"]["S"].as_str().unwrap().to_string();
+    assert_eq!(value.len(), 32);
+    assert!(!r.to_string().contains(&value) && !w.state_text().contains(&value));
+    let store = fs::read_to_string(w.home.path().join(".config/envvars/app")).unwrap();
+    assert_eq!(store, format!("DB=s3cr3t-db\nexport S='{value}'\n"));
+    // It is a value like any other now.
+    w.run(&live, &["apply", "--yes"], &env, 0);
+    assert_eq!(writes(&live).len(), 2);
+
+    // The store lost it while it is in use: never replaced by a new one.
+    w.ee("DB=s3cr3t-db\n");
+    let r = w.run(&live, &["apply", "--yes"], &env, 1);
+    assert!(
+        reason(&r, "app1/S").contains("put the value in use there"),
+        "{r}"
+    );
+    assert_eq!(writes(&live).len(), 2);
+}
+
+#[test]
+fn a_generated_value_is_not_made_for_only_some_of_its_targets() {
+    let two = "[[target]]\ntype = \"fly\"\napp = \"app1\"\nsecrets = [{ name = \"S\", generate = \"hex\" }]\n\
+               [[target]]\ntype = \"fly\"\napp = \"app2\"\nsecrets = [\"S\"]\n";
+    let w = World::new(two);
+    let live = api(&[(F_LIST, 200, r#"{"secrets":null}"#)]);
+    let args = ["apply", "--yes", "--target", "fly/app1"];
+    let r = w.run(&live, &args, &[], 1);
+    live.assert_only_get();
+    assert!(reason(&r, "app1/S").contains("fly/app2 uses it too"), "{r}");
+}
+
+#[test]
+fn a_new_value_goes_into_a_new_env_file_a_sops_file_or_a_command() {
+    let bin = tempfile::tempdir().unwrap();
+    let sops = "type = \"sops\"\nfile = \"s.yaml\"\n";
+    let cmd =
+        "type = \"command\"\ncommand = [\"./get\", \"{key}\"]\nwrite = [\"./put\", \"{key}\"]\n";
+    let env = "type = \"dotenv\"\nfile = \".env.new\"\n";
+    for store in [sops, cmd, env] {
+        let w = with_store(store, "S");
+        let dir = w.repo.path();
+        fs::write(dir.join(".gitignore"), ".env*\n").unwrap();
+        fs::write(dir.join("s.yaml"), "x: y\n").unwrap();
+        stub(dir, "get", "cat \"kept-$1\" 2>/dev/null || true");
+        stub(dir, "put", "cat >\"kept-$1\"");
+        // `sops set --value-stdin -- FILE ["S"]`, then `sops decrypt`.
+        let body = format!(
+            "case $1 in set) printf '{{\"S\":%s}}' \"$(cat)\" >{0}/kept;; *) cat {0}/kept 2>/dev/null || echo '{{}}';; esac",
+            dir.display()
+        );
+        stub(bin.path(), "sops", &body);
+        let text = fs::read_to_string(dir.join("sync.toml")).unwrap();
+        let text = text.replace("key = \"S\"", "key = \"S\", generate = \"base64url\"");
+        assert!(text.contains("generate"), "{text}");
+        fs::write(dir.join("sync.toml"), text).unwrap();
+        let path = format!(
+            "{}:{}",
+            bin.path().display(),
+            std::env::var("PATH").unwrap()
+        );
+        let sent = pushed(&w, &[("PATH", &path)]);
+        assert_eq!(sent.len(), 43, "{store}: 32 bytes as base64url");
+        let log = fs::read_to_string(bin.path().join("sops.log")).unwrap_or_default();
+        assert!(!log.contains(&sent), "never an argument");
+        if store == env {
+            use std::os::unix::fs::PermissionsExt;
+            let file = dir.join(".env.new");
+            assert_eq!(fs::read_to_string(&file).unwrap(), format!("S='{sent}'\n"));
+            let mode = fs::metadata(&file).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+    }
+}
+
+const GROUPS: &str = r#"{"success":true,"result":[{"id":"g1","name":"Workers R2 Storage Bucket Item Read"},{"id":"g2","name":"Workers R2 Storage Bucket Item Write"}]}"#;
+const TOKENS: &str = "GET /user/tokens";
+const NO_TOKENS: &str =
+    r#"{"success":true,"result":[],"result_info":{"page":1,"per_page":20,"total_pages":1}}"#;
+const ITS_TOKEN: &str = r#"{"success":true,"result":[{"id":"tid","name":"hoist:sync:acc:r2:uploads"}],"result_info":{"page":1,"per_page":20,"total_pages":1}}"#;
+const KEYED: &str = "[[resource]]\ntype = \"cloudflare-r2\"\nname = \"uploads\"\ncredentials = \"UP\"\n\
+                     [[target]]\ntype = \"cloudflare-worker\"\nworker = \"api\"\nsecrets = [\"UP_ACCESS_KEY_ID\", \"UP_SECRET_ACCESS_KEY\"]\n";
+
+#[test]
+fn a_bucket_gets_an_access_key_that_goes_to_the_store_and_the_target() {
+    let w = World::new(KEYED);
+    let (gone, no) = NOT_FOUND;
+    let listed = r#"{"success":true,"result":[{"name":"UP_ACCESS_KEY_ID"},{"name":"UP_SECRET_ACCESS_KEY"}]}"#;
+    let live = api(&[
+        (R2, gone, no),
+        (R2, 200, BUCKET),
+        ("GET /accounts/acc/r2/buckets/uploads/cors", gone, no),
+        ("GET /accounts/acc/r2/buckets/uploads/lifecycle", gone, no),
+        (TOKENS, 200, NO_TOKENS),
+        (TOKENS, 200, ITS_TOKEN),
+        ("GET /user/tokens/permission_groups", 200, GROUPS),
+        (R2_NEW, 200, OK),
+        (
+            "POST /user/tokens",
+            200,
+            r#"{"success":true,"result":{"id":"tid","value":"tok-3n-new"}}"#,
+        ),
+        (W_LIST, 200, W_NONE),
+        (W_LIST, 200, listed),
+        (W_BULK, 200, OK),
+    ]);
+    w.run(&live, &["apply", "--yes"], &[], 0);
+    let sent = writes(&live);
+    let paths: Vec<&str> = sent.iter().map(|(p, _)| p.as_str()).collect();
+    assert_eq!(paths, [R2_NEW, "POST /user/tokens", W_BULK]);
+    let policy = sent[1].1["policies"][0]["resources"].to_string();
+    assert!(policy.contains("acc_default_uploads"), "one bucket only");
+    let secrets = &sent[2].1["secrets"];
+    assert_eq!(secrets["UP_ACCESS_KEY_ID"]["text"], "tid");
+    let key = secrets["UP_SECRET_ACCESS_KEY"]["text"].as_str().unwrap();
+    let store = fs::read_to_string(w.home.path().join(".config/envvars/app")).unwrap();
+    assert!(store.contains(&format!("export UP_SECRET_ACCESS_KEY='{key}'\n")));
+    assert!(store.contains("export UP_ENDPOINT='https://acc.r2.cloudflarestorage.com'\n"));
+    w.run(&live, &["check"], &[], 0);
+
+    // The store lost it: Cloudflare cannot show it again, so hoist says what to do.
+    w.ee("DB=x\n");
+    let r = w.run(&live, &["apply", "--yes"], &[], 1);
+    assert!(
+        reason(&r, "hoist:sync:acc:r2:uploads").contains("delete the token"),
+        "{r}"
+    );
+    assert_eq!(writes(&live).len(), 3);
+}
+
+#[test]
+fn an_access_key_the_store_did_not_take_is_revoked() {
+    let w = World::new(&KEYED.replace(
+        "credentials = \"UP\"",
+        "credentials = \"UP\"\nstore = \"c\"",
+    ));
+    let text = fs::read_to_string(w.repo.path().join("sync.toml")).unwrap();
+    let store = "[stores.c]\ntype = \"command\"\ncommand = [\"true\", \"{key}\"]\nwrite = [\"false\", \"{key}\"]\n";
+    fs::write(w.repo.path().join("sync.toml"), format!("{text}{store}")).unwrap();
+    let (gone, no) = NOT_FOUND;
+    let live = api(&[
+        (R2, 200, BUCKET),
+        ("GET /accounts/acc/r2/buckets/uploads/cors", gone, no),
+        ("GET /accounts/acc/r2/buckets/uploads/lifecycle", gone, no),
+        (TOKENS, 200, NO_TOKENS),
+        ("GET /user/tokens/permission_groups", 200, GROUPS),
+        (
+            "POST /user/tokens",
+            200,
+            r#"{"success":true,"result":{"id":"tid","value":"tok-3n-new"}}"#,
+        ),
+        ("DELETE /user/tokens/tid", 200, OK),
+        (W_LIST, 200, W_NONE),
+    ]);
+    let args = ["apply", "--yes", "--target", "cloudflare-r2/uploads"];
+    let r = w.run(&live, &args, &[], 1);
+    assert!(
+        reason(&r, "hoist:sync:acc:r2:uploads").contains("was revoked"),
+        "{r}"
+    );
+    assert_eq!(writes(&live)[1].0, "DELETE /user/tokens/tid");
+}
+
+#[test]
+fn a_worker_that_is_not_deployed_yet_waits_and_the_rest_goes_on() {
+    let kv = "[[resource]]\ntype = \"cloudflare-kv\"\nname = \"cache\"\n";
+    let w = World::new(&format!("{kv}{WORKER}"));
+    let (gone, no) = NOT_FOUND;
+    let live = api(&[
+        (W_LIST, gone, no),
+        ("GET /accounts/acc/storage/kv/namespaces", 200, NO_TOKENS),
+        (
+            "GET /accounts/acc/storage/kv/namespaces",
+            200,
+            r#"{"success":true,"result":[{"id":"i","title":"cache"}],"result_info":{"page":1,"per_page":20,"total_pages":1}}"#,
+        ),
+        ("POST /accounts/acc/storage/kv/namespaces", 200, OK),
+    ]);
+    let r = w.run(&live, &["apply", "--yes"], &[], 2);
+    assert_eq!(item(&r, "cache")["action"], "ok");
+    assert_eq!(item(&r, "api")["action"], "pending");
+    assert_eq!(r["human_steps"][0]["id"], "deploy:cloudflare-worker/api");
+    assert_eq!(writes(&live).len(), 1);
+}
+
+#[test]
+fn a_bucket_set_up_in_hoist_toml_is_not_set_up_here_too() {
+    let w = World::new(KEYED);
+    let text = "[cloudflare.r2]\nbucket = \"uploads\"\nretention_days = 3\n";
+    fs::write(w.repo.path().join("hoist.toml"), text).unwrap();
+    let r = w.run(&api(&[]), &["plan"], &[], 3);
+    let why = r["error"]["message"].as_str().unwrap();
+    assert!(why.contains("one of the two files"), "{why}");
+}
+
+#[test]
+fn rotate_changes_a_value_in_its_store_and_everywhere_it_is_used_and_nothing_else() {
+    let w = World::new(&format!(
+        "[[target]]\ntype = \"cloudflare-worker\"\nworker = \"api\"\n\
+         secrets = [\"DB\", {{ name = \"STRIPE\", key = \"KEY\" }}]\n{FLY}"
+    ));
+    w.ee("export DB='s3cr3t-db' # the db\nKEY=s3cr3t-key\n");
+    let bin = tempfile::tempdir().unwrap();
+    let fly = stub(bin.path(), "fly", "exit 0");
+    // A shell that sourced the store has the old value: hoist must not take it for the new one.
+    let env = [("HOIST_FLY", fly.to_str().unwrap()), ("DB", "s3cr3t-db")];
+    let live = api(&[
+        (W_LIST, 200, W_BOTH),
+        (F_LIST, 200, F_DB),
+        (W_BULK, 200, OK),
+        (F_SET, 200, r#"{"version":2}"#),
+    ]);
+    let args = ["rotate", "DB", "--stdin", "--yes"];
+    let r = w.feed(&live, &args, &env, "s3cr3t-new\n", 0);
+    assert_eq!(item(&r, "ee/DB")["action"], "ok");
+    assert_eq!(item(&r, "api/DB")["action"], "ok");
+    assert_eq!(item(&r, "app1/DB")["action"], "ok");
+    let sent = writes(&live);
+    assert_eq!(sent.len(), 2);
+    assert_eq!(
+        sent[0].1,
+        serde_json::json!({"secrets": {"DB": {"name": "DB", "type": "secret_text", "text": "s3cr3t-new"}}})
+    );
+    assert_eq!(
+        sent[1].1,
+        serde_json::json!({"values": {"DB": "s3cr3t-new"}})
+    );
+    assert_eq!(fly_log(bin.path()), ["secrets deploy -a app1"]);
+    let store = w.home.path().join(".config/envvars/app");
+    assert_eq!(
+        fs::read_to_string(&store).unwrap(),
+        "export DB='s3cr3t-new' # the db\nKEY=s3cr3t-key\n"
+    );
+    let r = w.run(&live, &["plan", "--target", "fly"], &env, 0);
+    assert_eq!(item(&r, "app1/DB")["action"], "ok");
+
+    // The same value again, an empty one, and no way to ask: nothing is written.
+    let why = |r: &Value| r["error"]["message"].as_str().unwrap().to_string();
+    let r = w.feed(&live, &args, &env, "s3cr3t-new\n", 3);
+    assert!(why(&r).contains("already has"), "{r}");
+    let r = w.feed(&live, &args, &env, "\n", 3);
+    assert!(why(&r).contains("is empty"), "{r}");
+    let r = w.run(&live, &["rotate", "DB", "--yes"], &env, 3);
+    assert!(why(&r).contains("--stdin"), "{r}");
+    // A pasted value is not repeated; no name lists what there is.
+    let r = w.run(&live, &["rotate", "DB", "s3cr3t-pem"], &env, 3);
+    assert!(why(&r).contains("number 2"), "{r}");
+    let r = w.run(&live, &["rotate"], &env, 3);
+    assert!(why(&r).contains("DB, STRIPE"), "{r}");
+    let r = w.run(&live, &args, &[("CLAUDECODE", "1")], 2);
+    assert_eq!(r["human_steps"][0]["id"], "owner-only");
+    assert_eq!(writes(&live).len(), 2);
+}
+
+#[test]
+fn rotate_makes_a_generated_value_and_apply_finishes_after_a_failure() {
+    let w = World::new(
+        "[[target]]\ntype = \"cloudflare-worker\"\nworker = \"api\"\n\
+         secrets = [{ name = \"DB\", generate = \"hex\" }]\n",
+    );
+    let down = api(&[(W_LIST, 200, W_BOTH), (W_BULK, 400, "{}")]);
+    let r = w.run(&down, &["rotate", "DB", "--yes"], &[], 1);
+    assert_eq!(item(&r, "api/DB")["action"], "drift");
+    let store = fs::read_to_string(w.home.path().join(".config/envvars/app")).unwrap();
+    assert!(!store.contains("s3cr3t-db"), "the old value is gone");
+    let up = api(&[(W_LIST, 200, W_BOTH), (W_BULK, 200, OK)]);
+    w.run(&up, &["apply", "--yes"], &[], 0);
+    let sent = writes(&up)[0].1["secrets"]["DB"]["text"].clone();
+    let sent = sent.as_str().unwrap();
+    assert_eq!(sent.len(), 64);
+    assert!(
+        store.contains(&format!("export DB='{sent}'\n")),
+        "same value"
+    );
+    // A place that cannot be read stops it before the store changes.
+    let no = api(&[(W_LIST, 403, "{}")]);
+    w.run(&no, &["rotate", "DB", "--yes"], &[], 1);
+    no.assert_only_get();
+    let after = fs::read_to_string(w.home.path().join(".config/envvars/app")).unwrap();
+    assert_eq!(after, store);
+}
+
+#[test]
+fn rotate_replaces_an_access_key_and_revokes_the_old_one_last() {
+    let pages = "[[target]]\ntype = \"cloudflare-pages\"\nproject = \"web\"\nsecrets = [\"UP_ACCESS_KEY_ID\"]\n";
+    let listed = r#"{"success":true,"result":[{"name":"UP_ACCESS_KEY_ID"},{"name":"UP_SECRET_ACCESS_KEY"}]}"#;
+    let new = r#"{"success":true,"result":{"id":"tid2","value":"tok-3n-new"}}"#;
+    let web = r#"{"success":true,"result":{"deployment_configs":{"production":{"env_vars":{"UP_ACCESS_KEY_ID":{"type":"secret_text"}}}}}}"#;
+    const REVOKE: &str = "DELETE /user/tokens/tid";
+    for (extra, revoked) in [("", true), (pages, false)] {
+        let w = World::new(&format!("{KEYED}{extra}"));
+        w.ee("UP_ACCESS_KEY_ID=tid\nUP_SECRET_ACCESS_KEY=s3cr3t-key\n");
+        let live = api(&[
+            (TOKENS, 200, ITS_TOKEN),
+            ("GET /user/tokens/permission_groups", 200, GROUPS),
+            ("POST /user/tokens", 200, new),
+            (W_LIST, 200, listed),
+            (W_BULK, 200, OK),
+            ("GET /accounts/acc/pages/projects/web", 200, web),
+            ("PATCH /accounts/acc/pages/projects/web", 200, OK),
+            (REVOKE, 200, OK),
+        ]);
+        let r = w.run(&live, &["rotate", "UP", "--yes"], &[], 0);
+        let sent = writes(&live);
+        assert_eq!(sent[0].0, "POST /user/tokens");
+        assert_eq!(sent[1].0, W_BULK);
+        assert_eq!(sent[1].1["secrets"]["UP_ACCESS_KEY_ID"]["text"], "tid2");
+        assert_eq!(sent.last().unwrap().0 == REVOKE, revoked, "{sent:?}");
+        // Pages runs with the old key until its next deployment.
+        let steps = r["human_steps"].to_string();
+        assert_eq!(steps.contains("still works"), !revoked, "{steps}");
+        let store = fs::read_to_string(w.home.path().join(".config/envvars/app")).unwrap();
+        assert!(store.contains("UP_ACCESS_KEY_ID='tid2'\n"), "{store}");
+        assert!(!store.contains("s3cr3t-key"));
+    }
+}
+
+const ENTRIES: &str = r#"{"success":true,"result":[],"result_info":{"page":1,"total_pages":1}}"#;
+
+#[test]
+fn import_reads_what_exists_and_writes_it_down_once() {
+    let w = World::new(WORKER);
+    let kv = r#"{"success":true,"result":[{"id":"i","title":"cache"}],"result_info":{"page":1,"total_pages":1}}"#;
+    let pages = r#"{"success":true,"result":[{"name":"web","production_branch":"main"}],"result_info":{"page":1,"total_pages":1}}"#;
+    let web = r#"{"success":true,"result":{"name":"web","production_branch":"main","deployment_configs":{"production":{"env_vars":{"TOKEN":{"type":"secret_text"},"MODE":{"type":"plain_text","value":"s3cr3t-pem"}}}}}}"#;
+    let live = api(&[
+        ("GET /repos/acme/x", 200, PUBLIC),
+        (
+            G_LIST,
+            200,
+            r#"{"secrets":[{"name":"NPM","updated_at":"t"},{"name":"CLOUDFLARE_API_TOKEN","updated_at":"t"}]}"#,
+        ),
+        (
+            "GET /repos/acme/x/environments",
+            200,
+            r#"{"environments":[{"name":"prod"}]}"#,
+        ),
+        (
+            E_LIST,
+            200,
+            r#"{"secrets":[{"name":"KEY","updated_at":"t"}]}"#,
+        ),
+        (
+            "GET /accounts/acc/r2/buckets",
+            200,
+            r#"{"success":true,"result":{"buckets":[{"name":"uploads"}]}}"#,
+        ),
+        ("GET /accounts/acc/storage/kv/namespaces", 200, kv),
+        ("GET /accounts/acc/d1/database", 200, ENTRIES),
+        ("GET /accounts/acc/queues", 403, "{}"),
+        ("GET /accounts/acc/pages/projects", 200, pages),
+        ("GET /accounts/acc/pages/projects/web", 200, web),
+        (
+            "GET /accounts/acc/workers/scripts",
+            200,
+            r#"{"success":true,"result":[{"id":"api"}]}"#,
+        ),
+        (W_LIST, 200, W_BOTH),
+        (
+            "GET /apps",
+            200,
+            r#"{"total_apps":1,"apps":[{"name":"app1"}]}"#,
+        ),
+        (
+            "GET /apps/app1",
+            200,
+            r#"{"name":"app1","organization":{"slug":"acme"}}"#,
+        ),
+        (F_LIST, 200, F_DB),
+        ("GET /accounts/acc/r2/buckets/uploads", 200, BUCKET),
+    ]);
+    let before = fs::read_to_string(w.repo.path().join("sync.toml")).unwrap();
+    let r = w.run(&live, &["import"], &[], 1);
+    for key in ["uploads", "cache", "web", "app1", "acme/x/NPM", "api/OTHER"] {
+        assert_eq!(item(&r, key)["action"], "drift", "{key}");
+    }
+    assert_eq!(item(&r, "queues")["action"], "unknown");
+    let all = r.to_string();
+    assert!(!all.contains("CLOUDFLARE_API_TOKEN") && !all.contains("MODE"));
+    let file = || fs::read_to_string(w.repo.path().join("sync.toml")).unwrap();
+    assert_eq!(file(), before, "only --write writes");
+
+    // It names no value, so an agent may do it.
+    w.run(&live, &["import", "--write"], &[("CLAUDECODE", "1")], 0);
+    let text = file();
+    assert!(text.starts_with(&before[..before.len() - 4]), "{text}");
+    assert!(text.contains("key = \"KEY\" }, \"OTHER\"]"), "{text}");
+    assert!(text.contains("type = \"fly-app\"\nname = \"app1\"\norg = \"acme\"\n"));
+    assert!(text.contains("environment = \"prod\"\nsecrets = [\"KEY\"]\n"));
+    w.run(&live, &["import"], &[], 0);
+    assert_eq!(file(), text);
+
+    // Known now, and left alone: the store has no value for `NPM`.
+    let r = w.run(&live, &["plan"], &[], 0);
+    assert_eq!(item(&r, "uploads")["action"], "ok");
+    assert_eq!(item(&r, "acme/x/NPM")["action"], "unknown");
+    assert!(reason(&r, "acme/x/NPM").contains("hoist sync rotate NPM"));
+    live.assert_only_get();
+}
+
+#[test]
+fn import_starts_a_file_with_an_empty_store_that_rotate_can_fill() {
+    let w = World::new(WORKER);
+    fs::remove_file(w.repo.path().join("sync.toml")).unwrap();
+    let scripts = r#"{"success":true,"result":[{"id":"api"}]}"#;
+    let live = api(&[
+        ("GET /accounts/acc/workers/scripts", 200, scripts),
+        (W_LIST, 200, W_BOTH),
+        (W_BULK, 200, OK),
+    ]);
+    let only = ["import", "--write", "--target", "cloudflare-worker"];
+    w.run(&live, &only, &[], 0);
+    let r = w.run(&live, &["check"], &[], 0);
+    assert_eq!(item(&r, "api/DB")["action"], "unknown");
+    w.run(&live, &["apply", "--yes"], &[], 0);
+    live.assert_only_get();
+    let args = ["rotate", "DB", "--stdin", "--yes"];
+    w.feed(&live, &args, &[], "s3cr3t-new", 0);
+    assert_eq!(writes(&live).len(), 1);
+    let r = w.run(&live, &["plan"], &[], 0);
+    assert_eq!(item(&r, "api/DB")["action"], "ok");
 }

@@ -165,31 +165,44 @@ impl State {
         tag.as_ref().iter().map(|b| format!("{b:02x}")).collect()
     }
 
-    /// Write a new file next to `path` that only you can read, then rename it over `path`.
     pub fn save(&self, path: &Path) -> Result<(), HoistError> {
         let dir = path.parent().unwrap_or(Path::new("."));
         std::fs::create_dir_all(dir).map_err(|e| io(path, "write", e.kind()))?;
-        let mut random = [0u8; 8];
-        SystemRandom::new()
-            .fill(&mut random)
-            .map_err(|_| io(path, "write", "no randomness"))?;
-        let hex: String = random.iter().map(|b| format!("{b:02x}")).collect();
-        let tmp = path.with_extension(format!("tmp-{hex}"));
-        let mut open = std::fs::OpenOptions::new();
-        open.write(true).create_new(true);
-        #[cfg(unix)]
-        std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
         let text = serde_json::to_string_pretty(self).expect("state serializes");
-        let done = open.open(&tmp).and_then(|mut f| {
-            f.write_all(text.as_bytes())?;
-            f.sync_all()?;
-            std::fs::rename(&tmp, path)
-        });
-        done.map_err(|e| {
-            let _ = std::fs::remove_file(&tmp);
-            io(path, "write", e.kind())
-        })
+        replace(path, &text, None).map_err(|e| io(path, "write", e.kind()))
     }
+}
+
+/// Write a new file next to `path`, then rename it over `path`: a crash leaves the old or the new
+/// file. Only you can read it, unless `mode` says otherwise.
+pub(super) fn replace(
+    path: &Path,
+    text: &str,
+    mode: Option<std::fs::Permissions>,
+) -> std::io::Result<()> {
+    let mut random = [0u8; 8];
+    SystemRandom::new()
+        .fill(&mut random)
+        .map_err(|_| std::io::Error::other("no randomness"))?;
+    let hex: String = random.iter().map(|b| format!("{b:02x}")).collect();
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(format!(".tmp-{hex}"));
+    let tmp = path.with_file_name(name);
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut open, 0o600);
+    let done = open.open(&tmp).and_then(|mut f| {
+        f.write_all(text.as_bytes())?;
+        if let Some(mode) = mode {
+            f.set_permissions(mode)?;
+        }
+        f.sync_all()?;
+        std::fs::rename(&tmp, path)
+    });
+    done.inspect_err(|_| {
+        let _ = std::fs::remove_file(&tmp);
+    })
 }
 
 #[cfg(test)]

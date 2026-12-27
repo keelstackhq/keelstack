@@ -60,10 +60,11 @@ pub struct SyncArgs {
     pub target: Vec<String>,
 }
 
-/// `hoist sync` (spec §19): secrets from a store of your choice to GitHub, Cloudflare and Fly.io.
+/// `hoist sync` (spec §19): the resources and secrets of `sync.toml` at GitHub, Cloudflare and
+/// Fly.io.
 #[derive(Debug, Subcommand)]
 pub enum SyncCommand {
-    /// Show which secrets would be created, updated or deleted; GET only, exit 0
+    /// Show which resources and secrets would be created, updated or deleted; GET only, exit 0
     Plan {
         #[command(flatten)]
         args: SyncArgs,
@@ -73,7 +74,7 @@ pub enum SyncCommand {
         #[command(flatten)]
         args: SyncArgs,
     },
-    /// Write the planned secrets, then re-read; asks for confirmation unless --yes
+    /// Create the missing resources and write the secrets; asks for confirmation unless --yes
     Apply {
         #[command(flatten)]
         args: SyncArgs,
@@ -83,6 +84,33 @@ pub enum SyncCommand {
         /// Also delete secrets hoist pushed that sync.toml no longer lists
         #[arg(long)]
         prune: bool,
+    },
+    /// Give secrets a new value, in their store and everywhere sync.toml uses them
+    Rotate {
+        /// A secret's name, its `store/key`, or an R2 bucket's `credentials` (never a value)
+        #[arg(value_name = "NAME")]
+        names: Vec<String>,
+        /// The sync file (default: sync.toml in -C DIR)
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// Read the new value from stdin instead of a hidden prompt (one secret, with --yes)
+        #[arg(long, requires = "yes")]
+        stdin: bool,
+        /// Do not ask for confirmation (required in non-interactive runs)
+        #[arg(long)]
+        yes: bool,
+    },
+    /// List what already exists at the providers and is not in sync.toml; GET only
+    Import {
+        #[command(flatten)]
+        args: SyncArgs,
+        /// The Fly.io organization to look in (repeatable; default: those in sync.toml, else
+        /// `personal`)
+        #[arg(long, value_name = "SLUG")]
+        fly_org: Vec<String>,
+        /// Add it to sync.toml
+        #[arg(long)]
+        write: bool,
     },
 }
 
@@ -549,6 +577,12 @@ impl Command {
             Command::Sync {
                 command: SyncCommand::Apply { .. },
             } => "sync apply",
+            Command::Sync {
+                command: SyncCommand::Rotate { .. },
+            } => "sync rotate",
+            Command::Sync {
+                command: SyncCommand::Import { .. },
+            } => "sync import",
             Command::Fleet {
                 command: FleetCommand::Plan { .. },
             } => "fleet plan",

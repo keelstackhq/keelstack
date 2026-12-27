@@ -11,6 +11,8 @@ without an `environment:` is drift, and a repository copy is a human step to del
 `hoist sync plan|check|apply` keeps many secrets in line at once: `sync.toml` lists the names per
 GitHub repo or environment, Cloudflare Worker or Pages project and Fly app, and the store (`ee`,
 `.env`, sops, environment, any command) that holds the values (spec §19, `examples/sync.toml`). The
+file can also name the R2 buckets, databases, queues and apps to create. `hoist sync rotate NAME`
+replaces a value in the store and everywhere it is used; `hoist sync import` lists what exists. The
 commands below work on one GitHub secret or on a secrets repo.
 
 `hoist secrets set NAME` seals a value into the repo's Actions secret `NAME`. The value comes from

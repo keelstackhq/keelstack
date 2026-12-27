@@ -1,10 +1,14 @@
-//! `hoist sync plan|check|apply` (spec §19): `sync.toml` says which secrets belong where and which
-//! store holds their values; hoist shows the difference and writes it. No provider gives a secret
-//! back, so a state file with keyed hashes says what this computer pushed last.
+//! `hoist sync plan|check|apply` (spec §19): `sync.toml` says which resources must exist, which
+//! secrets belong where and which store holds their values; hoist shows the difference and makes it
+//! so. `rotate` replaces a value everywhere, `import` writes down what already exists. No provider
+//! gives a secret back, so a state file with keyed hashes says what this computer pushed last.
 
 pub mod config;
 pub mod envfile;
+mod import;
+pub mod infra;
 pub mod remote;
+mod rotate;
 pub mod state;
 pub mod store;
 
@@ -12,12 +16,13 @@ use crate::auth::Secret;
 use crate::cli::{SyncArgs, SyncCommand};
 use crate::config::SecretScope;
 use crate::error::HoistError;
-use crate::http::Http;
+use crate::http::{Http, Service};
 use crate::ops::check::exit_code;
 use crate::org::{confirm, mark_declined};
 use crate::report::{Action, HumanStep, Item, Report};
 use crate::timeutil::{format_rfc3339, now_secs};
 use config::{Defaults, FILE, Place, SecretRef, SyncFile, Target};
+use infra::{Made, Resource};
 use remote::{Failure, Found, Listing};
 use state::{Entry, State};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -36,6 +41,15 @@ pub(crate) const OWN_CREDENTIALS: [&str; 6] = [
 
 /// Values by store and key; a missing key is absent.
 type Values = HashMap<(String, String), Secret>;
+
+/// What this `apply` makes before it writes secrets.
+#[derive(Default)]
+struct Coming {
+    /// State keys of targets that do not exist yet, but will.
+    places: BTreeSet<String>,
+    /// Values no store has yet, by store and key: how hoist makes each, or why it does not.
+    values: BTreeMap<(String, String), Result<String, String>>,
+}
 
 /// One target with what its provider said.
 struct Scope<'a> {
@@ -56,6 +70,15 @@ struct Change<'a> {
     what: What<'a>,
 }
 
+impl Change<'_> {
+    fn id(&self) -> (usize, bool, String) {
+        match &self.what {
+            What::Set(s) => (self.scope, true, s.name.clone()),
+            What::Delete(name) => (self.scope, false, name.clone()),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Plan<'a> {
     items: Vec<Item>,
@@ -64,6 +87,13 @@ struct Plan<'a> {
     deploys: BTreeSet<usize>,
     /// Something `apply` cannot do: it then writes nothing at all.
     blocked: bool,
+}
+
+impl Plan<'_> {
+    /// Which secrets the changes are about, to compare two plans.
+    fn wanted(&self) -> BTreeSet<(usize, bool, String)> {
+        self.changes.iter().map(Change::id).collect()
+    }
 }
 
 fn agent_session() -> bool {
@@ -77,6 +107,17 @@ pub fn run(dir: &Path, command: &SyncCommand, verbose: bool) -> Result<Report, H
         SyncCommand::Plan { args } => ("sync plan", args),
         SyncCommand::Check { args } => ("sync check", args),
         SyncCommand::Apply { args, .. } => ("sync apply", args),
+        SyncCommand::Rotate {
+            names,
+            file,
+            stdin,
+            yes,
+        } => return rotate::run(dir, names, file.as_deref(), (*stdin, *yes), verbose),
+        SyncCommand::Import {
+            args,
+            fly_org,
+            write,
+        } => return import::run(dir, args, fly_org, *write, verbose),
     };
     let agent = agent_session();
     if let (true, SyncCommand::Apply { .. }) = (agent, command) {
@@ -84,22 +125,42 @@ pub fn run(dir: &Path, command: &SyncCommand, verbose: bool) -> Result<Report, H
     }
     let path = dir.join(args.file.as_deref().unwrap_or(Path::new(FILE)));
     let file = load(&path)?;
-    let targets = picked(&file, args)?;
+    let (targets, resources) = picked(&file, args)?;
     let state_path = state::path_for(&path)?;
     let mut state = State::load(&state_path)?;
+    let dir = folder(&path);
     // An agent never makes hoist read a value: its plan compares names only (D-010).
-    let values = match agent {
+    let mut values = match agent {
         true => None,
-        false => Some(read_values(&file, &targets, &folder(&path))?),
+        false => Some(read_values(&file, &targets, &resources, &dir)?),
     };
+    let applying = matches!(command, SyncCommand::Apply { .. });
+    // `apply` needs the tokens; without one a plan says `unknown`.
+    let client = |got: Result<Http, HoistError>| match got {
+        Err(e) if applying => Err(e),
+        Err(e) => Ok(Err(e.to_string())),
+        Ok(http) => Ok(Ok(http)),
+    };
+    let mut made = Vec::new();
+    for resource in resources {
+        let (http, items) = match client(infra::client(resource, verbose))? {
+            Err(why) => (None, vec![resource.item(Action::Unknown, why)]),
+            Ok(http) => {
+                let items = infra::read(&http, resource, values.as_ref());
+                (Some(http), items)
+            }
+        };
+        made.push(Made {
+            resource,
+            http,
+            items,
+        });
+    }
     let mut scopes = Vec::new();
     for target in targets {
-        // `apply` needs the token; without one a plan says `unknown`.
-        let http = remote::client(&target.place, verbose);
-        let (http, found) = match (http, command) {
-            (Err(e), SyncCommand::Apply { .. }) => return Err(e),
-            (Err(e), _) => (None, Found::Unknown(e.to_string())),
-            (Ok(http), _) => {
+        let (http, found) = match client(remote::client(&target.place, verbose))? {
+            Err(why) => (None, Found::Unknown(why)),
+            Ok(http) => {
                 let found = remote::read(&http, &target.place);
                 (Some(http), found)
             }
@@ -110,19 +171,25 @@ pub fn run(dir: &Path, command: &SyncCommand, verbose: bool) -> Result<Report, H
             found,
         });
     }
-    let mut plan = make_plan(&scopes, values.as_ref(), &state);
+    let coming = coming(&file, &scopes, &made, values.as_ref());
+    let mut plan = make_plan(&scopes, values.as_ref(), &state, &coming);
+    plan.items
+        .extend(made.iter().flat_map(|m| m.items.iter().cloned()));
+    plan.items.extend(new_secrets(&scopes, &coming));
     if args.target.is_empty() {
         plan.items.extend(gone_targets(&file, &state));
     }
     let mut failed = Vec::new();
     let mut declined = false;
     let mut human_steps = Vec::new();
-    if let (SyncCommand::Apply { yes, prune, .. }, Some(values)) = (command, &values) {
-        let unread = scopes.iter().any(|s| matches!(s.found, Found::Unknown(_)));
+    if let (SyncCommand::Apply { yes, prune, .. }, Some(known)) = (command, &mut values) {
+        let resource_items = || made.iter().flat_map(|m| &m.items);
+        let unread = scopes.iter().any(|s| matches!(s.found, Found::Unknown(_)))
+            || resource_items().any(|i| i.action == Action::Unknown);
+        let blocked = plan.blocked || resource_items().any(|i| i.action == Action::Drift);
         plan.changes
             .retain(|c| *prune || matches!(c.what, What::Set(_)));
-        let nothing = plan.changes.is_empty() && plan.deploys.is_empty();
-        if plan.blocked || unread {
+        if blocked || unread {
             let mut report = finish(name, plan.items, Vec::new());
             // Never `in sync`: an unreadable place alone would be exit 0.
             report.exit_code = 1;
@@ -133,29 +200,61 @@ pub fn run(dir: &Path, command: &SyncCommand, verbose: bool) -> Result<Report, H
             );
             return Ok(report);
         }
-        if !nothing {
-            let lines = describe(&plan, &scopes);
+        let lines = describe(&plan, &scopes);
+        if !lines.is_empty() {
             declined = !yes && !confirm("hoist sync apply", &lines)?;
-            if !declined {
-                let changes = std::mem::take(&mut plan.changes);
-                let deploys = std::mem::take(&mut plan.deploys);
+        }
+        if !lines.is_empty() && !declined {
+            failed = prepare(&file, &dir, &made, &scopes, &coming)?;
+            let wanted = plan.wanted();
+            let deploys = std::mem::take(&mut plan.deploys);
+            *known = read_values(
+                &file,
+                &scopes.iter().map(|s| s.target).collect::<Vec<_>>(),
+                &made.iter().map(|m| m.resource).collect::<Vec<_>>(),
+                &dir,
+            )?;
+            for m in &mut made {
+                if let Some(http) = &m.http {
+                    m.items = infra::read(http, m.resource, Some(&*known));
+                }
+            }
+            for s in &mut scopes {
+                if let (Found::Absent(_), Some(http)) = (&s.found, &s.http) {
+                    s.found = remote::read(http, &s.target.place);
+                }
+            }
+            // What was made changes no secret; the second plan only has the new values in it.
+            let mut changes = make_plan(&scopes, Some(known), &state, &Coming::default()).changes;
+            changes.retain(|c| wanted.contains(&c.id()));
+            // After a failure the rest is still to be made.
+            let mut after = match failed.is_empty() {
+                true => Coming::default(),
+                false => coming,
+            };
+            after.values.retain(|id, _| !known.contains_key(id));
+            if failed.is_empty() {
                 let mut writer = Writer {
-                    values,
+                    values: known,
                     state: &mut state,
                     path: &state_path,
-                    dir: &folder(&path),
+                    dir: &dir,
                     failed: Vec::new(),
                 };
                 writer.write_all(&mut scopes, &changes, &deploys)?;
                 failed = writer.failed;
-                plan = make_plan(&scopes, Some(values), &state);
-                if args.target.is_empty() {
-                    plan.items.extend(gone_targets(&file, &state));
-                }
                 human_steps = after_steps(&scopes, &changes, &failed);
+            }
+            plan = make_plan(&scopes, Some(known), &state, &after);
+            plan.items.extend(new_secrets(&scopes, &after));
+            plan.items
+                .extend(made.iter().flat_map(|m| m.items.iter().cloned()));
+            if args.target.is_empty() {
+                plan.items.extend(gone_targets(&file, &state));
             }
         }
     }
+    human_steps.extend(deploy_steps(&scopes));
     let mut items = plan.items;
     // The failure says more than the re-read's `create` or `update`.
     items.retain(|i| {
@@ -225,6 +324,12 @@ fn load(path: &Path) -> Result<SyncFile, HoistError> {
             e.kind()
         ),
     })?;
+    parse(&text, path)
+}
+
+/// `text` as the sync file at `path`.
+fn parse(text: &str, path: &Path) -> Result<SyncFile, HoistError> {
+    let file = path.display().to_string();
     let repo = || crate::repo::git::read_repo_local(&folder(path)).map(|(r, _)| (r.owner, r.name));
     let defaults = Defaults {
         repo: &repo,
@@ -232,10 +337,60 @@ fn load(path: &Path) -> Result<SyncFile, HoistError> {
             .ok()
             .map(|v| v.trim().to_string())
             .filter(|v| !v.is_empty()),
+        wrangler: &|rel| wrangler(&folder(path).join(rel)),
     };
-    let parsed = SyncFile::parse(&text, &file, &defaults)?;
+    let parsed = SyncFile::parse(text, &file, &defaults)?;
     refuse_repo_secrets(&parsed, path, &file)?;
+    refuse_two_owners(&parsed, path, &file)?;
     Ok(parsed)
+}
+
+fn wrangler(path: &Path) -> Result<serde_json::Value, HoistError> {
+    let file = path.display().to_string();
+    let bad = |message: String| HoistError::Config {
+        file: file.clone(),
+        message,
+    };
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| bad(format!("cannot read the wrangler config ({})", e.kind())))?;
+    // Neither message quotes the file: it may hold `vars`.
+    match path.extension().is_some_and(|e| e == "toml") {
+        true => toml::from_str(&text).map_err(|_| bad("invalid TOML".into())),
+        false => jsonc_parser::parse_to_serde_value(&text, &Default::default())
+            .map_err(|_| bad("invalid JSONC".into())),
+    }
+}
+
+/// A bucket's rules and access key are declared in hoist.toml (spec §6.2) or here, not in both.
+fn refuse_two_owners(parsed: &SyncFile, path: &Path, file: &str) -> Result<(), HoistError> {
+    let dir = folder(path);
+    if !dir.join("hoist.toml").is_file() {
+        return Ok(());
+    }
+    let own = crate::config::load_root(&dir)?.cloudflare.r2;
+    let Some(bucket) = own.and_then(|r| r.bucket) else {
+        return Ok(());
+    };
+    let both = parsed.resources.iter().any(|r| match &r.kind {
+        infra::Kind::R2 {
+            settings,
+            credentials,
+        } => {
+            r.name == bucket
+                && (credentials.is_some() || **settings != infra::plain_bucket(&bucket))
+        }
+        _ => false,
+    });
+    match both {
+        true => Err(HoistError::Config {
+            file: file.to_string(),
+            message: format!(
+                "hoist.toml `[cloudflare.r2]` already sets up bucket `{bucket}`; keep its rules and \
+                 access key in one of the two files"
+            ),
+        }),
+        false => Ok(()),
+    }
 }
 
 /// `[github] secret_scope = "environment"` keeps this repo's secrets out of the repository
@@ -267,36 +422,211 @@ fn refuse_repo_secrets(parsed: &SyncFile, path: &Path, file: &str) -> Result<(),
     }
 }
 
-fn picked<'f>(file: &'f SyncFile, args: &SyncArgs) -> Result<Vec<&'f Target>, HoistError> {
+fn picked<'f>(
+    file: &'f SyncFile,
+    args: &SyncArgs,
+) -> Result<(Vec<&'f Target>, Vec<&'f Resource>), HoistError> {
     for want in &args.target {
-        if !file.targets.iter().any(|t| t.place.picked_by(want)) {
-            let ids: Vec<String> = file.targets.iter().map(|t| t.place.id()).collect();
+        if !file.targets.iter().any(|t| t.place.picked_by(want))
+            && !file.resources.iter().any(|r| r.picked_by(want))
+        {
+            let ids: Vec<String> = file
+                .resources
+                .iter()
+                .map(Resource::id)
+                .chain(file.targets.iter().map(|t| t.place.id()))
+                .collect();
             return Err(HoistError::Usage(format!(
                 "--target {want}: no such target; this file has {}",
                 ids.join(", ")
             )));
         }
     }
-    let all = file.targets.iter();
-    Ok(all
-        .filter(|t| args.target.is_empty() || args.target.iter().any(|w| t.place.picked_by(w)))
-        .collect())
+    let all = args.target.is_empty();
+    Ok((
+        file.targets
+            .iter()
+            .filter(|t| all || args.target.iter().any(|w| t.place.picked_by(w)))
+            .collect(),
+        file.resources
+            .iter()
+            .filter(|r| all || args.target.iter().any(|w| r.picked_by(w)))
+            .collect(),
+    ))
 }
 
-/// Every value the picked targets need; each store is read once.
-fn read_values(file: &SyncFile, targets: &[&Target], dir: &Path) -> Result<Values, HoistError> {
-    let mut wanted: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+/// Every value the picked targets and resources need; each store is read once.
+fn read_values(
+    file: &SyncFile,
+    targets: &[&Target],
+    resources: &[&Resource],
+    dir: &Path,
+) -> Result<Values, HoistError> {
+    let mut wanted: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    let mut fresh = BTreeSet::new();
     for s in targets.iter().flat_map(|t| &t.secrets) {
-        wanted.entry(&s.store).or_default().insert(&s.key);
+        wanted
+            .entry(s.store.clone())
+            .or_default()
+            .insert(s.key.clone());
+        if s.generate.is_some() {
+            fresh.insert(s.store.as_str());
+        }
+    }
+    for c in resources.iter().filter_map(|r| r.credentials()) {
+        fresh.insert(c.store.as_str());
+        for (store, key) in c.refs() {
+            wanted.entry(store).or_default().insert(key);
+        }
     }
     let mut out = Values::new();
-    for (name, keys) in wanted {
-        let keys: Vec<&str> = keys.into_iter().collect();
-        for (key, value) in store::read(name, &file.stores[name], dir, &keys)? {
+    for (name, keys) in &wanted {
+        let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
+        let fresh = fresh.contains(name.as_str());
+        for (key, value) in store::read(name, &file.stores[name], dir, &keys, fresh)? {
             out.insert((name.to_string(), key), value);
         }
     }
     Ok(out)
+}
+
+/// What `apply` will make, from what was read. A new value never replaces one that is in use: the
+/// store may have lost it, and data may be encrypted with it.
+fn coming(file: &SyncFile, scopes: &[Scope], made: &[Made], values: Option<&Values>) -> Coming {
+    let mut out = Coming::default();
+    for s in scopes {
+        let brought = made
+            .iter()
+            .any(|m| m.resource.brings(&s.target.place) && creates(m));
+        if brought {
+            out.places.insert(s.target.place.state_key());
+        }
+    }
+    let Some(values) = values else {
+        return out;
+    };
+    let mut add = |id: (String, String), how: String| {
+        if values.contains_key(&id) {
+            return;
+        }
+        let uses = |s: &&SecretRef| (&s.store, &s.key) == (&id.0, &id.1);
+        let live = scopes.iter().find_map(|scope| {
+            let Found::Listed(live) = &scope.found else {
+                return None;
+            };
+            let s = scope.target.secrets.iter().find(uses)?;
+            live.contains_key(&s.name)
+                .then(|| format!("{}/{}", scope.target.place.id(), s.name))
+        });
+        let left_out = file.targets.iter().find(|t| {
+            t.secrets.iter().any(|s| uses(&s))
+                && !scopes
+                    .iter()
+                    .any(|s| s.target.place.state_key() == t.place.state_key())
+        });
+        let made = match (live, left_out) {
+            (Some(at), _) => Err(format!(
+                "{at} has a value, but store `{}` has none for `{}`; put the value in use there, \
+                 or run `hoist sync rotate {}` to replace it with a new one",
+                id.0, id.1, id.1
+            )),
+            (None, Some(t)) => Err(format!(
+                "hoist would make a new value, but {} uses it too; run without --target",
+                t.place.id()
+            )),
+            (None, None) => Ok(how),
+        };
+        out.values.insert(id, made);
+    };
+    for s in scopes.iter().flat_map(|s| &s.target.secrets) {
+        if let Some(g) = s.generate {
+            add((s.store.clone(), s.key.clone()), g.describe());
+        }
+    }
+    for m in made.iter().filter(|m| m.mints()) {
+        for id in m.resource.credentials().iter().flat_map(|c| c.refs()) {
+            add(
+                id,
+                format!("the access key of R2 bucket `{}`", m.resource.name),
+            );
+        }
+    }
+    out
+}
+
+fn creates(m: &Made) -> bool {
+    m.items.iter().any(|i| i.action == Action::Create)
+}
+
+/// The secrets hoist generates, once per store key.
+fn generated<'a>(
+    scopes: &'a [Scope],
+    coming: &'a Coming,
+) -> impl Iterator<Item = (&'a SecretRef, infra::Generate, &'a Result<String, String>)> {
+    let mut seen = BTreeSet::new();
+    scopes
+        .iter()
+        .flat_map(|s| &s.target.secrets)
+        .filter_map(move |s| {
+            let how = coming.values.get(&(s.store.clone(), s.key.clone()))?;
+            let g = s.generate?;
+            seen.insert((&s.store, &s.key)).then_some((s, g, how))
+        })
+}
+
+fn new_secrets(scopes: &[Scope], coming: &Coming) -> Vec<Item> {
+    generated(scopes, coming)
+        .map(|(s, g, how)| match how {
+            Ok(_) => infra::new_secret(s, g, Action::Create, None),
+            Err(why) => infra::new_secret(s, g, Action::Drift, Some(why.clone())),
+        })
+        .collect()
+}
+
+/// Before any secret goes out: the resources, then the new values, each kept in its store first.
+/// The items that failed; what comes after one is not tried.
+fn prepare(
+    file: &SyncFile,
+    dir: &Path,
+    made: &[Made],
+    scopes: &[Scope],
+    coming: &Coming,
+) -> Result<Vec<Item>, HoistError> {
+    // A GET, so a token without the permission stops the run before the first write.
+    let mint = made.iter().find(|m| m.mints());
+    let groups = match mint.and_then(|m| m.http.as_ref()) {
+        Some(http) => crate::r2::permission_groups(http)?,
+        None => Vec::new(),
+    };
+    for m in made {
+        if let Err(item) = m.make() {
+            return Ok(vec![*item]);
+        }
+    }
+    for m in made.iter().filter(|m| m.mints()) {
+        let keep = |name: &str, pairs: &[(String, Secret)]| {
+            store::put(name, &file.stores[name], dir, pairs)
+        };
+        if let Err(item) = m.mint(&groups, keep) {
+            return Ok(vec![*item]);
+        }
+    }
+    for (s, g, how) in generated(scopes, coming) {
+        if how.is_err() {
+            continue;
+        }
+        let pair = [(s.key.clone(), g.value()?)];
+        if let Err(e) = store::put(&s.store, &file.stores[&s.store], dir, &pair) {
+            let why = format!("failed: {e}");
+            return Ok(vec![infra::new_secret(s, g, Action::Drift, Some(why))]);
+        }
+    }
+    Ok(Vec::new())
+}
+
+/// A target only your own deploy makes: the rest of the file does not wait for it.
+fn waits(place: &Place) -> bool {
+    matches!(place, Place::Worker { .. })
 }
 
 fn item(place: &Place, name: &str, action: Action, reason: impl Into<String>) -> Item {
@@ -324,14 +654,25 @@ fn target_item(place: &Place, action: Action, reason: impl Into<String>) -> Item
 
 /// What differs, from what was read; no request and no write. `values` is `None` when hoist must
 /// not read any.
-fn make_plan<'a>(scopes: &[Scope<'a>], values: Option<&Values>, state: &State) -> Plan<'a> {
+fn make_plan<'a>(
+    scopes: &[Scope<'a>],
+    values: Option<&Values>,
+    state: &State,
+    coming: &Coming,
+) -> Plan<'a> {
     let mut plan = Plan::default();
+    let empty = Listing::new();
     for (i, scope) in scopes.iter().enumerate() {
         let Scope { target, found, .. } = scope;
         let place = &target.place;
         let live = match found {
             Found::Listed(live) => live,
-            Found::Blocked(why) => {
+            Found::Absent(_) if coming.places.contains(&place.state_key()) => &empty,
+            Found::Absent(why) if waits(place) => {
+                plan.items.push(target_item(place, Action::Pending, why));
+                continue;
+            }
+            Found::Absent(why) | Found::Blocked(why) => {
                 plan.blocked = true;
                 plan.items.push(target_item(place, Action::Drift, why));
                 continue;
@@ -345,7 +686,7 @@ fn make_plan<'a>(scopes: &[Scope<'a>], values: Option<&Values>, state: &State) -
         let known = state.targets.get(&key);
         for s in &target.secrets {
             let entry = known.and_then(|t| t.secrets.get(&s.name));
-            let (action, reason) = judge(s, live, entry, values, state, &key);
+            let (action, reason) = judge(s, live, entry, values, state, &key, coming);
             match action {
                 Action::Create | Action::Update => plan.changes.push(Change {
                     scope: i,
@@ -404,6 +745,7 @@ fn judge(
     values: Option<&Values>,
     state: &State,
     target: &str,
+    coming: &Coming,
 ) -> (Action, String) {
     let from = match s.key == s.name {
         true => format!("store `{}`", s.store),
@@ -419,8 +761,22 @@ fn judge(
             ),
         };
     };
-    let Some(value) = values.get(&(s.store.clone(), s.key.clone())) else {
-        return (Action::Drift, format!("no value in {from}; add it there"));
+    let id = (s.store.clone(), s.key.clone());
+    let Some(value) = values.get(&id) else {
+        return match coming.values.get(&id) {
+            Some(Ok(how)) => (Action::Create, format!("missing; gets {how}")),
+            Some(Err(why)) => (Action::Drift, why.clone()),
+            // Not hoist's yet, and it works: a store without its value is no reason to stop.
+            None if there.is_some_and(|t| !t.plain) && entry.is_none() => (
+                Action::Unknown,
+                format!(
+                    "exists, but {from} has no value for it, so hoist leaves it as it is; put the \
+                     value there, or run `hoist sync rotate {}` for a new one",
+                    s.key
+                ),
+            ),
+            None => (Action::Drift, format!("no value in {from}; add it there")),
+        };
     };
     let Some(there) = there else {
         return (Action::Create, format!("missing; value from {from}"));
@@ -489,7 +845,34 @@ fn gone_targets(file: &SyncFile, state: &State) -> Vec<Item> {
 
 /// The lines of the question `apply` asks.
 fn describe(plan: &Plan, scopes: &[Scope]) -> Vec<String> {
-    let mut lines = Vec::new();
+    // Resources and new values first, as they are made first.
+    let first = ["r2_token", "new-secret"];
+    let own = |i: &&Item| {
+        matches!(i.action, Action::Create | Action::Update)
+            && !plan.changes.iter().any(|c| match &c.what {
+                What::Set(s) => {
+                    let it = item(&scopes[c.scope].target.place, &s.name, Action::Ok, "");
+                    (&it.kind, &it.key) == (&i.kind, &i.key)
+                }
+                What::Delete(_) => false,
+            })
+            && i.kind != "sync-target"
+    };
+    let mut made: Vec<&Item> = plan.items.iter().filter(own).collect();
+    made.sort_by_key(|i| first.iter().position(|k| *k == i.kind).map_or(0, |n| n + 1));
+    let mut lines: Vec<String> = made
+        .iter()
+        .map(|i| {
+            format!(
+                "{} {}/{} {}: {}",
+                i.action.as_str(),
+                i.area,
+                i.kind,
+                i.key,
+                i.reason
+            )
+        })
+        .collect();
     for c in &plan.changes {
         let place = &scopes[c.scope].target.place;
         lines.push(match &c.what {
@@ -622,7 +1005,7 @@ impl Writer<'_> {
                 };
             }
             self.state.save(self.path)?;
-            if let Found::Unknown(why) | Found::Blocked(why) = &scope.found {
+            if let Found::Unknown(why) | Found::Absent(why) | Found::Blocked(why) = &scope.found {
                 // An `unknown` alone would be exit 0.
                 self.failed.push(target_item(
                     place,
@@ -684,6 +1067,20 @@ fn fly_config(state: &Path) -> Result<PathBuf, HoistError> {
     make.create(&dir)
         .map_err(|e| HoistError::Io(format!("cannot create {}: {}", dir.display(), e.kind())))?;
     Ok(dir)
+}
+
+/// The Workers that only your own deploy makes.
+fn deploy_steps(scopes: &[Scope]) -> Vec<HumanStep> {
+    let step = |s: &Scope| match &s.found {
+        Found::Absent(why) if waits(&s.target.place) => Some(HumanStep {
+            id: format!("deploy:{}", s.target.place.id()),
+            title: why.clone(),
+            url: String::new(),
+            status: "pending".into(),
+        }),
+        _ => None,
+    };
+    scopes.iter().filter_map(step).collect()
 }
 
 /// Places where a stored value is not live yet, for the owner to know.

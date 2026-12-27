@@ -136,7 +136,7 @@ impl DesiredR2 {
 }
 
 /// R2 bucket names: 3 to 63 of `[a-z0-9-]`, no leading or trailing `-`.
-fn valid_bucket(name: &str) -> bool {
+pub(crate) fn valid_bucket(name: &str) -> bool {
     (3..=63).contains(&name.len())
         && name
             .bytes()
@@ -411,6 +411,100 @@ fn rule_differences(live: &Value, want: &DesiredR2, days_wanted: u32) -> Vec<Str
     out
 }
 
+/// The items of the bucket itself, its lifecycle rule and its CORS rule: kind, key, action, reason.
+pub(crate) fn diff_bucket(
+    r2: &DesiredR2,
+    l: &LiveR2,
+    push: &mut dyn FnMut(&str, &str, Action, String),
+) {
+    let bucket = &r2.bucket;
+    match l.bucket.as_got() {
+        Err(w) => push("r2_bucket", bucket, Action::Unknown, w.to_string()),
+        Ok(true) => push("r2_bucket", bucket, Action::Ok, "exists".into()),
+        Ok(false) => push(
+            "r2_bucket",
+            bucket,
+            Action::Create,
+            "missing; would create the bucket".into(),
+        ),
+    }
+    let missing = matches!(l.bucket.as_got(), Ok(false));
+    if let Some(days) = r2.retention_days {
+        match l.rules.as_got() {
+            _ if missing => push(
+                "r2_lifecycle",
+                bucket,
+                Action::Create,
+                format!("bucket missing; would add rule `{RULE_ID}`"),
+            ),
+            Err(w) => push("r2_lifecycle", bucket, Action::Unknown, w.to_string()),
+            Ok(rules) => {
+                let found = rules
+                    .iter()
+                    .find(|r| r.get("id").and_then(Value::as_str) == Some(RULE_ID));
+                match found {
+                    None => push(
+                        "r2_lifecycle",
+                        bucket,
+                        Action::Create,
+                        format!("no rule `{RULE_ID}`; would add it"),
+                    ),
+                    Some(rule) => match rule_differences(rule, r2, days).as_slice() {
+                        [] => push(
+                            "r2_lifecycle",
+                            bucket,
+                            Action::Ok,
+                            format!("objects under `{}` expire after {days} days", r2.prefix),
+                        ),
+                        diffs => push(
+                            "r2_lifecycle",
+                            bucket,
+                            Action::Update,
+                            format!("rule `{RULE_ID}` differs, {}", diffs.join("; ")),
+                        ),
+                    },
+                }
+            }
+        }
+    }
+    if let Some(want) = &r2.cors {
+        match l.cors.as_got() {
+            _ if missing => push(
+                "r2_cors",
+                bucket,
+                Action::Create,
+                format!("bucket missing; would add CORS rule `{CORS_ID}`"),
+            ),
+            Err(w) => push("r2_cors", bucket, Action::Unknown, w.to_string()),
+            Ok(rules) => {
+                let found = rules
+                    .iter()
+                    .find(|r| r.get("id").and_then(Value::as_str) == Some(CORS_ID));
+                match found.map(|r| cors_differences(r, want)) {
+                    None => push(
+                        "r2_cors",
+                        bucket,
+                        Action::Create,
+                        format!("no CORS rule `{CORS_ID}`; would add it"),
+                    ),
+                    Some(d) if d.is_empty() => push(
+                        "r2_cors",
+                        bucket,
+                        Action::Ok,
+                        format!("{} from {}", want.methods.join(","), want.origins.join(",")),
+                    ),
+                    Some(d) => push(
+                        "r2_cors",
+                        bucket,
+                        Action::Update,
+                        format!("rule `{CORS_ID}` differs, {}", d.join("; ")),
+                    ),
+                }
+            }
+        }
+    }
+}
+
 /// The `r2_bucket`, `r2_lifecycle` and `r2_token` items. Externally managed Cloudflare
 /// resources are never created or updated: `drift`.
 pub fn diff(d: &Desired, live: &LiveCloudflare) -> Vec<Item> {
@@ -445,100 +539,7 @@ pub fn diff(d: &Desired, live: &LiveCloudflare) -> Vec<Item> {
                 push("r2_cors", bucket, Action::Unknown, "not read".into());
             }
         }
-        Some(l) => {
-            match l.bucket.as_got() {
-                Err(w) => push("r2_bucket", bucket, Action::Unknown, w.to_string()),
-                Ok(true) => push("r2_bucket", bucket, Action::Ok, "exists".into()),
-                Ok(false) => push(
-                    "r2_bucket",
-                    bucket,
-                    Action::Create,
-                    "missing; would create the bucket".into(),
-                ),
-            }
-            let missing = matches!(l.bucket.as_got(), Ok(false));
-            if let Some(days) = r2.retention_days {
-                match l.rules.as_got() {
-                    _ if missing => push(
-                        "r2_lifecycle",
-                        bucket,
-                        Action::Create,
-                        format!("bucket missing; would add rule `{RULE_ID}`"),
-                    ),
-                    Err(w) => push("r2_lifecycle", bucket, Action::Unknown, w.to_string()),
-                    Ok(rules) => {
-                        let found = rules
-                            .iter()
-                            .find(|r| r.get("id").and_then(Value::as_str) == Some(RULE_ID));
-                        match found {
-                            None => push(
-                                "r2_lifecycle",
-                                bucket,
-                                Action::Create,
-                                format!("no rule `{RULE_ID}`; would add it"),
-                            ),
-                            Some(rule) => match rule_differences(rule, r2, days).as_slice() {
-                                [] => push(
-                                    "r2_lifecycle",
-                                    bucket,
-                                    Action::Ok,
-                                    format!(
-                                        "objects under `{}` expire after {days} days",
-                                        r2.prefix
-                                    ),
-                                ),
-                                diffs => push(
-                                    "r2_lifecycle",
-                                    bucket,
-                                    Action::Update,
-                                    format!("rule `{RULE_ID}` differs, {}", diffs.join("; ")),
-                                ),
-                            },
-                        }
-                    }
-                }
-            }
-            if let Some(want) = &r2.cors {
-                match l.cors.as_got() {
-                    _ if missing => push(
-                        "r2_cors",
-                        bucket,
-                        Action::Create,
-                        format!("bucket missing; would add CORS rule `{CORS_ID}`"),
-                    ),
-                    Err(w) => push("r2_cors", bucket, Action::Unknown, w.to_string()),
-                    Ok(rules) => {
-                        let found = rules
-                            .iter()
-                            .find(|r| r.get("id").and_then(Value::as_str) == Some(CORS_ID));
-                        match found.map(|r| cors_differences(r, want)) {
-                            None => push(
-                                "r2_cors",
-                                bucket,
-                                Action::Create,
-                                format!("no CORS rule `{CORS_ID}`; would add it"),
-                            ),
-                            Some(d) if d.is_empty() => push(
-                                "r2_cors",
-                                bucket,
-                                Action::Ok,
-                                format!(
-                                    "{} from {}",
-                                    want.methods.join(","),
-                                    want.origins.join(",")
-                                ),
-                            ),
-                            Some(d) => push(
-                                "r2_cors",
-                                bucket,
-                                Action::Update,
-                                format!("rule `{CORS_ID}` differs, {}", d.join("; ")),
-                            ),
-                        }
-                    }
-                }
-            }
-        }
+        Some(l) => diff_bucket(r2, l, &mut push),
     }
     if r2.retention_days.is_none() {
         return items;
@@ -639,7 +640,8 @@ pub fn plan(d: &Desired, items: &[Item]) -> Vec<R2Change> {
     out
 }
 
-fn account(d: &Desired) -> Result<&str, HoistError> {
+/// The account id of hoist.toml or the environment.
+pub fn account(d: &Desired) -> Result<&str, HoistError> {
     d.cloudflare
         .account_id
         .as_ref()
@@ -659,20 +661,29 @@ pub fn permission_groups(cf: &Http) -> Result<Vec<String>, HoistError> {
 }
 
 /// `POST /accounts/{a}/r2/buckets`.
-pub fn create_bucket(cf: &Http, d: &Desired, bucket: &str) -> Result<(), HoistError> {
-    let path = format!("/accounts/{}/r2/buckets", seg(account(d)?));
-    cf.send_json(Method::Post, &path, Some(&json!({ "name": bucket })))?;
+/// `location`: a hint, used only now.
+pub fn create_bucket(
+    cf: &Http,
+    account: &str,
+    bucket: &str,
+    location: Option<&str>,
+) -> Result<(), HttpError> {
+    let path = format!("/accounts/{}/r2/buckets", seg(account));
+    let mut body = json!({ "name": bucket });
+    if let Some(l) = location {
+        body["locationHint"] = json!(l);
+    }
+    cf.send_json(Method::Post, &path, Some(&body))?;
     Ok(())
 }
 
 /// Read the rules again, replace (or append) the hoist rule and `PUT` the whole list.
 pub fn write_lifecycle(
     cf: &Http,
-    d: &Desired,
+    account: &str,
     bucket: &str,
     rule: &Value,
 ) -> Result<(), HoistError> {
-    let account = account(d)?;
     let live = match read_rules(cf, account, bucket)? {
         Fetch::Got(rules) => rules,
         Fetch::Unknown(w) => return Err(HoistError::Network(w)),
@@ -697,8 +708,7 @@ pub fn write_lifecycle(
 }
 
 /// Read the CORS rules again, replace (or append) the hoist rule and `PUT` the whole list.
-pub fn write_cors(cf: &Http, d: &Desired, bucket: &str, rule: &Value) -> Result<(), HoistError> {
-    let account = account(d)?;
+pub fn write_cors(cf: &Http, account: &str, bucket: &str, rule: &Value) -> Result<(), HoistError> {
     let live = match read_cors(cf, account, bucket)? {
         Fetch::Got(rules) => rules,
         Fetch::Unknown(w) => return Err(HoistError::Network(w)),
@@ -714,12 +724,11 @@ pub fn write_cors(cf: &Http, d: &Desired, bucket: &str, rule: &Value) -> Result<
 /// Mint the user API token that reads and writes `bucket` only. Returns its id and value.
 pub fn mint_token(
     cf: &Http,
-    d: &Desired,
+    account: &str,
     name: &str,
     bucket: &str,
     groups: &[String],
 ) -> Result<(String, Secret), HoistError> {
-    let account = account(d)?;
     let scope = MintScope {
         resource: format!("com.cloudflare.edge.r2.bucket.{account}_default_{bucket}"),
         // The credentials cannot be read back or rotated by hoist: a silent expiry would
@@ -733,23 +742,23 @@ pub fn mint_token(
 /// The four credential lines: access key id (the token id), secret access key (lower-case hex
 /// SHA-256 of the token value), bucket and endpoint.
 pub fn credentials(
-    d: &Desired,
+    account: &str,
     bucket: &str,
     token_id: &str,
     token_value: &Secret,
-) -> Result<Vec<(&'static str, Secret)>, HoistError> {
+) -> Vec<(&'static str, Secret)> {
     let digest = Sha256::digest(token_value.expose().as_bytes());
     let secret = digest.iter().fold(String::with_capacity(64), |mut s, b| {
         s.push_str(&format!("{b:02x}"));
         s
     });
-    Ok(vec![
+    vec![
         ("R2_ACCESS_KEY_ID", Secret::from(token_id)),
         ("R2_SECRET_ACCESS_KEY", Secret::from(secret)),
         ("R2_BUCKET", Secret::from(bucket)),
         (
             "R2_ENDPOINT",
-            Secret::from(format!("https://{}.r2.cloudflarestorage.com", account(d)?)),
+            Secret::from(format!("https://{account}.r2.cloudflarestorage.com")),
         ),
-    ])
+    ]
 }
