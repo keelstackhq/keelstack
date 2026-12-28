@@ -360,9 +360,22 @@ fn central(path: &Path) -> Option<(PathBuf, String)> {
         dir = all;
     };
     let path = std::path::absolute(path).ok()?;
-    // The file may be a link too.
+    // The file may be a link too, and a link may lead into the folder or out of it.
     let target = std::fs::canonicalize(&path).ok();
-    let dirs = [real(&folder(&path)), target.map(|t| folder(&t))];
+    let mut written = PathBuf::new();
+    for part in folder(&path).components() {
+        match part {
+            std::path::Component::ParentDir => {
+                written.pop();
+            }
+            part => written.push(part),
+        }
+    }
+    let dirs = [
+        real(&folder(&path)),
+        target.map(|t| folder(&t)),
+        Some(written),
+    ];
     dirs.into_iter().flatten().find_map(within)
 }
 

@@ -239,6 +239,29 @@ impl<'a> Page<'a> {
         })
     }
 
+    /// The same for an app that was not found. A token that may not list an organization may get a
+    /// 404 for its apps, so such an app is missing only when its organization could be listed: the one
+    /// a file names, else every one hoist looked in.
+    fn unread_app(&self, app: &str) -> bool {
+        let all = self.projects.iter().flat_map(|p| &p.file.resources);
+        let orgs: Vec<&str> = all
+            .filter(|r| r.name == app)
+            .filter_map(|r| match &r.kind {
+                Kind::FlyApp { org } => Some(org.as_str()),
+                _ => None,
+            })
+            .collect();
+        let own = format!("app/{app}");
+        match orgs.is_empty() {
+            true => {
+                let one = |i: &Item| i.kind != "sync-import" || i.key.starts_with("app/");
+                let mut fly = self.found.items.iter().filter(|i| i.area == "fly");
+                self.unread("fly", &[&own]) || fly.any(|i| !one(i))
+            }
+            false => self.unread("fly", &[&[own.as_str()], &orgs[..]].concat()),
+        }
+    }
+
     /// The verdict on something that exists, from the projects that declare it.
     fn exists(&self, owners: &[&Project]) -> (Action, String) {
         let all: Vec<&str> = owners.iter().map(|p| p.name.as_str()).collect();
@@ -299,7 +322,7 @@ impl<'a> Page<'a> {
                 Kind::D1 => self.unread("cloudflare", &["d1/database"]),
                 Kind::Queue => self.unread("cloudflare", &["queues"]),
                 Kind::Pages { .. } => self.unread("cloudflare", &["pages_project"]),
-                Kind::FlyApp { .. } => self.unread("fly", &[&r.name]),
+                Kind::FlyApp { .. } => self.unread_app(&r.name),
             };
             if unread {
                 self.say(&[], r.item(Action::Unknown, "could not be read"), None);
@@ -411,7 +434,7 @@ impl<'a> Page<'a> {
                 Place::Github { .. } => self.unread(area, &[&format!("{repo} environments")]),
                 Place::Worker { .. } => self.unread(area, &["worker"]),
                 Place::Pages { .. } => self.unread(area, &["pages_project"]),
-                Place::Fly { app, .. } => self.unread(area, &[app]),
+                Place::Fly { app, .. } => self.unread_app(app),
             };
         let what = match unread {
             true => (Action::Unknown, "could not be read"),

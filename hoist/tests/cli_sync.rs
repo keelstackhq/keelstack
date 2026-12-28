@@ -1578,12 +1578,22 @@ fn a_project_file_names_its_own_repo_and_origin_is_never_used() {
     fs::copy(blog.join("sync.toml"), blog.join("more/sync.toml")).unwrap();
     std::os::unix::fs::symlink(&blog, w.repo.path().join("b")).unwrap();
     std::os::unix::fs::symlink(blog.join("sync.toml"), w.repo.path().join("c.toml")).unwrap();
+    // Links that lead out of the folder.
+    let infra = w.repo.path().join("infra/blog");
+    fs::create_dir_all(&infra).unwrap();
+    fs::copy(blog.join("sync.toml"), infra.join("sync.toml")).unwrap();
+    std::os::unix::fs::symlink(&infra, w.repo.path().join("projects/out")).unwrap();
+    fs::create_dir(w.repo.path().join("other")).unwrap();
+    let all = w.repo.path().join("other/projects");
+    std::os::unix::fs::symlink(w.repo.path().join("infra"), all).unwrap();
     for file in [
         "projects/shop/../blog/sync.toml",
         "projects/blog/prod.toml",
         "projects/blog/more/sync.toml",
         "b/sync.toml",
         "c.toml",
+        "projects/out/sync.toml",
+        "other/projects/blog/sync.toml",
     ] {
         let r = w.run(&live, &["plan", "--file", file], &[], 3);
         let why = r["error"]["message"].as_str().unwrap();
@@ -1876,6 +1886,46 @@ fn a_checkout_in_a_folder_called_projects_is_its_own_repo() {
     let file = app.join("sync.toml");
     let r = w.run(&live, &["plan", "--file", file.to_str().unwrap()], &[], 0);
     assert_eq!(item(&r, "acme/app/KEY")["action"], "create");
+    // Also when a link in such a folder leads to it.
+    fs::create_dir(w.repo.path().join("projects")).unwrap();
+    std::os::unix::fs::symlink(&app, w.repo.path().join("projects/app")).unwrap();
+    let args = ["plan", "--file", "projects/app/sync.toml"];
+    let r = w.run(&live, &args, &[], 0);
+    assert_eq!(item(&r, "acme/app/KEY")["action"], "create");
+}
+
+#[test]
+fn a_fly_app_of_an_organization_that_cannot_be_listed_is_not_called_missing() {
+    let target =
+        |n: &str| format!("[[target]]\ntype = \"fly\"\napp = \"{n}\"\nsecrets = [\"DB\"]\n");
+    let app = |n: &str, org: &str| {
+        format!("[[resource]]\ntype = \"fly-app\"\nname = \"{n}\"\norg = \"{org}\"\n")
+    };
+    let body = [
+        app("a1", "shut"),
+        app("a2", "open"),
+        target("a1"),
+        target("a3"),
+    ]
+    .concat();
+    let w = central(&[("shop", &project("acme/shop", &body))]);
+    for status in [403, 404, 500] {
+        // Every `/apps/<app>` is a 404.
+        let live = api(&[
+            ("GET /apps?org_slug=shut", status, "{}"),
+            ("GET /apps?org_slug=open", 200, r#"{"apps":[]}"#),
+        ]);
+        let r = w.run(&live, &["overview"], &[], 1);
+        let of = |key: &str| -> Vec<&str> {
+            let all = r["items"].as_array().unwrap().iter();
+            all.filter(|i| i["key"] == key)
+                .map(|i| i["action"].as_str().unwrap())
+                .collect()
+        };
+        assert_eq!(of("a1"), ["unknown", "unknown"], "{status}: {r}");
+        assert_eq!(of("a2"), ["drift"], "{status}: {r}");
+        assert_eq!(of("a3"), ["unknown"], "{status}: {r}");
+    }
 }
 
 #[test]
@@ -1916,7 +1966,8 @@ fn the_overview_finds_a_fly_app_in_an_organization_no_file_names() {
             .map(|i| i["action"].as_str().unwrap())
             .collect()
     };
-    assert_eq!(of("a3"), ["unknown", "unknown"], "{r}");
+    assert_eq!(of("a3"), ["unknown"], "{r}");
+    assert_eq!(of("app/a3"), ["unknown"], "{r}");
     assert_eq!(of("a4"), ["drift"], "{r}");
 }
 

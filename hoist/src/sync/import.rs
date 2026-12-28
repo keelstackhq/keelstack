@@ -807,8 +807,12 @@ impl<'a> Finder<'a> {
             }
             match http.get_json(&format!("/apps/{}", seg(name))) {
                 Ok(Fetched::NotFound) => {}
-                Ok(Fetched::Forbidden(why)) => self.unread("fly", name, why),
-                Err(e) => self.unread("fly", name, format!("cannot be read: {e}")),
+                Ok(Fetched::Forbidden(why)) => self.unread("fly", &format!("app/{name}"), why),
+                Err(e) => self.unread(
+                    "fly",
+                    &format!("app/{name}"),
+                    format!("cannot be read: {e}"),
+                ),
                 Ok(app) => self.app(&http, name, Some(app), "personal"),
             }
         }
