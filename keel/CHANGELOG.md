@@ -4,6 +4,8 @@ All notable changes to keel. The format follows [Keep a Changelog](https://keepa
 
 ## Unreleased
 
+## 0.32.0 - 2026-12-28
+
 ## 0.31.0 - 2026-12-25
 
 - keel up/migrate: a failed PR lookup reuses the open settings branch, `migrate --finish` failures show bosun's message and fix, only keel's own worktree is removed (no repo-wide `git worktree prune`), and the migrate lock file is no longer truncated.
