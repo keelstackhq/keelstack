@@ -7449,6 +7449,7 @@ mod tests {
         ("hoist secrets edit prod", true), ("hoist --root x secrets sync", true),
         ("hoist sync apply --yes", true), ("env -u CLAUDECODE hoist -C x sync --file s.toml apply", true),
         ("hoist sync rotate DB --yes", true), ("hoist sync import --write", false),
+        ("hoist sync overview --write", false),
         ("hoist sync plan", false), ("hoist sync check --target fly", false), ("grep 'hoist sync apply' docs/secrets.md", false),
         ("cat ~/.config/sops/age/keys.txt", true), ("cat ~/.config/sops/age/*", true),
         ("cd ~/.config/sops; cat age/keys.txt", true), ("cat /proc/self/environ", true),

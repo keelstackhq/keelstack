@@ -100,15 +100,34 @@ pub enum SyncCommand {
         #[arg(long)]
         yes: bool,
     },
-    /// List what already exists at the providers and is not in sync.toml; GET only
+    /// List what already exists at the providers and is not in sync.toml; GET only. In
+    /// `projects/<name>/sync.toml` it leaves out what another project has
     Import {
         #[command(flatten)]
         args: SyncArgs,
+        /// Only Cloudflare and Fly.io names that contain TEXT, in any case (repeatable; default in
+        /// `projects/<name>/`: that name; "" for all)
+        #[arg(long = "match", value_name = "TEXT")]
+        matching: Vec<String>,
+        /// The project's GitHub repo, written into a new sync.toml
+        #[arg(long, value_name = "OWNER/NAME")]
+        repo: Option<String>,
         /// The Fly.io organization to look in (repeatable; default: those in sync.toml, else
         /// `personal`)
         #[arg(long, value_name = "SLUG")]
         fly_org: Vec<String>,
         /// Add it to sync.toml
+        #[arg(long)]
+        write: bool,
+    },
+    /// All projects of a central repo (`projects/*/sync.toml` in -C DIR) as one Markdown page: what
+    /// each has, and what no project has; GET only, exit 1 when there is something to do
+    Overview {
+        /// Also look in this Fly.io organization (repeatable; always: those in the files, else
+        /// `personal`)
+        #[arg(long, value_name = "SLUG")]
+        fly_org: Vec<String>,
+        /// Write it to INVENTORY.md in -C DIR
         #[arg(long)]
         write: bool,
     },
@@ -583,6 +602,9 @@ impl Command {
             Command::Sync {
                 command: SyncCommand::Import { .. },
             } => "sync import",
+            Command::Sync {
+                command: SyncCommand::Overview { .. },
+            } => "sync overview",
             Command::Fleet {
                 command: FleetCommand::Plan { .. },
             } => "fleet plan",

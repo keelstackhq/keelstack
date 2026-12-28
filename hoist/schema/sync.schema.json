@@ -6,9 +6,11 @@
   "type": "object",
   "additionalProperties": false,
   "required": ["version"],
-  "anyOf": [{ "required": ["target"] }, { "required": ["resource"] }],
+  "anyOf": [{ "required": ["target"] }, { "required": ["resource"] }, { "required": ["repo"] }],
   "properties": {
     "version": { "const": 1 },
+    "repo": { "type": "string", "pattern": "^[^/]+/[^/]+$", "description": "The project's owner/name: the repo of every github target that names none; default: `origin`. Required for those in projects/<name>/sync.toml." },
+    "status": { "enum": ["active", "paused", "retired"], "default": "active", "description": "For `hoist sync overview`: of a retired project nothing should be left." },
     "store": { "type": "string", "description": "The store of every secret that names none." },
     "stores": { "type": "object", "additionalProperties": { "$ref": "#/$defs/store" } },
     "resource": { "type": "array", "items": { "$ref": "#/$defs/resource" } },

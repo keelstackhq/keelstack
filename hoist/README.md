@@ -42,6 +42,7 @@ hoist sync plan|check [--target ID]  # sync.toml: which resources and secrets di
 hoist sync apply [--target ID] [--yes] [--prune]  # create what is missing, write the secrets from your store (ee, .env, sops, env, any command)
 hoist sync rotate NAME  # a new value in the store and everywhere it is used
 hoist sync import [--write]  # list what already exists; --write adds it to sync.toml
+hoist sync overview [--write]  # all projects of a central repo (projects/*/sync.toml): what each has, what none has; GET only
 hoist import [--write] [--area ...]  # hoist.toml overrides that match the live state; --write writes them
 hoist init [--sha SHA] [--force] [--dry-run]  # write release.yml (thin call of the release action) and, if the repo has no `ci-ok` job, ci.yml; never commits
 hoist changeset add my-crate:minor -m "what changed"  # write .changeset/<branch>.md (or --empty); no HTTP
@@ -381,6 +382,19 @@ secrets = [
   with its next deployment.
 - `--prune` deletes secrets hoist pushed that are no longer in the file, and no others.
 - In an agent session `apply` and `rotate` are refused and `plan` compares names only.
+
+### All projects in one private repo
+
+`projects/<name>/sync.toml` holds one project, and `projects/shared/sync.toml` the keys several projects use.
+Public project repos then show nothing of their infrastructure.
+
+| You want to | Command, in that repo |
+| --- | --- |
+| Add a project | `hoist sync import --file projects/shop/sync.toml --repo acme/shop --write` (names with `shop`; `--match TEXT` for others) |
+| Work on it | `hoist -C projects/shop sync plan`, `apply`, `rotate` |
+| See everything | `hoist sync overview`, or `--write` for `INVENTORY.md`: per project, and what is in no project |
+
+Each file names its project with `repo = "owner/name"`, and may have `status = "paused"` or `"retired"`.
 
 All types and fields: `examples/sync.toml`. Rules: spec §19.
 
