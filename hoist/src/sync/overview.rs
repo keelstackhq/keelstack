@@ -26,9 +26,10 @@ struct Project {
 }
 
 impl Project {
-    /// Whether the place belongs to it, with or without a secret there.
+    /// Whether the place belongs to it, with or without a secret there. Whoever has one environment
+    /// of a repo or Pages project has the others too.
     fn has(&self, place: &Place) -> bool {
-        let named = |t: &super::Target| t.place.state_key() == place.state_key();
+        let named = |t: &super::Target| home(&t.place) == home(place);
         let repo = matches!((place, &self.file.repo), (Place::Github { owner, name, .. }, Some(r))
             if owner.eq_ignore_ascii_case(&r.0) && name.eq_ignore_ascii_case(&r.1));
         repo || self.file.targets.iter().any(named)
@@ -43,6 +44,17 @@ impl Project {
     fn retired(&self) -> bool {
         self.file.status == Status::Retired
     }
+}
+
+/// A place without its environment.
+fn home(place: &Place) -> String {
+    let mut place = place.clone();
+    match &mut place {
+        Place::Github { environment, .. } => *environment = None,
+        Place::Pages { environment, .. } => environment.clear(),
+        _ => {}
+    }
+    place.state_key()
 }
 
 /// What a page about the projects needs.
@@ -90,7 +102,16 @@ pub fn run(
     }
     let (accounts, orgs) = scopes(&files, fly_orgs);
     found.cloudflare(&accounts, verbose);
-    found.fly(&orgs, verbose);
+    let mut apps = BTreeSet::new();
+    for f in &files {
+        apps.extend(f.targets.iter().filter_map(|t| match &t.place {
+            Place::Fly { app, .. } => Some(app.clone()),
+            _ => None,
+        }));
+        let own = |r: &&Resource| matches!(r.kind, Kind::FlyApp { .. });
+        apps.extend(f.resources.iter().filter(own).map(|r| r.name.clone()));
+    }
+    found.fly(&orgs, &apps, verbose);
 
     let mut page = Page {
         projects: &all,
@@ -278,7 +299,7 @@ impl<'a> Page<'a> {
                 Kind::D1 => self.unread("cloudflare", &["d1/database"]),
                 Kind::Queue => self.unread("cloudflare", &["queues"]),
                 Kind::Pages { .. } => self.unread("cloudflare", &["pages_project"]),
-                Kind::FlyApp { org } => self.unread("fly", &[org]),
+                Kind::FlyApp { .. } => self.unread("fly", &[&r.name]),
             };
             if unread {
                 self.say(&[], r.item(Action::Unknown, "could not be read"), None);
@@ -390,8 +411,7 @@ impl<'a> Page<'a> {
                 Place::Github { .. } => self.unread(area, &[&format!("{repo} environments")]),
                 Place::Worker { .. } => self.unread(area, &["worker"]),
                 Place::Pages { .. } => self.unread(area, &["pages_project"]),
-                // The app may be in an organization that nobody named.
-                Place::Fly { .. } => self.found.items.iter().any(|i| i.area == area),
+                Place::Fly { app, .. } => self.unread(area, &[app]),
             };
         let what = match unread {
             true => (Action::Unknown, "could not be read"),
@@ -625,9 +645,10 @@ impl<'a> Page<'a> {
             let owners = match r {
                 Some(r) => self.holders(r),
                 None => {
-                    let here = |(p, _): &&(Place, Listing)| p.state_key() == *id;
-                    let place = self.found.live.iter().find(here);
-                    place.map_or(Vec::new(), |(p, _)| self.owners(p))
+                    // From the files: the Worker's secrets may not have been readable.
+                    let mut all = self.projects.iter().flat_map(|p| &p.file.targets);
+                    let own = all.find(|t| t.place.state_key() == *id);
+                    own.map_or(Vec::new(), |t| self.owners(&t.place))
                 }
             };
             let whose = match owners.first() {

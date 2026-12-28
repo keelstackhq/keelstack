@@ -123,7 +123,7 @@ pub enum SyncCommand {
     /// All projects of a central repo (`projects/*/sync.toml` in -C DIR) as one Markdown page: what
     /// each has, and what no project has; GET only, exit 1 when there is something to do
     Overview {
-        /// The Fly.io organization to look in (repeatable; default: those in the files, else
+        /// Also look in this Fly.io organization (repeatable; always: those in the files, else
         /// `personal`)
         #[arg(long, value_name = "SLUG")]
         fly_org: Vec<String>,

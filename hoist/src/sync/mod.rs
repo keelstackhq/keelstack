@@ -331,17 +331,39 @@ fn folder(file: &Path) -> PathBuf {
     }
 }
 
-/// The folder of all projects when `path` is `projects/<name>/sync.toml`, one file per project in
-/// one repo (spec §19.10), with the project's name. That repo is not the project's own.
+/// `dir` without links and `..`, also when its last parts do not exist yet.
+fn real(dir: &Path) -> Option<PathBuf> {
+    if let Ok(real) = std::fs::canonicalize(dir) {
+        return Some(real);
+    }
+    let up = real(dir.parent()?)?;
+    match dir.file_name() {
+        Some(name) => Some(up.join(name)),
+        None => up.parent().map(Path::to_path_buf),
+    }
+}
+
+/// The folder of all projects and the project's name when the sync file `path` is in
+/// `projects/<name>/` of a repo that holds all projects (spec §19.10), however the path is written.
+/// That repo is not the project's own. A checkout in a folder that happens to be called `projects`
+/// is a repo itself, so it is not meant.
 fn central(path: &Path) -> Option<(PathBuf, String)> {
+    let within = |mut dir: PathBuf| loop {
+        if dir.join(".git").exists() {
+            return None;
+        }
+        let all = dir.parent()?.to_path_buf();
+        if all.file_name().is_some_and(|n| n == PROJECTS) {
+            let name = dir.file_name()?.to_string_lossy().into_owned();
+            return Some((all, name));
+        }
+        dir = all;
+    };
     let path = std::path::absolute(path).ok()?;
-    let own = path.parent()?;
-    let all = own.parent()?;
-    let central = path.file_name()? == FILE && all.file_name()? == PROJECTS;
-    central.then(|| {
-        let name = own.file_name().unwrap_or_default();
-        (all.to_path_buf(), name.to_string_lossy().into_owned())
-    })
+    // The file may be a link too.
+    let target = std::fs::canonicalize(&path).ok();
+    let dirs = [real(&folder(&path)), target.map(|t| folder(&t))];
+    dirs.into_iter().flatten().find_map(within)
 }
 
 /// Every `<all>/<name>/sync.toml`, by name.

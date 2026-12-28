@@ -2519,8 +2519,9 @@ values, or a bucket's `credentials` prefix. Without NAME it lists what there is.
 
 One private repo can hold the files of all projects, as `projects/<name>/sync.toml`, so that a public
 project repo does not show its infrastructure. A key that several projects use goes into a file
-without `repo`, such as `projects/shared/sync.toml`: one `rotate` then reaches all its places. Such a path
-changes three things:
+without `repo`, such as `projects/shared/sync.toml`: one `rotate` then reaches all its places. For any sync file
+in `projects/<name>/`, also through a link or `..`, three things change (not in a checkout that lies in a folder
+called `projects`: with a `.git` of its own it is a repo like any other):
 
 - `origin` is the repo that holds all projects, so it is never the default of a `github` target: without
   `repo` in the file that is an error (exit 3).
@@ -2531,7 +2532,8 @@ changes three things:
 the resources by name: a `wrangler` resource would need a path into a checkout of the project.
 
 `hoist sync overview` compares all these files with everything the providers list: the repos the files
-name, the Cloudflare accounts and Fly.io organizations as in `import`. It prints a Markdown page, or writes
+name, the Cloudflare accounts and Fly.io organizations as in `import` (`--fly-org` adds one), and each
+declared Fly.io app that no list has. It prints a Markdown page, or writes
 it to `INVENTORY.md` with `--write`; `--json` gives the items. It reads names only, also in repos that §19.5
 refuses to write to, so agents may run it. The page has the projects with their resources, domains and
 number of secrets, what is to do, what is in no project, each secret with its places, and the domains.

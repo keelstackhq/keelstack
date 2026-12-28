@@ -1571,6 +1571,24 @@ fn a_project_file_names_its_own_repo_and_origin_is_never_used() {
     let why = r["error"]["message"].as_str().unwrap();
     assert!(why.contains("add `repo = \"owner/name\"`"), "{why}");
     live.assert_only_get();
+    // However the file is named.
+    let blog = w.repo.path().join("projects/blog");
+    fs::copy(blog.join("sync.toml"), blog.join("prod.toml")).unwrap();
+    fs::create_dir(blog.join("more")).unwrap();
+    fs::copy(blog.join("sync.toml"), blog.join("more/sync.toml")).unwrap();
+    std::os::unix::fs::symlink(&blog, w.repo.path().join("b")).unwrap();
+    std::os::unix::fs::symlink(blog.join("sync.toml"), w.repo.path().join("c.toml")).unwrap();
+    for file in [
+        "projects/shop/../blog/sync.toml",
+        "projects/blog/prod.toml",
+        "projects/blog/more/sync.toml",
+        "b/sync.toml",
+        "c.toml",
+    ] {
+        let r = w.run(&live, &["plan", "--file", file], &[], 3);
+        let why = r["error"]["message"].as_str().unwrap();
+        assert!(why.contains("add `repo = \"owner/name\"`"), "{file}: {why}");
+    }
     // The same from inside the folder.
     let mut c = hoist();
     c.current_dir(w.repo.path().join("projects/blog"))
@@ -1666,6 +1684,21 @@ fn import_into_a_project_takes_only_its_own_names_and_leaves_what_others_have() 
         1,
     );
     assert_eq!(item(&r, "blog-cache")["action"], "drift");
+    // The same through another way to write the path, also for a folder that does not exist yet.
+    fs::remove_file(w.repo.path().join(file)).unwrap();
+    for file in [
+        "projects/shared/../shop/sync.toml",
+        "projects/no/../shop/sync.toml",
+    ] {
+        let r = w.run(&live, &["import", "--file", file], &[], 1);
+        assert_eq!(item(&r, "Shop-cache")["action"], "drift");
+        let all = r.to_string();
+        for other in ["blog-cache", "shop-old", "shop-api/AI"] {
+            assert!(!all.contains(&format!("\"{other}\"")), "{other} in {all}");
+        }
+    }
+    let args = ["import", "--file", file, "--repo", "acme/shop", "--write"];
+    w.run(&live, &args, &[], 0);
     // A repo is set once.
     let args = ["import", "--file", file, "--repo", "acme/other"];
     w.run(&live, &args, &[], 3);
@@ -1820,3 +1853,106 @@ fn an_overview_that_could_read_nothing_claims_nothing() {
     let bare = World::new(WORKER);
     bare.run(&live, &["overview"], &[], 3);
 }
+
+#[test]
+fn a_checkout_in_a_folder_called_projects_is_its_own_repo() {
+    let home = tempfile::tempdir().unwrap();
+    let app = home.path().join("projects/app");
+    fs::create_dir_all(&app).unwrap();
+    git(&app, &["init", "-q"]);
+    let url = "https://github.com/acme/app.git";
+    git(&app, &["remote", "add", "origin", url]);
+    let target = "[[target]]\ntype = \"github\"\nsecrets = [\"KEY\"]\n";
+    let w = World::new(target);
+    fs::copy(w.repo.path().join("sync.toml"), app.join("sync.toml")).unwrap();
+    let live = api(&[
+        ("GET /repos/acme/app", 200, PUBLIC),
+        (
+            "GET /repos/acme/app/actions/secrets",
+            200,
+            r#"{"secrets":[]}"#,
+        ),
+    ]);
+    let file = app.join("sync.toml");
+    let r = w.run(&live, &["plan", "--file", file.to_str().unwrap()], &[], 0);
+    assert_eq!(item(&r, "acme/app/KEY")["action"], "create");
+}
+
+#[test]
+fn the_overview_finds_a_fly_app_in_an_organization_no_file_names() {
+    let app = |n: &str| format!("[[target]]\ntype = \"fly\"\napp = \"{n}\"\nsecrets = [\"DB\"]\n");
+    let named = "[[resource]]\ntype = \"fly-app\"\nname = \"a1\"\norg = \"home\"\n";
+    let body = [app("a2"), app("a3"), app("a4"), named.to_string()].concat();
+    let w = central(&[("shop", &project("acme/shop", &body))]);
+    let secrets = r#"{"secrets":[{"name":"DB","digest":"d"}]}"#;
+    let live = api(&[
+        ("GET /apps", 200, r#"{"apps":[]}"#),
+        (
+            "GET /apps/a1",
+            200,
+            r#"{"name":"a1","organization":{"slug":"home"}}"#,
+        ),
+        ("GET /apps/a1/secrets", 200, r#"{"secrets":[]}"#),
+        (
+            "GET /apps/a2",
+            200,
+            r#"{"name":"a2","organization":{"slug":"acme"}}"#,
+        ),
+        ("GET /apps/a2/secrets", 200, secrets),
+        ("GET /apps/a3", 403, "{}"),
+    ]);
+    // --fly-org adds an organization; it does not leave out the one of `a1`.
+    let r = w.run(&live, &["overview", "--fly-org", "acme"], &[], 1);
+    let orgs = |o: &str| {
+        let url = format!("/apps?org_slug={o}");
+        live.requests().iter().any(|q| q.url.starts_with(&url))
+    };
+    assert!(orgs("acme") && orgs("home"));
+    assert_eq!(item(&r, "a1")["action"], "ok");
+    assert_eq!(item(&r, "a2/DB")["action"], "ok");
+    let of = |key: &str| -> Vec<&str> {
+        let all = r["items"].as_array().unwrap().iter();
+        all.filter(|i| i["key"] == key)
+            .map(|i| i["action"].as_str().unwrap())
+            .collect()
+    };
+    assert_eq!(of("a3"), ["unknown", "unknown"], "{r}");
+    assert_eq!(of("a4"), ["drift"], "{r}");
+}
+
+#[test]
+fn the_overview_keeps_the_owner_of_what_it_could_not_read_and_of_the_other_environment() {
+    let body = "[[target]]\ntype = \"cloudflare-worker\"\nworker = \"shop-api\"\nsecrets = [\"DB\"]\n\
+                [[target]]\ntype = \"cloudflare-pages\"\nproject = \"web\"\nsecrets = [\"TOKEN\"]\n\
+                [[target]]\ntype = \"github\"\nrepo = \"acme/infra\"\nenvironment = \"prod\"\nsecrets = [\"KEY\"]\n";
+    let w = central(&[("shop", &project("acme/shop", body))]);
+    let web = list(
+        r#"{"name":"web","deployment_configs":{"production":{"env_vars":{"TOKEN":{"type":"secret_text"}}},"preview":{"env_vars":{"EXTRA":{"type":"secret_text"}}}}}"#,
+    );
+    let (scripts, zones) = (list(r#"{"id":"shop-api"}"#), list(r#"{"name":"shop.dev"}"#));
+    let hosts = list(r#"{"hostname":"api.shop.dev","service":"shop-api"}"#);
+    let live = api(&[
+        ("GET /accounts/acc/pages/projects", 200, &web),
+        ("GET /accounts/acc/workers/scripts", 200, &scripts),
+        (W_LIST_SHOP, 403, "{}"),
+        ("GET /zones", 200, &zones),
+        ("GET /accounts/acc/workers/domains", 200, &hosts),
+        (
+            "GET /repos/acme/infra/actions/secrets",
+            200,
+            r#"{"secrets":[{"name":"LOOSE","updated_at":"2026-01-02T03:04:05Z"}]}"#,
+        ),
+    ]);
+    let r = w.run(&live, &["overview", "--write"], &[], 1);
+    assert_eq!(item(&r, "web:preview/EXTRA")["action"], "drift");
+    assert_eq!(item(&r, "acme/infra/LOOSE")["action"], "drift");
+    assert_eq!(item(&r, "shop-api")["action"], "unknown");
+    let page = fs::read_to_string(w.repo.path().join("INVENTORY.md")).unwrap();
+    assert!(page.contains("| `shop.dev` | `shop` |"), "{page}");
+    assert!(
+        page.contains("- `shop`: secret `EXTRA` at `cloudflare-pages/web:preview`"),
+        "{page}"
+    );
+}
+
+const W_LIST_SHOP: &str = "GET /accounts/acc/workers/scripts/shop-api/secrets";

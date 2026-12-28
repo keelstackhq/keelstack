@@ -47,7 +47,7 @@ pub(super) struct Finder<'a> {
     pub items: Vec<Item>,
 }
 
-/// The accounts and Fly.io organizations that `files` and the environment name.
+/// The accounts and Fly.io organizations that `files`, `fly` and the environment name.
 pub(super) fn scopes(files: &[&SyncFile], fly: &[String]) -> (BTreeSet<String>, BTreeSet<String>) {
     let mut accounts: BTreeSet<String> = account_id().into_iter().collect();
     let mut orgs: BTreeSet<String> = fly.iter().cloned().collect();
@@ -58,7 +58,7 @@ pub(super) fn scopes(files: &[&SyncFile], fly: &[String]) -> (BTreeSet<String>, 
             _ => None,
         }));
         orgs.extend(f.resources.iter().filter_map(|r| match &r.kind {
-            Kind::FlyApp { org } if fly.is_empty() => Some(org.clone()),
+            Kind::FlyApp { org } => Some(org.clone()),
             _ => None,
         }));
     }
@@ -127,9 +127,12 @@ pub fn run(
             }
         }
     }
-    let (accounts, orgs) = scopes(&[&file], only.fly_orgs);
+    let (accounts, mut orgs) = scopes(&[&file], only.fly_orgs);
+    if !only.fly_orgs.is_empty() {
+        orgs = only.fly_orgs.iter().cloned().collect();
+    }
     f.cloudflare(&accounts, verbose);
-    f.fly(&orgs, verbose);
+    f.fly(&orgs, &BTreeSet::new(), verbose);
     let account = account_id();
     let Finder {
         resources,
@@ -767,7 +770,9 @@ impl<'a> Finder<'a> {
         }
     }
 
-    pub fn fly(&mut self, orgs: &BTreeSet<String>, verbose: bool) {
+    /// `declared`: apps to look for one by one when no list has them; their organization may be one
+    /// that nobody named.
+    pub fn fly(&mut self, orgs: &BTreeSet<String>, declared: &BTreeSet<String>, verbose: bool) {
         if !self.looks_at("fly", &["fly", "fly-app"]) {
             return;
         }
@@ -788,20 +793,41 @@ impl<'a> Finder<'a> {
                 if !self.matches(name) {
                     continue;
                 }
-                // `personal` stands for an organization that may have another slug.
-                let slug = match http.get_json(&format!("/apps/{}", seg(name))) {
-                    Ok(Fetched::Ok(v)) => v["organization"]["slug"].as_str().map(str::to_string),
-                    _ => None,
-                };
-                let org = slug.unwrap_or_else(|| org.clone());
-                self.resource(Kind::FlyApp { org }, "", name);
-                let place = Place::Fly {
-                    app: name.into(),
-                    deploy: true,
-                };
-                self.place(&http, place);
+                let app = http.get_json(&format!("/apps/{}", seg(name)));
+                self.app(&http, name, app.ok(), org);
             }
         }
+        for name in declared {
+            if self
+                .resources
+                .iter()
+                .any(|r| r.id() == format!("fly-app/{name}"))
+            {
+                continue;
+            }
+            match http.get_json(&format!("/apps/{}", seg(name))) {
+                Ok(Fetched::NotFound) => {}
+                Ok(Fetched::Forbidden(why)) => self.unread("fly", name, why),
+                Err(e) => self.unread("fly", name, format!("cannot be read: {e}")),
+                Ok(app) => self.app(&http, name, Some(app), "personal"),
+            }
+        }
+    }
+
+    /// One app as its own read has it. `personal` stands for an organization that may have another
+    /// slug, so the app's own answer wins over `org`.
+    fn app(&mut self, http: &Http, name: &str, app: Option<Fetched>, org: &str) {
+        let slug = match app {
+            Some(Fetched::Ok(v)) => v["organization"]["slug"].as_str().map(str::to_string),
+            _ => None,
+        };
+        let org = slug.unwrap_or_else(|| org.to_string());
+        self.resource(Kind::FlyApp { org }, "", name);
+        let place = Place::Fly {
+            app: name.into(),
+            deploy: true,
+        };
+        self.place(http, place);
     }
 }
 
