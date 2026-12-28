@@ -1516,3 +1516,307 @@ fn an_ignored_env_file_that_links_to_a_tracked_one_is_refused() {
     let kept = fs::read_to_string(dir.join("shared.txt")).unwrap();
     assert_eq!(kept, "DB=s3cr3t-db\n");
 }
+
+/// A repo `acme/x` that holds all projects: `projects/<name>/sync.toml`.
+fn central(files: &[(&str, &str)]) -> World {
+    let w = World::new("");
+    fs::remove_file(w.repo.path().join("sync.toml")).unwrap();
+    for (name, body) in files {
+        let dir = w.repo.path().join("projects").join(name);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("sync.toml"), format!("version = 1\n{body}")).unwrap();
+    }
+    w
+}
+
+const STORE: &str = "store = \"ee\"\n[stores.ee]\ntype = \"ee\"\nfile = \"app\"\n";
+
+/// `repo`, then the store, then `body`.
+fn project(repo: &str, body: &str) -> String {
+    format!("repo = \"{repo}\"\n{STORE}{body}")
+}
+
+fn list(entries: &str) -> String {
+    format!(r#"{{"success":true,"result":[{entries}],"result_info":{{"page":1,"total_pages":1}}}}"#)
+}
+
+#[test]
+fn a_project_file_names_its_own_repo_and_origin_is_never_used() {
+    let target = "[[target]]\ntype = \"github\"\nsecrets = [\"KEY\"]\n";
+    let w = central(&[
+        ("shop", &project("acme/shop", target)),
+        ("blog", &format!("{STORE}{target}")),
+    ]);
+    let live = api(&[
+        ("GET /repos/acme/shop", 200, PUBLIC),
+        (
+            "GET /repos/acme/shop/actions/secrets",
+            200,
+            r#"{"secrets":[]}"#,
+        ),
+    ]);
+    let r = w.run(
+        &live,
+        &["plan", "--file", "projects/shop/sync.toml"],
+        &[],
+        0,
+    );
+    assert_eq!(item(&r, "acme/shop/KEY")["action"], "create");
+    let r = w.run(
+        &live,
+        &["apply", "--file", "projects/blog/sync.toml"],
+        &[],
+        3,
+    );
+    let why = r["error"]["message"].as_str().unwrap();
+    assert!(why.contains("add `repo = \"owner/name\"`"), "{why}");
+    live.assert_only_get();
+    // The same from inside the folder.
+    let mut c = hoist();
+    c.current_dir(w.repo.path().join("projects/blog"))
+        .env("HOME", w.home.path())
+        .args(["sync", "plan"])
+        .assert()
+        .code(3);
+}
+
+/// Two KV namespaces and two Workers of two projects, one of them with a Worker without secrets.
+fn two_projects() -> Vec<(&'static str, u16, String)> {
+    vec![
+        (
+            "GET /accounts/acc/storage/kv/namespaces",
+            200,
+            list(
+                r#"{"id":"1","title":"Shop-cache"},{"id":"2","title":"blog-cache"},{"id":"3","title":"shop-old"}"#,
+            ),
+        ),
+        (
+            "GET /accounts/acc/workers/scripts",
+            200,
+            list(r#"{"id":"shop-api"},{"id":"shop-cron"},{"id":"blog"}"#),
+        ),
+        (
+            "GET /accounts/acc/workers/scripts/shop-api/secrets",
+            200,
+            list(r#"{"name":"AI"},{"name":"DB"}"#),
+        ),
+        (
+            "GET /accounts/acc/workers/scripts/shop-cron/secrets",
+            200,
+            list(""),
+        ),
+        ("GET /repos/acme/shop", 200, PUBLIC.into()),
+        (
+            "GET /repos/acme/shop/actions/secrets",
+            200,
+            r#"{"secrets":[{"name":"NPM","updated_at":"2026-01-02T03:04:05Z"}]}"#.into(),
+        ),
+        (
+            "GET /repos/acme/shop/environments",
+            200,
+            r#"{"environments":[]}"#.into(),
+        ),
+    ]
+}
+
+fn api_of(routes: &[(&'static str, u16, String)]) -> FakeApi {
+    let all: Vec<_> = routes
+        .iter()
+        .map(|(k, s, b)| (*k, *s, b.as_str()))
+        .collect();
+    api(&all)
+}
+
+#[test]
+fn import_into_a_project_takes_only_its_own_names_and_leaves_what_others_have() {
+    let shared = format!(
+        "{STORE}[[resource]]\ntype = \"cloudflare-kv\"\nname = \"shop-old\"\n[[target]]\ntype = \
+         \"cloudflare-worker\"\nworker = \"shop-api\"\nsecrets = [\"AI\"]\n"
+    );
+    let w = central(&[("shared", &shared)]);
+    let live = api_of(&two_projects());
+    let file = "projects/shop/sync.toml";
+    let args = ["import", "--file", file, "--repo", "acme/shop", "--write"];
+    w.run(&live, &args, &[], 0);
+    live.assert_only_get();
+    let text = fs::read_to_string(w.repo.path().join(file)).unwrap();
+    assert!(text.contains("version = 1\nrepo = \"acme/shop\"\nstore = \"main\"\n"));
+    assert!(text.contains("name = \"Shop-cache\""), "{text}");
+    assert!(
+        text.contains("worker = \"shop-api\"\nsecrets = [\"DB\"]"),
+        "{text}"
+    );
+    assert!(
+        text.contains("worker = \"shop-cron\"\nsecrets = []"),
+        "{text}"
+    );
+    assert!(
+        text.contains("repo = \"acme/shop\"\nsecrets = [\"NPM\"]"),
+        "{text}"
+    );
+    for other in ["blog", "shop-old", "\"AI\"", "acme/x"] {
+        assert!(!text.contains(other), "{other} in {text}");
+    }
+    // Nothing more to add, and another name needs --match.
+    w.run(&live, &["import", "--file", file], &[], 0);
+    let r = w.run(
+        &live,
+        &["import", "--file", file, "--match", "BLOG"],
+        &[],
+        1,
+    );
+    assert_eq!(item(&r, "blog-cache")["action"], "drift");
+    // A repo is set once.
+    let args = ["import", "--file", file, "--repo", "acme/other"];
+    w.run(&live, &args, &[], 3);
+}
+
+#[test]
+fn a_project_without_anything_gets_a_file_that_holds_its_repo() {
+    let w = central(&[]);
+    let live = api_of(&two_projects());
+    let file = "projects/empty/sync.toml";
+    let args = ["import", "--file", file, "--write", "--target", "fly/none"];
+    w.run(&live, &args, &[], 0);
+    assert!(!w.repo.path().join(file).exists(), "nothing to write");
+    let args = [&args[..], &["--repo", "acme/empty"]].concat();
+    w.run(&live, &args, &[], 0);
+    let r = w.run(&live, &["plan", "--file", file], &[], 0);
+    assert_eq!(r["items"].as_array().unwrap().len(), 0);
+}
+
+#[test]
+fn the_overview_says_what_each_project_has_and_what_none_has() {
+    let shop = project(
+        "acme/shop",
+        "[[resource]]\ntype = \"cloudflare-kv\"\nname = \"Shop-cache\"\n\
+         [[resource]]\ntype = \"cloudflare-d1\"\nname = \"shop-db\"\n\
+         [[target]]\ntype = \"cloudflare-worker\"\nworker = \"shop-api\"\nsecrets = [\"DB\", \"GONE\"]\n\
+         [[target]]\ntype = \"cloudflare-pages\"\nproject = \"web\"\nsecrets = [\"TOKEN\"]\n",
+    );
+    let shared = format!(
+        "{STORE}[[target]]\ntype = \"cloudflare-worker\"\nworker = \"shop-api\"\nsecrets = [\"AI\"]\n"
+    );
+    let old = format!(
+        "status = \"retired\"\n{}",
+        project(
+            "acme/old",
+            "[[resource]]\ntype = \"cloudflare-kv\"\nname = \"shop-old\"\n\
+             [[resource]]\ntype = \"cloudflare-kv\"\nname = \"long-gone\"\n"
+        )
+    );
+    let blog = project(
+        "acme/blog",
+        "[[target]]\ntype = \"fly\"\napp = \"blog-api\"\nsecrets = [{ name = \"MY_DB\", key = \"DB\" }]\n",
+    );
+    let w = central(&[
+        ("a-shared", &shared),
+        ("blog", &blog),
+        ("old", &old),
+        ("shop", &shop),
+    ]);
+    let mut routes = two_projects();
+    let web = r#"{"name":"web","production_branch":"main","domains":["web.pages.dev","www.shop.dev"],"deployment_configs":{"production":{"env_vars":{"TOKEN":{"type":"secret_text"},"MODE":{"type":"plain_text","value":"s3cr3t-pem"}}},"preview":{}}}"#;
+    let odd = r#"{"name":"o|d`d","production_branch":"main","deployment_configs":{"production":{},"preview":{}}}"#;
+    routes.extend([
+        ("GET /accounts/acc/d1/database", 200, list("")),
+        ("GET /accounts/acc/queues", 403, "{}".into()),
+        (
+            "GET /accounts/acc/r2/buckets",
+            200,
+            r#"{"success":true,"result":{"buckets":[]}}"#.into(),
+        ),
+        (
+            "GET /accounts/acc/pages/projects",
+            200,
+            list(&format!("{web},{odd}")),
+        ),
+        (
+            "GET /accounts/acc/workers/scripts/blog/secrets",
+            200,
+            list(r#"{"name":"LOST"}"#),
+        ),
+        (
+            "GET /zones",
+            200,
+            list(r#"{"name":"shop.dev"},{"name":"idle.dev"}"#),
+        ),
+        (
+            "GET /accounts/acc/workers/domains",
+            200,
+            list(r#"{"hostname":"blog.shop.dev","service":"blog"}"#),
+        ),
+        ("GET /apps", 200, r#"{"apps":[{"name":"blog-api"}]}"#.into()),
+        (
+            "GET /apps/blog-api",
+            200,
+            r#"{"name":"blog-api","organization":{"slug":"personal"}}"#.into(),
+        ),
+        (
+            "GET /apps/blog-api/secrets",
+            200,
+            r#"{"secrets":[{"name":"MY_DB","digest":"d"}]}"#.into(),
+        ),
+    ]);
+    let live = api_of(&routes);
+    let args = ["overview", "--write"];
+    let agent = [("CLAUDECODE", "1"), ("HOIST_NOW", "2026-12-28T10:00:00Z")];
+    let r = w.run(&live, &args, &agent, 1);
+    live.assert_only_get();
+    let is = |key: &str, action: &str, why: &str| {
+        assert_eq!(item(&r, key)["action"], action, "{key}: {r}");
+        assert!(reason(&r, key).contains(why), "{key}: {}", reason(&r, key));
+    };
+    is("Shop-cache", "ok", "project shop");
+    is("blog-cache", "drift", "no project has it");
+    is("shop-old", "drift", "old is retired");
+    is("long-gone", "ok", "gone");
+    is("shop-db", "drift", "does not exist");
+    is("shop-api", "ok", "project shop");
+    is("shop-cron", "drift", "no project has it");
+    is("shop-api/AI", "ok", "project a-shared");
+    is("shop-api/GONE", "drift", "not there");
+    is("acme/shop/NPM", "drift", "no sync.toml lists it");
+    is("blog-api", "ok", "project blog");
+    // The same store file and key in two projects: one `rotate` would leave the other behind.
+    is("DB", "drift", "blog and shop send the same value");
+    is("queues", "unknown", "cannot be read");
+    is("web:production/TOKEN", "ok", "project shop");
+
+    let page = fs::read_to_string(w.repo.path().join("INVENTORY.md")).unwrap();
+    for line in [
+        "Made by `hoist sync overview --write` on 2026-12-28",
+        "**Not complete.**",
+        "| `shop` | active | `acme/shop` | D1 database: `shop-db`; KV namespace: `Shop-cache`; Pages project: `web`; Worker: `shop-api` | `www.shop.dev` | 3 | 4 |",
+        "| `old` | retired | `acme/old` |",
+        "- `old`: retired, but KV namespace `shop-old` still exists",
+        "| Pages project | `o\\|d'd` |",
+        "| Worker | `blog` | `blog.shop.dev` | `LOST` |",
+        "| `AI` | `a-shared` | `cloudflare-worker/shop-api` (project `shop`) |",
+        "| `idle.dev` | – |",
+        "| `shop.dev` | `cloudflare-worker/blog` (no project), `shop` |",
+    ] {
+        assert!(page.contains(line), "{line} in {page}");
+    }
+    for never in ["MODE", "acme/old environments", "(project `a-shared`)"] {
+        assert!(!page.contains(never), "{never} in {page}");
+    }
+}
+
+#[test]
+fn an_overview_that_could_read_nothing_claims_nothing() {
+    let w = central(&[(
+        "shop",
+        &project(
+            "acme/shop",
+            "[[resource]]\ntype = \"cloudflare-kv\"\nname = \"c\"\n[[target]]\ntype = \"github\"\nenvironment = \"prod\"\nsecrets = [\"KEY\"]\n",
+        ),
+    )]);
+    let live = api(&[("GET /user", 500, "{}")]);
+    let r = w.run(&live, &["overview"], &[], 0);
+    let all = r["items"].as_array().unwrap();
+    assert!(all.iter().all(|i| i["action"] == "unknown"), "{r}");
+    assert!(!w.repo.path().join("INVENTORY.md").exists());
+    let bare = World::new(WORKER);
+    bare.run(&live, &["overview"], &[], 3);
+}

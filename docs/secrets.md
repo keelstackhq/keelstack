@@ -67,6 +67,7 @@ manager's command. Example: `hoist/examples/sync.toml`, rules: hoist spec §19.
 | See what differs | `hoist sync plan` |
 | Write it | `hoist sync apply` (asks first; `--target fly/my-app` for one place) |
 | Rotate a value | `hoist sync rotate NAME` (store and every place; then revoke the old one at its provider) |
+| All projects in one private repo | `projects/<name>/sync.toml` each, then `hoist sync overview --write` (spec §19.10) |
 | Delete one | Remove its name from `sync.toml`, then `hoist sync apply --prune` |
 
 An agent may write `sync.toml` and run `hoist sync plan`, which then reads no value.
@@ -152,7 +153,7 @@ On a private repo on the Free plan GitHub enforces no rulesets, no environment p
 ## What an agent may and may not do
 
 May:
-- Run `hoist secrets check`, `hoist system check`, `hoist sync plan` and `hoist sync import`. For an agent they never read a value.
+- Run `hoist secrets check`, `hoist system check`, `hoist sync plan`, `hoist sync import` and `hoist sync overview`. For an agent they never read a value.
 - Write names and targets into `sync.toml`.
 - Name a secret in a plan or in `system.toml`. Names and metadata only.
 - Hand a human step to the owner with `bosun hold`.

@@ -2328,10 +2328,11 @@ hoist sync plan  [--file PATH] [--target ID]...
 hoist sync check [--file PATH] [--target ID]...
 hoist sync apply [--file PATH] [--target ID]... [--yes] [--prune]
 hoist sync rotate NAME... [--file PATH] [--yes] [--stdin]            # §19.8
-hoist sync import [--file PATH] [--target ID]... [--fly-org SLUG]... [--write]   # §19.9
+hoist sync import [--file PATH] [--target ID]... [--match TEXT]... [--repo O/N] [--fly-org SLUG]... [--write]   # §19.9
+hoist sync overview [--fly-org SLUG]... [--write]                    # §19.10
 ```
 
-- `plan`, `check` and `import` send GET requests only. `plan` exits 0; `check` exits 1 on `create`, `update` or
+- `plan`, `check`, `import` and `overview` send GET requests only. `plan` exits 0; `check` exits 1 on `create`, `update` or
   `drift` (an `unknown` alone never fails, as in §3).
 - `apply` lists the changes and asks (`--yes` without a terminal), writes, reads back and reports like
   `check`. A "no" exits 1.
@@ -2358,6 +2359,8 @@ JSON Schema `hoist/schema/sync.schema.json`, example `hoist/examples/sync.toml`.
 error. It holds names only. An error gives the position of a wrong name and never quotes it, and a name
 or key that starts like a known credential (`ghp_`, `sk-`, …) is refused.
 
+- `repo = "owner/name"`: the project's repo, for `github` targets that name none (default: `origin`).
+  `status`: `active` (default), `paused` or `retired`, used only by `overview` (§19.10).
 - `version = 1`; `store`: the default store; `[stores.<name>]`: §19.3; `[[target]]`: §19.5;
   `[[resource]]`: §19.7.
 - `secrets` lists names, or `{ name, key, store }` when the store's key or the store differs. The
@@ -2424,7 +2427,7 @@ provider's marker and the time. Never a value.
 
 | `type` | Fields | Write |
 | --- | --- | --- |
-| `github` | `repo` (default: `origin`), `environment`, `allow_unknown_plan` | Sealed box, one PUT per secret |
+| `github` | `repo` (default: the file's `repo`, else `origin`), `environment`, `allow_unknown_plan` | Sealed box, one PUT per secret |
 | `cloudflare-worker` | `worker`, `account` (default: `CLOUDFLARE_ACCOUNT_ID`) | `PATCH …/scripts/<worker>/secrets-bulk`, up to 100 per request: one new version, live at once |
 | `cloudflare-pages` | `project`, `environment` (`production`, `preview`), `account` | One `PATCH` of the project; live with the next deployment |
 | `fly` | `app`, `deploy` (default `true`) | One `POST /apps/<app>/secrets`, then `fly secrets deploy` |
@@ -2496,7 +2499,7 @@ values, or a bucket's `credentials` prefix. Without NAME it lists what there is.
 `hoist sync import` lists what exists and is not in `sync.toml`, as entries to add; `--write` adds them
 (comments stay). It exits 1 when there is something to add.
 
-- It looks at the repo behind `origin` and its environments; every Cloudflare account of
+- It looks at the file's `repo` (else the one behind `origin`) and its environments; every Cloudflare account of
   `CLOUDFLARE_ACCOUNT_ID` and `sync.toml`; the Fly.io organizations of `--fly-org`, else of `sync.toml`,
   else `personal`. `--target` narrows it. What cannot be read is `unknown` and the rest goes on.
 - Left out: plain-text variables, the credentials `hoist apply` puts at GitHub, repository secrets when
@@ -2506,4 +2509,46 @@ values, or a bucket's `credentials` prefix. Without NAME it lists what there is.
   same `key` when they are one secret.
 - No provider shows a value, so an imported secret is `unknown` and left alone until its store has a
   value or `rotate` sets a new one.
-- Without a `sync.toml`, `--write` starts one with an `ee` store named after the folder.
+- Without a `sync.toml`, `--write` starts one with an `ee` store named after the folder. `--repo`
+  puts the project's repo into it; the file is then written even when nothing else was found.
+- `--match TEXT` keeps only the Cloudflare and Fly.io names that contain TEXT, in any case.
+- A Worker is no `[[resource]]`, so one without secrets is added as a target with `secrets = []`:
+  the file then says whose Worker it is.
+
+### 19.10 All projects in one repo, and `overview`
+
+One private repo can hold the files of all projects, as `projects/<name>/sync.toml`, so that a public
+project repo does not show its infrastructure. A key that several projects use goes into a file
+without `repo`, such as `projects/shared/sync.toml`: one `rotate` then reaches all its places. Such a path
+changes three things:
+
+- `origin` is the repo that holds all projects, so it is never the default of a `github` target: without
+  `repo` in the file that is an error (exit 3).
+- `import` leaves out what the file of another project has. A file that cannot be parsed stops it.
+- `import` without `--match` and `--target` takes the folder's name as `--match`; `--match ""` is all.
+
+`secret_scope` and `[cloudflare.r2]` of the project's own `hoist.toml` (§6.2, §8.6) are not seen from here. List
+the resources by name: a `wrangler` resource would need a path into a checkout of the project.
+
+`hoist sync overview` compares all these files with everything the providers list: the repos the files
+name, the Cloudflare accounts and Fly.io organizations as in `import`. It prints a Markdown page, or writes
+it to `INVENTORY.md` with `--write`; `--json` gives the items. It reads names only, also in repos that §19.5
+refuses to write to, so agents may run it. The page has the projects with their resources, domains and
+number of secrets, what is to do, what is in no project, each secret with its places, and the domains.
+
+| Finding | Action |
+| --- | --- |
+| In exactly one file and at the provider | `ok` |
+| At the provider and in no file, or in more than one | `drift` |
+| A secret at a project's place that no file lists | `drift` |
+| Declared, but not there; for a `retired` project | `drift`; `ok` |
+| Still there, but its project is `retired` | `drift` |
+| Two projects send the same key of the same store | `drift` (`sync/shared-key`): `rotate` would reach only one |
+| Could not be read | `unknown`, and the page says that it is not complete |
+
+- Exit 1 on `drift`, also with `--write`; `unknown` alone is exit 0.
+- Whose Worker, Pages project or Fly app it is: the project that declares it, else the one that has a target
+  there, a file with `repo` first.
+- When a secret was last set comes from GitHub, else from this computer's state (§19.4).
+- Domains: the zones of the accounts, with who serves a host by a Pages or a Worker custom domain. Other DNS
+  records, plain variables, Fly.io certificates and the types §19.7 does not cover are not looked at.

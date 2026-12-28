@@ -7,6 +7,7 @@ pub mod config;
 pub mod envfile;
 mod import;
 pub mod infra;
+mod overview;
 pub mod remote;
 mod rotate;
 pub mod state;
@@ -38,6 +39,9 @@ pub(crate) const OWN_CREDENTIALS: [&str; 6] = [
     "CLOUDFLARE_ACCOUNT_ID",
     "FLY_API_TOKEN",
 ];
+
+/// The folder with one folder per project (spec §19.10).
+const PROJECTS: &str = "projects";
 
 /// Values by store and key; a missing key is absent.
 type Values = HashMap<(String, String), Secret>;
@@ -115,9 +119,22 @@ pub fn run(dir: &Path, command: &SyncCommand, verbose: bool) -> Result<Report, H
         } => return rotate::run(dir, names, file.as_deref(), (*stdin, *yes), verbose),
         SyncCommand::Import {
             args,
+            matching,
+            repo,
             fly_org,
             write,
-        } => return import::run(dir, args, fly_org, *write, verbose),
+        } => {
+            let only = import::Only {
+                targets: &args.target,
+                matching,
+                repo: repo.as_deref(),
+                fly_orgs: fly_org,
+            };
+            return import::run(dir, args.file.as_deref(), &only, *write, verbose);
+        }
+        SyncCommand::Overview { fly_org, write } => {
+            return overview::run(dir, fly_org, *write, verbose);
+        }
     };
     let agent = agent_session();
     if let (true, SyncCommand::Apply { .. }) = (agent, command) {
@@ -314,6 +331,52 @@ fn folder(file: &Path) -> PathBuf {
     }
 }
 
+/// The folder of all projects when `path` is `projects/<name>/sync.toml`, one file per project in
+/// one repo (spec §19.10), with the project's name. That repo is not the project's own.
+fn central(path: &Path) -> Option<(PathBuf, String)> {
+    let path = std::path::absolute(path).ok()?;
+    let own = path.parent()?;
+    let all = own.parent()?;
+    let central = path.file_name()? == FILE && all.file_name()? == PROJECTS;
+    central.then(|| {
+        let name = own.file_name().unwrap_or_default();
+        (all.to_path_buf(), name.to_string_lossy().into_owned())
+    })
+}
+
+/// Every `<all>/<name>/sync.toml`, by name.
+fn projects(all: &Path) -> Result<Vec<(String, PathBuf)>, HoistError> {
+    let io = |e: std::io::Error| HoistError::Io(format!("{}: {}", all.display(), e.kind()));
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(all).map_err(io)? {
+        let entry = entry.map_err(io)?;
+        let path = entry.path().join(FILE);
+        if path.is_file() {
+            out.push((entry.file_name().to_string_lossy().into_owned(), path));
+        }
+    }
+    out.sort();
+    Ok(out)
+}
+
+/// The project's repo when its sync file names none.
+fn origin(path: &Path) -> Result<(String, String), HoistError> {
+    if central(path).is_some() {
+        return Err(HoistError::Config {
+            file: path.display().to_string(),
+            message: "name the project's repo: add `repo = \"owner/name\"` at the top of the file \
+                      (`origin` is the repo that holds all projects)"
+                .into(),
+        });
+    }
+    crate::repo::git::read_repo_local(&folder(path)).map(|(r, _)| (r.owner, r.name))
+}
+
+fn account_id() -> Option<String> {
+    let id = std::env::var("CLOUDFLARE_ACCOUNT_ID").ok()?;
+    Some(id.trim().to_string()).filter(|v| !v.is_empty())
+}
+
 fn load(path: &Path) -> Result<SyncFile, HoistError> {
     let file = path.display().to_string();
     let text = std::fs::read_to_string(path).map_err(|e| HoistError::Config {
@@ -330,13 +393,9 @@ fn load(path: &Path) -> Result<SyncFile, HoistError> {
 /// `text` as the sync file at `path`.
 fn parse(text: &str, path: &Path) -> Result<SyncFile, HoistError> {
     let file = path.display().to_string();
-    let repo = || crate::repo::git::read_repo_local(&folder(path)).map(|(r, _)| (r.owner, r.name));
     let defaults = Defaults {
-        repo: &repo,
-        account: std::env::var("CLOUDFLARE_ACCOUNT_ID")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty()),
+        repo: &|| origin(path),
+        account: account_id(),
         wrangler: &|rel| wrangler(&folder(path).join(rel)),
     };
     let parsed = SyncFile::parse(text, &file, &defaults)?;

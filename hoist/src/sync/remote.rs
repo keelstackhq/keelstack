@@ -94,37 +94,73 @@ fn listed(all: Option<&Value>, marker: Option<&str>) -> Option<Listing> {
         .collect()
 }
 
-/// GET only. Errors are data: another place of the file may still be readable.
+fn no_repo(repo: &str) -> String {
+    format!("{repo} does not exist or the token cannot see it")
+}
+
+fn odd() -> Found {
+    Found::Unknown("the provider's answer is not a list of secrets".into())
+}
+
+/// [`list`] of a place that may hold secrets. GET only. Errors are data: another place of the file
+/// may still be readable.
 pub fn read(http: &Http, place: &Place) -> Found {
-    let odd = || Found::Unknown("the provider's answer is not a list of secrets".into());
+    if let Place::Github {
+        owner,
+        name,
+        allow_unknown_plan,
+        ..
+    } = place
+    {
+        let repo = format!("{owner}/{name}");
+        match protection(http, &repo) {
+            // Whether any branch could read the secrets is unknown: never write (D-032).
+            Err(got) => return failed(got, no_repo(&repo)),
+            Ok(Protection::FreePrivate) => {
+                return Found::Blocked(format!(
+                    "{repo} is a private repo on GitHub Free: a workflow on any branch could read \
+                     its secrets (D-032); keep them out of GitHub"
+                ));
+            }
+            Ok(Protection::UnknownPlan) if !allow_unknown_plan => {
+                return Found::Blocked(format!(
+                    "{repo} is private and this token cannot see its owner's plan; on GitHub Free \
+                     any branch could read the secrets (D-032). If it is not on Free, add \
+                     `allow_unknown_plan = true` to the target"
+                ));
+            }
+            _ => {}
+        }
+    }
+    list(http, place)
+}
+
+/// The variables of one environment of a Pages project, as its API object has them.
+pub fn pages_listing(project: &Value, environment: &str) -> Listing {
+    let vars = &project["deployment_configs"][environment]["env_vars"];
+    let vars = vars.as_object().into_iter().flatten();
+    vars.filter(|(_, var)| !var.is_null())
+        .map(|(name, var)| {
+            let live = Live {
+                marker: None,
+                plain: var["type"] != "secret_text",
+            };
+            (name.clone(), live)
+        })
+        .collect()
+}
+
+/// The secret names a place holds, whether or not it should hold any. GET only.
+pub fn list(http: &Http, place: &Place) -> Found {
     let found = |l: Option<Listing>| l.map_or_else(odd, Found::Listed);
     match place {
         Place::Github {
             owner,
             name,
             environment,
-            allow_unknown_plan,
+            ..
         } => {
             let repo = format!("{owner}/{name}");
-            let no_repo = format!("{repo} does not exist or the token cannot see it");
-            match protection(http, &repo) {
-                // Whether any branch could read the secrets is unknown: never write (D-032).
-                Err(got) => return failed(got, no_repo),
-                Ok(Protection::FreePrivate) => {
-                    return Found::Blocked(format!(
-                        "{repo} is a private repo on GitHub Free: a workflow on any branch could \
-                         read its secrets (D-032); keep them out of GitHub"
-                    ));
-                }
-                Ok(Protection::UnknownPlan) if !allow_unknown_plan => {
-                    return Found::Blocked(format!(
-                        "{repo} is private and this token cannot see its owner's plan; on GitHub \
-                         Free any branch could read the secrets (D-032). If it is not on Free, \
-                         add `allow_unknown_plan = true` to the target"
-                    ));
-                }
-                _ => {}
-            }
             let base = format!("/repos/{}/{}", seg(owner), seg(name));
             let (path, absent) = match environment {
                 Some(e) => (
@@ -133,7 +169,7 @@ pub fn read(http: &Http, place: &Place) -> Found {
                         "{repo} has no environment `{e}` (or the token cannot see it); `hoist apply` makes the ones its workflows use"
                     ),
                 ),
-                None => (format!("{base}/actions/secrets"), no_repo),
+                None => (format!("{base}/actions/secrets"), no_repo(&repo)),
             };
             match http.get_all(&path, Some("secrets")) {
                 Ok(Fetched::Ok(v)) => found(listed(Some(&v), Some("updated_at"))),
@@ -156,24 +192,8 @@ pub fn read(http: &Http, place: &Place) -> Found {
             project,
             environment,
         } => match http.get_json(&pages_path(account, project)) {
-            Ok(Fetched::Ok(v)) => {
-                let vars = &v["result"]["deployment_configs"][environment]["env_vars"];
-                if !v["result"].is_object() {
-                    return odd();
-                }
-                let vars = vars.as_object().into_iter().flatten();
-                Found::Listed(
-                    vars.filter(|(_, var)| !var.is_null())
-                        .map(|(name, var)| {
-                            let live = Live {
-                                marker: None,
-                                plain: var["type"] != "secret_text",
-                            };
-                            (name.clone(), live)
-                        })
-                        .collect(),
-                )
-            }
+            Ok(Fetched::Ok(v)) if !v["result"].is_object() => odd(),
+            Ok(Fetched::Ok(v)) => Found::Listed(pages_listing(&v["result"], environment)),
             other => failed(
                 other,
                 format!(

@@ -76,10 +76,35 @@ impl Kind {
     }
 }
 
+/// What the owner says about the project; only `hoist sync overview` uses it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status {
+    #[default]
+    Active,
+    Paused,
+    /// Nothing of it should be left at a provider.
+    Retired,
+}
+
+impl Status {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Status::Active => "active",
+            Status::Paused => "paused",
+            Status::Retired => "retired",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawFile {
     version: u32,
+    /// The project's `owner/name`: every `github` target that names no `repo`.
+    repo: Option<String>,
+    #[serde(default)]
+    status: Status,
     /// The store of every secret that names none.
     store: Option<String>,
     #[serde(default)]
@@ -273,8 +298,11 @@ pub struct Target {
     pub secrets: Vec<SecretRef>,
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct SyncFile {
+    /// The project's repo, when the file names it.
+    pub repo: Option<(String, String)>,
+    pub status: Status,
     /// The store of every secret that names none.
     pub store: Option<String>,
     pub stores: BTreeMap<String, Store>,
@@ -282,9 +310,15 @@ pub struct SyncFile {
     pub targets: Vec<Target>,
 }
 
+/// `owner/name` as its two parts.
+pub fn owner_name(repo: &str) -> Option<(String, String)> {
+    let (owner, name) = repo.split_once('/').filter(|_| REPO.is_match(repo))?;
+    Some((owner.into(), name.into()))
+}
+
 /// What a target that leaves out `repo` or `account` gets. A closure runs only when needed.
 pub struct Defaults<'a> {
-    /// `owner/name` behind `origin`.
+    /// The repo when the file has no `repo` of its own: `owner/name` behind `origin`.
     pub repo: &'a dyn Fn() -> Result<(String, String), HoistError>,
     /// `CLOUDFLARE_ACCOUNT_ID`.
     pub account: Option<String>,
@@ -325,6 +359,15 @@ impl SyncFile {
                 raw.version
             )));
         }
+        let repo = match &raw.repo {
+            None => None,
+            Some(r) => Some(owner_name(r).ok_or_else(|| bad("`repo` is not owner/name".into()))?),
+        };
+        let defaults = &Defaults {
+            repo: &|| repo.clone().map_or_else(defaults.repo, Ok),
+            account: defaults.account.clone(),
+            wrangler: defaults.wrangler,
+        };
         for (name, store) in &raw.stores {
             check_store(store).map_err(|m| bad(format!("[stores.{name}]: {m}")))?;
         }
@@ -349,7 +392,7 @@ impl SyncFile {
         }
         same_generate(&targets).map_err(bad)?;
         let resources = resources(&raw, file, defaults)?;
-        if targets.is_empty() && raw.resource.is_empty() {
+        if targets.is_empty() && raw.resource.is_empty() && repo.is_none() {
             return Err(bad(
                 "no [[target]] and no [[resource]]; see hoist/examples/sync.toml for one of each \
                  type"
@@ -357,6 +400,8 @@ impl SyncFile {
             ));
         }
         Ok(SyncFile {
+            repo,
+            status: raw.status,
             store: raw.store,
             stores: raw.stores,
             resources,
@@ -452,11 +497,10 @@ fn place(t: &RawTarget, defaults: &Defaults) -> Result<Place, PlaceError> {
     Ok(match t.kind {
         Kind::Github => {
             let (owner, name) = match &t.repo {
-                Some(r) if REPO.is_match(r) => {
-                    let (o, n) = r.split_once('/').unwrap_or((r, ""));
-                    (o.to_string(), n.to_string())
-                }
-                Some(_) => return bad("`repo` is not owner/name".into()),
+                Some(r) => match owner_name(r) {
+                    Some(repo) => repo,
+                    None => return bad("`repo` is not owner/name".into()),
+                },
                 None => (defaults.repo)().map_err(PlaceError::Other)?,
             };
             Place::Github {

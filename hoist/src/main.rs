@@ -87,7 +87,7 @@ fn main() -> ExitCode {
             ..
         }
     );
-    // `system init --print` and plain `system explain` print only their text (TOML, Markdown),
+    // `system init --print` and plain `system explain` and `sync overview` print only their text (TOML, Markdown),
     // so stdout can be redirected into a file.
     let raw = matches!(
         cli.command,
@@ -98,6 +98,8 @@ fn main() -> ExitCode {
                     check: false,
                     ..
                 },
+        } | hoist::Command::Sync {
+            command: hoist::cli::SyncCommand::Overview { write: false, .. },
         }
     );
     match hoist::run(cli) {

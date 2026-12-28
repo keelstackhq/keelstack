@@ -1,74 +1,145 @@
 //! `hoist sync import` (spec §19.9): what already exists at the providers, as entries for
 //! `sync.toml`. GET only; it reads names, never a value (no provider shows one).
 
-use super::config::{Defaults, SyncFile};
+use super::config::{Defaults, SyncFile, owner_name};
 use super::infra::{self, Kind, Resource};
-use super::remote::{self, Found};
+use super::remote::{self, Found, Listing};
 use super::{
-    Action, FILE, HoistError, Item, OWN_CREDENTIALS, Path, Place, Report, Service, SyncArgs,
-    finish, folder, load, parse, refuse_repo_secrets, store, target_item,
+    Action, FILE, HoistError, Item, OWN_CREDENTIALS, Path, Place, Report, Service, account_id,
+    central, finish, folder, load, origin, parse, projects, refuse_repo_secrets, store,
+    target_item,
 };
 use crate::http::{Fetched, Http, HttpError, seg};
 use serde_json::Value;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use toml_edit::{ArrayOfTables, DocumentMut, Item as Toml, Table, value};
 
 const NAME: &str = "sync import";
 /// More pages of buckets than this is a server that does not page.
 const MAX_PAGES: usize = 1000;
 
-struct Finder<'a> {
+/// What the command line picks.
+#[derive(Default)]
+pub struct Only<'a> {
+    pub targets: &'a [String],
+    pub matching: &'a [String],
+    pub repo: Option<&'a str>,
+    pub fly_orgs: &'a [String],
+}
+
+/// What exists at the providers. With `whole` it keeps everything in `resources`, `live` and
+/// `domains`; else `resources` and `targets` hold what no file has.
+pub(super) struct Finder<'a> {
     file: &'a SyncFile,
-    args: &'a SyncArgs,
-    /// `CLOUDFLARE_ACCOUNT_ID`: an entry of this account names none.
-    account: Option<String>,
-    resources: Vec<Resource>,
+    /// The other projects of a central repo.
+    others: Vec<SyncFile>,
+    only: &'a [String],
+    /// Lower case; a Cloudflare or Fly.io name must contain one of them (none: any name).
+    matching: Vec<String>,
+    whole: bool,
+    pub resources: Vec<Resource>,
     /// Places with the secret names `file` does not have for them.
     targets: Vec<(Place, Vec<String>)>,
-    items: Vec<Item>,
+    pub live: Vec<(Place, Listing)>,
+    /// Host names by the [`Resource::unique`] or [`Place::state_key`] that serves them.
+    pub domains: BTreeMap<String, Vec<String>>,
+    pub zones: BTreeSet<String>,
+    pub items: Vec<Item>,
+}
+
+/// The accounts and Fly.io organizations that `files` and the environment name.
+pub(super) fn scopes(files: &[&SyncFile], fly: &[String]) -> (BTreeSet<String>, BTreeSet<String>) {
+    let mut accounts: BTreeSet<String> = account_id().into_iter().collect();
+    let mut orgs: BTreeSet<String> = fly.iter().cloned().collect();
+    for f in files {
+        accounts.extend(f.resources.iter().map(|r| r.account.clone()));
+        accounts.extend(f.targets.iter().filter_map(|t| match &t.place {
+            Place::Worker { account, .. } | Place::Pages { account, .. } => Some(account.clone()),
+            _ => None,
+        }));
+        orgs.extend(f.resources.iter().filter_map(|r| match &r.kind {
+            Kind::FlyApp { org } if fly.is_empty() => Some(org.clone()),
+            _ => None,
+        }));
+    }
+    accounts.remove("");
+    if orgs.is_empty() {
+        orgs.insert("personal".into());
+    }
+    (accounts, orgs)
 }
 
 pub fn run(
     dir: &Path,
-    args: &SyncArgs,
-    fly_orgs: &[String],
+    file: Option<&Path>,
+    only: &Only,
     write: bool,
     verbose: bool,
 ) -> Result<Report, HoistError> {
-    let path = dir.join(args.file.as_deref().unwrap_or(Path::new(FILE)));
+    let path = dir.join(file.unwrap_or(Path::new(FILE)));
     let new = !path.exists();
+    let repo = match only.repo {
+        None => None,
+        Some(r) => Some(
+            owner_name(r).ok_or_else(|| HoistError::Usage("--repo is not owner/name".into()))?,
+        ),
+    };
     let file = match new {
         true => SyncFile {
+            repo: repo.clone(),
             store: Some("main".into()),
-            stores: Default::default(),
-            resources: Vec::new(),
-            targets: Vec::new(),
+            ..SyncFile::default()
         },
         false => load(&path)?,
     };
-    let mut f = Finder {
-        file: &file,
-        args,
-        account: std::env::var("CLOUDFLARE_ACCOUNT_ID")
-            .ok()
-            .map(|v| v.trim().to_string())
-            .filter(|v| !v.is_empty()),
-        resources: Vec::new(),
-        targets: Vec::new(),
-        items: Vec::new(),
-    };
-    f.github(&path, verbose);
-    f.cloudflare(verbose);
-    f.fly(fly_orgs, verbose);
+    if repo.is_some() && file.repo != repo {
+        return Err(HoistError::Usage(format!(
+            "--repo is for a new file; set `repo` in {}",
+            path.display()
+        )));
+    }
+    let mut others = Vec::new();
+    let mut matching = only.matching.to_vec();
+    if let Some((all, own)) = central(&path) {
+        if all.is_dir() {
+            for (name, path) in projects(&all)? {
+                if name != own {
+                    others.push(load(&path)?);
+                }
+            }
+        }
+        if matching.is_empty() && only.targets.is_empty() {
+            matching.push(own);
+        }
+    }
+    let mut f = Finder::new(&file, only.targets);
+    f.others = others;
+    f.matching = matching.iter().map(|m| m.to_lowercase()).collect();
+    if f.looks_at("github", &["github"]) {
+        match (&file.repo, central(&path).is_some()) {
+            (Some(repo), _) => f.github(repo, &path, verbose),
+            (None, true) => f.unread("github", "repo", "add `repo = \"owner/name\"` (or --repo)"),
+            // No GitHub repo here: nothing to look at.
+            (None, false) => {
+                if let Ok(repo) = origin(&path) {
+                    f.github(&repo, &path, verbose);
+                }
+            }
+        }
+    }
+    let (accounts, orgs) = scopes(&[&file], only.fly_orgs);
+    f.cloudflare(&accounts, verbose);
+    f.fly(&orgs, verbose);
+    let account = account_id();
     let Finder {
         resources,
         targets,
         mut items,
-        account,
         ..
     } = f;
 
-    let nothing = resources.is_empty() && targets.is_empty();
+    // A project that has nothing yet still gets its file.
+    let nothing = resources.is_empty() && targets.is_empty() && !(new && repo.is_some());
     let action = match write {
         true => Action::Create,
         false => Action::Drift,
@@ -82,10 +153,10 @@ pub fn run(
         items.extend(names.iter().map(|n| super::item(place, n, action, why)));
     }
     let mut text = None;
-    let mut hint = None;
+    let mut hint: Option<String> = None;
     if !nothing {
         let old = match new {
-            true => start(&path),
+            true => start(&path, only.repo),
             false => std::fs::read_to_string(&path)
                 .map_err(|e| HoistError::Io(format!("{}: {}", path.display(), e.kind())))?,
         };
@@ -94,6 +165,10 @@ pub fn run(
         // What `plan` would refuse is never written.
         let parsed = parse(&full, &path)?;
         if write {
+            if new {
+                std::fs::create_dir_all(folder(&path))
+                    .map_err(|e| HoistError::Io(format!("{}: {}", path.display(), e.kind())))?;
+            }
             crate::system::write_atomic(&path, &full)
                 .map_err(|e| HoistError::Io(format!("{}: {}", path.display(), e.kind())))?;
             if new {
@@ -115,12 +190,20 @@ pub fn run(
     let mut report = finish(NAME, items, Vec::new());
     report.exit_code = i32::from(!write && !nothing);
     report.text = text;
-    report.hint = hint;
+    if !matching.is_empty() && !matching.iter().any(String::is_empty) {
+        let names = matching.join("`, `");
+        let said = format!(
+            "Cloudflare and Fly.io: only names with `{names}`; `--match TEXT` for others, \
+             `--match \"\"` for all\n"
+        );
+        hint = Some(said + hint.as_deref().unwrap_or_default());
+    }
+    report.hint = hint.map(Into::into);
     Ok(report)
 }
 
 /// A first sync.toml.
-fn start(path: &Path) -> String {
+fn start(path: &Path, repo: Option<&str>) -> String {
     let dir = std::path::absolute(folder(path)).unwrap_or_default();
     let name = dir.file_name().map(|n| n.to_string_lossy().into_owned());
     let mut name: String = name
@@ -131,9 +214,10 @@ fn start(path: &Path) -> String {
     if name.is_empty() {
         name = "hoist".into();
     }
+    let repo = repo.map_or_else(String::new, |r| format!("repo = \"{r}\"\n"));
     format!(
         "# What hoist keeps in sync: `hoist sync plan`, `hoist sync apply`. Names only, never a \
-         value.\nversion = 1\nstore = \"main\"\n\n# ~/.config/envvars/{name}, a file of `ee`. \
+         value.\nversion = 1\n{repo}store = \"main\"\n\n# ~/.config/envvars/{name}, a file of `ee`. \
          Other stores: hoist/examples/sync.toml.\n[stores.main]\ntype = \"ee\"\nfile = \
          \"{name}\"\n"
     )
@@ -315,12 +399,7 @@ fn target_table(place: &Place, names: &[(String, String)], account: Option<&str>
 /// Whether sync.toml would take these entries.
 fn valid(resources: &[Resource], secret: Option<(&Place, &str)>) -> bool {
     const BASE: &str = "version = 1\nstore = \"s\"\n[stores.s]\ntype = \"dotenv\"\nfile = \"f\"\n";
-    let none = SyncFile {
-        store: None,
-        stores: Default::default(),
-        resources: Vec::new(),
-        targets: Vec::new(),
-    };
+    let none = SyncFile::default();
     let nothing = || Err(HoistError::Usage(String::new()));
     let defaults = Defaults {
         repo: &nothing,
@@ -335,13 +414,42 @@ fn valid(resources: &[Resource], secret: Option<(&Place, &str)>) -> bool {
         .is_ok_and(|(text, _)| SyncFile::parse(&text, FILE, &defaults).is_ok())
 }
 
-impl Finder<'_> {
+impl<'a> Finder<'a> {
+    fn new(file: &'a SyncFile, only: &'a [String]) -> Finder<'a> {
+        Finder {
+            file,
+            others: Vec::new(),
+            only,
+            matching: Vec::new(),
+            whole: false,
+            resources: Vec::new(),
+            targets: Vec::new(),
+            live: Vec::new(),
+            domains: BTreeMap::new(),
+            zones: BTreeSet::new(),
+            items: Vec::new(),
+        }
+    }
+
+    /// One that keeps all it finds; `none` is an empty file.
+    pub fn whole(none: &'a SyncFile) -> Finder<'a> {
+        Finder {
+            whole: true,
+            ..Finder::new(none, &[])
+        }
+    }
+
+    fn matches(&self, name: &str) -> bool {
+        let name = name.to_lowercase();
+        self.matching.is_empty() || self.matching.iter().any(|m| name.contains(m))
+    }
+
     /// Whether `--target` may pick something of this type.
     fn looks_at(&self, provider: &str, kinds: &[&str]) -> bool {
         let of = |w: &String| {
             w == provider || kinds.contains(&w.split_once('/').map_or(w.as_str(), |(k, _)| k))
         };
-        self.args.target.is_empty() || self.args.target.iter().any(of)
+        self.only.is_empty() || self.only.iter().any(of)
     }
 
     /// Something that could not be read; the rest goes on.
@@ -364,15 +472,24 @@ impl Finder<'_> {
     }
 
     fn resource(&mut self, kind: Kind, account: &str, name: &str) {
+        if !self.matches(name) {
+            return;
+        }
         let r = Resource {
             kind,
             account: account.into(),
             name: name.into(),
             location: None,
         };
-        let args = &self.args.target;
-        if !(args.is_empty() || args.iter().any(|w| r.picked_by(w)))
-            || self.file.resources.iter().any(|o| o.unique() == r.unique())
+        if self.whole {
+            self.resources.push(r);
+            return;
+        }
+        let files = std::iter::once(self.file).chain(&self.others);
+        if !(self.only.is_empty() || self.only.iter().any(|w| r.picked_by(w)))
+            || files
+                .flat_map(|f| &f.resources)
+                .any(|o| o.unique() == r.unique())
         {
             return;
         }
@@ -387,8 +504,24 @@ impl Finder<'_> {
 
     /// The secrets of one place that sync.toml does not list.
     fn place(&mut self, http: &Http, place: Place) {
-        let args = &self.args.target;
-        if !(args.is_empty() || args.iter().any(|w| place.picked_by(w))) {
+        self.place_as(place, |place, whole| match whole {
+            true => remote::list(http, place),
+            false => remote::read(http, place),
+        });
+    }
+
+    /// `read` gets the place and `whole`.
+    fn place_as(&mut self, place: Place, read: impl FnOnce(&Place, bool) -> Found) {
+        if !(self.only.is_empty() || self.only.iter().any(|w| place.picked_by(w))) {
+            return;
+        }
+        if self.whole {
+            match read(&place, true) {
+                Found::Listed(live) => self.live.push((place, live)),
+                Found::Absent(why) | Found::Blocked(why) | Found::Unknown(why) => {
+                    self.items.push(target_item(&place, Action::Unknown, why));
+                }
+            }
             return;
         }
         let known = self
@@ -398,14 +531,23 @@ impl Finder<'_> {
             .find(|t| t.place.state_key() == place.state_key());
         // The file's own entry has options a new one lacks.
         let place = known.map_or(place, |t| t.place.clone());
-        let live = match remote::read(http, &place) {
+        let live = match read(&place, false) {
             Found::Listed(live) => live,
             Found::Absent(why) | Found::Blocked(why) | Found::Unknown(why) => {
                 self.items.push(target_item(&place, Action::Unknown, why));
                 return;
             }
         };
-        let in_file = |n: &str| known.is_some_and(|t| t.secrets.iter().any(|s| s.name == n));
+        let theirs: Vec<_> = self
+            .others
+            .iter()
+            .flat_map(|f| &f.targets)
+            .filter(|t| t.place.state_key() == place.state_key())
+            .collect();
+        let in_file = |n: &str| {
+            let mut all = known.iter().chain(&theirs).flat_map(|t| &t.secrets);
+            all.any(|s| s.name == n)
+        };
         let names: Vec<String> = live
             .into_iter()
             // A plain-text variable is no secret, and importing it would make it one.
@@ -428,7 +570,9 @@ impl Finder<'_> {
             );
             self.items.push(target_item(&place, Action::Unknown, why));
         }
-        if !names.is_empty() {
+        // A Worker is no [[resource]]: a target, maybe without secrets, says whose it is.
+        let whose = matches!(place, Place::Worker { .. }) && known.is_none() && theirs.is_empty();
+        if !names.is_empty() || whose {
             self.targets.push((place, names));
         }
     }
@@ -451,20 +595,14 @@ impl Finder<'_> {
         None
     }
 
-    /// The repo behind `origin` and its environments.
-    fn github(&mut self, path: &Path, verbose: bool) {
-        if !self.looks_at("github", &["github"]) {
-            return;
-        }
-        let Ok((repo, _)) = crate::repo::git::read_repo_local(&folder(path)) else {
-            return;
-        };
+    /// A repo and its environments. `path` is the sync file.
+    pub fn github(&mut self, repo: &(String, String), path: &Path, verbose: bool) {
         let Some(http) = self.client(Service::Github, "github", verbose) else {
             return;
         };
         let place = |environment| Place::Github {
-            owner: repo.owner.clone(),
-            name: repo.name.clone(),
+            owner: repo.0.clone(),
+            name: repo.1.clone(),
             environment,
             allow_unknown_plan: false,
         };
@@ -476,30 +614,33 @@ impl Finder<'_> {
             ..self.file.clone()
         };
         // Repository secrets that hoist.toml does not allow are not for this file.
-        if refuse_repo_secrets(&whole, path, FILE).is_ok() {
+        if self.whole || refuse_repo_secrets(&whole, path, FILE).is_ok() {
             self.place(&http, place(None));
         }
-        let at = format!(
-            "/repos/{}/{}/environments",
-            seg(&repo.owner),
-            seg(&repo.name)
-        );
+        let at = format!("/repos/{}/{}/environments", seg(&repo.0), seg(&repo.1));
+        // Said already: the repo cannot be read at all.
+        let label = place(None).label();
+        let failed = |i: &Item| i.kind == "sync-target" && i.key == label;
+        if self.whole && self.items.iter().any(failed) {
+            return;
+        }
+        let what = format!("{label} environments");
         let got = http.get_all(&at, Some("environments"));
-        let list = self.list("github", "environments", got);
+        let list = self.list("github", &what, got);
         for e in list.iter().flatten().filter_map(|e| e["name"].as_str()) {
             let own = place(Some(e.to_string()));
             match valid(&[], Some((&own, "A"))) {
                 true => self.place(&http, own),
                 false => self.unread(
                     "github",
-                    "environments",
+                    &what,
                     "an environment is left out: sync.toml cannot hold its name",
                 ),
             }
         }
     }
 
-    fn cloudflare(&mut self, verbose: bool) {
+    pub fn cloudflare(&mut self, accounts: &BTreeSet<String>, verbose: bool) {
         const KINDS: [&str; 7] = [
             "cloudflare-r2",
             "cloudflare-kv",
@@ -512,13 +653,6 @@ impl Finder<'_> {
         if !self.looks_at("cloudflare", &KINDS) {
             return;
         }
-        let mut accounts: BTreeSet<String> = self.account.iter().cloned().collect();
-        accounts.extend(self.file.resources.iter().map(|r| r.account.clone()));
-        accounts.extend(self.file.targets.iter().filter_map(|t| match &t.place {
-            Place::Worker { account, .. } | Place::Pages { account, .. } => Some(account.clone()),
-            _ => None,
-        }));
-        accounts.remove("");
         let Some(http) = self.client(Service::Cloudflare, "cloudflare", verbose) else {
             return;
         };
@@ -529,7 +663,7 @@ impl Finder<'_> {
                 "set CLOUDFLARE_ACCOUNT_ID to the account to look in",
             );
         }
-        for a in &accounts {
+        for a in accounts {
             let base = format!("/accounts/{}", seg(a));
             if self.looks_at("cloudflare", &["cloudflare-r2"]) {
                 let got = buckets(&http, &base);
@@ -564,14 +698,30 @@ impl Finder<'_> {
                         continue;
                     };
                     let branch = v["production_branch"].as_str().map(str::to_string);
+                    if !self.matches(name) {
+                        continue;
+                    }
                     self.resource(Kind::Pages { branch }, a, name);
+                    if self.whole {
+                        let hosts = v["domains"].as_array().into_iter().flatten();
+                        let hosts = hosts.filter_map(Value::as_str);
+                        let own = hosts.filter(|h| !h.ends_with(".pages.dev"));
+                        let id = format!("{}/{name}@{a}", KINDS[4]);
+                        self.domains.insert(id, own.map(str::to_string).collect());
+                    }
                     for environment in ["production", "preview"] {
                         let place = Place::Pages {
                             account: a.clone(),
                             project: name.into(),
                             environment: environment.into(),
                         };
-                        self.place(&http, place);
+                        // The list mostly has it all: no request per project then.
+                        self.place_as(place, |place, _| {
+                            match v["deployment_configs"][environment].is_object() {
+                                true => Found::Listed(remote::pages_listing(v, environment)),
+                                false => remote::read(&http, place),
+                            }
+                        });
                     }
                 }
             }
@@ -579,6 +729,9 @@ impl Finder<'_> {
                 let got = http.get_all(&format!("{base}/workers/scripts"), None);
                 let list = self.list("cloudflare", "worker", got);
                 for name in list.iter().flatten().filter_map(|v| v["id"].as_str()) {
+                    if !self.matches(name) {
+                        continue;
+                    }
                     let place = Place::Worker {
                         account: a.clone(),
                         name: name.into(),
@@ -586,32 +739,42 @@ impl Finder<'_> {
                     self.place(&http, place);
                 }
             }
+            if self.whole {
+                self.hosts(&http, a, &base);
+            }
         }
     }
 
-    fn fly(&mut self, orgs: &[String], verbose: bool) {
+    /// The domains of the account and the Workers behind them.
+    fn hosts(&mut self, http: &Http, account: &str, base: &str) {
+        let got = http.get_all(&format!("/zones?account.id={}", seg(account)), None);
+        let list = self.list("cloudflare", "zones", got);
+        let names = list.iter().flatten().filter_map(|z| z["name"].as_str());
+        self.zones.extend(names.map(str::to_string));
+        let got = http.get_all(&format!("{base}/workers/domains"), None);
+        let list = self.list("cloudflare", "workers/domains", got);
+        for v in list.iter().flatten() {
+            if let (Some(host), Some(name)) = (v["hostname"].as_str(), v["service"].as_str()) {
+                let place = Place::Worker {
+                    account: account.into(),
+                    name: name.into(),
+                };
+                self.domains
+                    .entry(place.state_key())
+                    .or_default()
+                    .push(host.into());
+            }
+        }
+    }
+
+    pub fn fly(&mut self, orgs: &BTreeSet<String>, verbose: bool) {
         if !self.looks_at("fly", &["fly", "fly-app"]) {
             return;
-        }
-        let mut orgs: BTreeSet<String> = orgs.iter().cloned().collect();
-        if orgs.is_empty() {
-            orgs = self
-                .file
-                .resources
-                .iter()
-                .filter_map(|r| match &r.kind {
-                    Kind::FlyApp { org } => Some(org.clone()),
-                    _ => None,
-                })
-                .collect();
-        }
-        if orgs.is_empty() {
-            orgs.insert("personal".into());
         }
         let Some(http) = self.client(Service::Fly, "fly", verbose) else {
             return;
         };
-        for org in &orgs {
+        for org in orgs {
             let got = http.get_json(&format!("/apps?org_slug={}", seg(org)));
             let got = got.map(|g| match g {
                 Fetched::Ok(v) => Fetched::Ok(match &v["apps"] {
@@ -622,6 +785,9 @@ impl Finder<'_> {
             });
             let list = self.list("fly", org, got);
             for name in list.iter().flatten().filter_map(|v| v["name"].as_str()) {
+                if !self.matches(name) {
+                    continue;
+                }
                 // `personal` stands for an organization that may have another slug.
                 let slug = match http.get_json(&format!("/apps/{}", seg(name))) {
                     Ok(Fetched::Ok(v)) => v["organization"]["slug"].as_str().map(str::to_string),

@@ -1,6 +1,8 @@
 # What must exist at Cloudflare and Fly.io, and the secrets from your store to GitHub, Cloudflare and
 # Fly.io: `hoist sync plan`, then `hoist sync apply`. Names only: a value never goes into this file.
 version = 1
+repo = "acme/my-app" # the project's GitHub repo; without it: the one behind `origin`
+status = "active" # or "paused", "retired": for `hoist sync overview`
 store = "ee" # the store of every secret that names none
 
 # ~/.config/envvars/my-app-prod, the file you pick with `ee`
@@ -67,7 +69,7 @@ type = "fly-app"
 name = "my-app-api"
 org = "personal"
 
-# Repository secrets of the repo behind `origin`
+# Repository secrets of `repo`
 [[target]]
 type = "github"
 secrets = ["SENTRY_AUTH_TOKEN"]
