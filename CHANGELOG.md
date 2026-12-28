@@ -4,6 +4,12 @@ All notable cross-cutting changes to keelstack (the monorepo root). The format f
 
 ## Unreleased
 
+## 0.32.0 - 2026-12-28
+
+- release: the GitHub release notes hold the root changelog section (it was left out), a release run starts the keelstack.dev deploy itself, and hull's templates and the bosun channel pin the hoard, hoist and splice actions and tools at v0.31.0.
+- hoist: `hoist sync` works like Terraform for a project's resources and secrets, from one `sync.toml`. `plan|check|apply` creates missing R2 buckets, KV namespaces, D1 databases, queues, Pages projects and Fly.io apps, generates missing secrets and R2 access keys, and keeps secrets in line at GitHub, Cloudflare (Workers, Pages) and Fly.io. `rotate NAME` replaces a value in the store and everywhere it is used; `import` writes down what already exists. The values stay in a store you choose: an `ee` file, a `.env` file, sops, the environment or any command. The bosun guard refuses `hoist sync apply` and `rotate` for agents.
+- hoist: `hoist sync` works for many projects from one private repo. Each project has `projects/<name>/sync.toml`, which names its repo and status. `hoist sync overview` compares all of them with GitHub, Cloudflare and Fly.io and writes `INVENTORY.md`: what each project has, what is missing, and what belongs to no project. `hoist sync import` gets `--match` and `--repo`, and in such a repo it takes only the project's own names and leaves out what another project has.
+
 ## 0.31.0 - 2026-12-25
 
 - hull: the Rust templates set `codegen-units = 1` next to `lto = "thin"` in `[profile.release]` (faster, smaller binaries; slower release builds).
