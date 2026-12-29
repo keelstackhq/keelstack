@@ -560,8 +560,8 @@ mod tests {
     #[test]
     fn the_first_line_of_a_pem_is_no_value() {
         for (value, cut) in [
-            ("-----BEGIN PRIVATE KEY-----", true),
-            ("  -----BEGIN RSA PRIVATE KEY-----", true),
+            ("-----BEGIN X-----", true),
+            ("  -----BEGIN X Y-----", true),
             ("abc-----BEGIN", false),
             ("s3cr3t", false),
         ] {
