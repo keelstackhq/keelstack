@@ -34,6 +34,8 @@ hoist reads its own tokens from the environment: `GITHUB_TOKEN`, `CLOUDFLARE_API
 `apply` and `rotate` are for a person. In an agent session hoist refuses them, and `plan` compares
 names only. An agent can still write the file, run `plan` and read the overview.
 
+`import` and `overview` exit with 1 when there is something to do, also with `overview --write`.
+
 ## sync.toml
 
 ```toml
@@ -62,8 +64,15 @@ secrets = [
   "UPLOADS_ACCESS_KEY_ID",
   "UPLOADS_SECRET_ACCESS_KEY",
   { name = "SESSION_KEY", generate = "hex" }, # made by hoist
+  { name = "SENTRY_DSN", optional = true },   # may be missing
 ]
 ```
+
+`credentials = "UPLOADS"` keeps five values in the store: `UPLOADS_ACCESS_KEY_ID`,
+`UPLOADS_SECRET_ACCESS_KEY`, `UPLOADS_ACCOUNT_ID`, `UPLOADS_BUCKET` and `UPLOADS_ENDPOINT`.
+
+When another tool writes a secret, add `{ name = "NPM_TOKEN", managed_by = "<tool>" }`. hoist then only looks
+whether it is there. `import` does this for the credentials of hoist's other commands.
 
 | Table    | Values of `type`                                                                                                                                                                          |
 | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -78,7 +87,8 @@ secrets = [
 - No provider gives a secret back. hoist keeps a keyed hash of what it sent on your computer, so
   it sends only what changed. Without that file it sends every secret again.
 - An imported secret stays as it is until its store has a value or you rotate it.
-- A new secret restarts a Fly.io app once. `deploy = false` leaves that to the next deploy. Pages
+- A new secret restarts a Fly.io app once. That needs `flyctl` on your PATH (or `HOIST_FLY`); without it hoist
+  writes nothing. `deploy = false` leaves the restart to the next deploy. Pages
   takes new values with its next deployment.
 - `apply --prune` deletes secrets that hoist sent and the file no longer lists, and no others.
 - hoist refuses to write secrets to a private repo on GitHub's Free plan (D-032).
@@ -94,6 +104,8 @@ hoist sync import --file projects/shop/sync.toml --repo acme/shop --write
 hoist -C projects/shop sync plan
 hoist sync overview --write
 ```
+
+`import` takes the names that have the folder's name as a whole word. `--match TEXT` takes others.
 
 `INVENTORY.md` lists each project with its resources, domains and secret names, what is missing, and
 what belongs to no project.
