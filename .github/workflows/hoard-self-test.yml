@@ -113,6 +113,8 @@ jobs:
           r2-access-key-id: ${{ matrix.storage == 'r2' && secrets.R2_ACCESS_KEY_ID || '' }}
           r2-secret-access-key: ${{ matrix.storage == 'r2' && secrets.R2_SECRET_ACCESS_KEY || '' }}
           r2-bucket: ${{ matrix.storage == 'r2' && secrets.R2_BUCKET || '' }}
+          # The key from `hoist sync` reads and writes objects only, so hoard cannot set the expiry rule.
+          r2-lifecycle: manual
       - name: Build (cold cache)
         if: steps.gate.outputs.run == 'true'
         working-directory: hoard/tests/fixtures/turbo-repo
@@ -193,6 +195,7 @@ jobs:
           r2-access-key-id: ${{ matrix.storage == 'r2' && secrets.R2_ACCESS_KEY_ID || '' }}
           r2-secret-access-key: ${{ matrix.storage == 'r2' && secrets.R2_SECRET_ACCESS_KEY || '' }}
           r2-bucket: ${{ matrix.storage == 'r2' && secrets.R2_BUCKET || '' }}
+          r2-lifecycle: manual # see `warm`
       - name: Build (warm cache)
         if: steps.gate.outputs.run == 'true'
         working-directory: hoard/tests/fixtures/turbo-repo
