@@ -61,7 +61,7 @@
         "cors_methods": { "type": "array", "minItems": 1, "items": { "enum": ["GET", "PUT", "POST", "DELETE", "HEAD"] } },
         "cors_headers": { "type": "array", "items": { "type": "string" } },
         "cors_max_age": { "type": "integer", "minimum": 1, "maximum": 86400 },
-        "credentials": { "type": "string", "description": "cloudflare-r2: make an S3 access key for this bucket and keep it in the store as <credentials>_ACCESS_KEY_ID, _SECRET_ACCESS_KEY, _BUCKET and _ENDPOINT." },
+        "credentials": { "type": "string", "description": "cloudflare-r2: make an S3 access key for this bucket and keep it in the store as <credentials>_ACCESS_KEY_ID, _SECRET_ACCESS_KEY, _ACCOUNT_ID, _BUCKET and _ENDPOINT." },
         "store": { "type": "string", "description": "cloudflare-r2: the store of `credentials`; default: the file's." },
         "branch": { "type": "string", "description": "cloudflare-pages-project: the production branch; default when created: main." },
         "org": { "type": "string", "description": "fly-app: the Fly organization slug." },
@@ -94,7 +94,17 @@
                 "required": ["name"],
                 "properties": { "name": { "type": "string" }, "key": { "type": "string" }, "store": { "type": "string" },
                   "generate": { "enum": ["hex", "base64", "base64url"], "description": "When the store has no value: make a random one and keep it there." },
-                  "bytes": { "type": "integer", "minimum": 16, "maximum": 512, "default": 32, "description": "generate: the number of random bytes." }
+                  "bytes": { "type": "integer", "minimum": 16, "maximum": 512, "default": 32, "description": "generate: the number of random bytes." },
+                  "optional": { "type": "boolean", "default": false, "description": "It works without this secret: a missing value stops nothing." }
+                },
+                "not": { "required": ["generate", "optional"], "properties": { "optional": { "const": true } } }
+              },
+              {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["name", "managed_by"],
+                "properties": { "name": { "type": "string" },
+                  "managed_by": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9 ._/:@-]{0,79}$", "description": "Another tool writes it, such as `hoist apply`: hoist sync only looks whether it is there." }
                 }
               }
             ]

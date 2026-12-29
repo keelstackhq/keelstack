@@ -23,6 +23,10 @@ static KEY: LazyLock<Regex> =
 static PLACE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$").expect("valid"));
 
+/// The tool in `managed_by`: printed, and never run.
+static MANAGER: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9 ._/:@-]{0,79}$").expect("valid"));
+
 /// Where values are read from: `[stores.<name>]`.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
@@ -181,6 +185,9 @@ struct Mapped {
     store: Option<String>,
     generate: Option<Format>,
     bytes: Option<u16>,
+    #[serde(default)]
+    optional: bool,
+    managed_by: Option<String>,
 }
 
 /// One secret of a target: its name there, and the store and key its value comes from.
@@ -191,6 +198,16 @@ pub struct SecretRef {
     pub store: String,
     /// Made by hoist when the store has none.
     pub generate: Option<Generate>,
+    /// Works without it: a missing value is no problem.
+    pub optional: bool,
+}
+
+/// A secret that another tool writes: hoist sync only looks whether it is there.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Managed {
+    pub name: String,
+    /// The tool, as the owner wrote it, e.g. `hoist apply`.
+    pub by: String,
 }
 
 /// The place a target's secrets live in.
@@ -296,6 +313,14 @@ impl Place {
 pub struct Target {
     pub place: Place,
     pub secrets: Vec<SecretRef>,
+    pub managed: Vec<Managed>,
+}
+
+impl Target {
+    /// Whether sync.toml lists the secret here, whoever writes it.
+    pub fn lists(&self, name: &str) -> bool {
+        self.secrets.iter().any(|s| s.name == name) || self.managed.iter().any(|m| m.name == name)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -387,8 +412,12 @@ impl SyncFile {
                 )));
             }
             let default = t.store.as_ref().or(raw.store.as_ref());
-            let secrets = secrets(t, default, &raw.stores).map_err(bad)?;
-            targets.push(Target { place, secrets });
+            let (secrets, managed) = secrets(t, default, &raw.stores).map_err(bad)?;
+            targets.push(Target {
+                place,
+                secrets,
+                managed,
+            });
         }
         same_generate(&targets).map_err(bad)?;
         let resources = resources(&raw, file, defaults)?;
@@ -541,8 +570,9 @@ fn secrets(
     t: &RawTarget,
     default: Option<&String>,
     stores: &BTreeMap<String, Store>,
-) -> Result<Vec<SecretRef>, String> {
+) -> Result<(Vec<SecretRef>, Vec<Managed>), String> {
     let mut out: Vec<SecretRef> = Vec::new();
+    let mut managed: Vec<Managed> = Vec::new();
     for (i, s) in t.secrets.iter().enumerate() {
         // By position until the text is known to be a name: a pasted value is never echoed.
         let nth = i + 1;
@@ -581,8 +611,37 @@ fn secrets(
                 "secret {nth}: `key` may hold only letters, digits and `_./:@-`"
             ));
         }
-        if out.iter().any(|s| &s.name == name) {
+        if out.iter().any(|s| &s.name == name) || managed.iter().any(|m| &m.name == name) {
             return Err(format!("secret `{name}` is listed twice"));
+        }
+        let mut optional = false;
+        if let RawSecret::Mapped(m) = s {
+            if let Some(by) = &m.managed_by {
+                if m.key.is_some() || m.store.is_some() || generate.is_some() || m.optional {
+                    return Err(format!(
+                        "secret `{name}`: with `managed_by` hoist sync never writes it, so it \
+                         takes no `key`, `store`, `generate`, `bytes` or `optional`"
+                    ));
+                }
+                if !MANAGER.is_match(by) || CREDENTIAL.is_match(by) {
+                    return Err(format!(
+                        "secret `{name}`: `managed_by` is the tool that writes it, such as \
+                         \"hoist apply\": letters, digits, spaces and `._/:@-`, up to 80"
+                    ));
+                }
+                managed.push(Managed {
+                    name: name.clone(),
+                    by: by.clone(),
+                });
+                continue;
+            }
+            if m.optional && generate.is_some() {
+                return Err(format!(
+                    "secret `{name}`: hoist makes a `generate` value itself, so it is never \
+                     missing; remove `optional`"
+                ));
+            }
+            optional = m.optional;
         }
         let Some(store) = store.or(default) else {
             return Err(format!(
@@ -613,9 +672,10 @@ fn secrets(
             key: key.clone(),
             store: store.clone(),
             generate,
+            optional,
         });
     }
-    Ok(out)
+    Ok((out, managed))
 }
 
 /// An env file holds only variable names.
@@ -990,6 +1050,26 @@ mod tests {
             (
                 target("type = \"github\"\nsecrets = [\"GITHUB_X\"]"),
                 "GITHUB_",
+            ),
+            (
+                target(
+                    "type = \"github\"\nsecrets = [{ name = \"A\", managed_by = \"ci\", key = \"K\" }]",
+                ),
+                "takes no `key`",
+            ),
+            (
+                target("type = \"github\"\nsecrets = [{ name = \"A\", managed_by = \"ghp_abc\" }]"),
+                "`managed_by` is the tool",
+            ),
+            (
+                target("type = \"github\"\nsecrets = [{ name = \"A\", managed_by = \"a`b\" }]"),
+                "`managed_by` is the tool",
+            ),
+            (
+                target(
+                    "type = \"github\"\nsecrets = [{ name = \"A\", optional = true, generate = \"hex\" }]",
+                ),
+                "remove `optional`",
             ),
             (
                 target("type = \"github\"\nsecrets = [\"low\"]"),

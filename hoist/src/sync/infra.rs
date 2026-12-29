@@ -42,9 +42,15 @@ pub struct Credentials {
 impl Credentials {
     /// The store keys, in the order of [`r2::credentials`] but with the secret last: a store that
     /// fails half way then lacks it, and the next plan says so.
-    pub fn keys(&self) -> [String; 4] {
-        ["BUCKET", "ENDPOINT", "ACCESS_KEY_ID", "SECRET_ACCESS_KEY"]
-            .map(|k| format!("{}_{k}", self.prefix))
+    pub fn keys(&self) -> [String; 5] {
+        [
+            "ACCOUNT_ID",
+            "BUCKET",
+            "ENDPOINT",
+            "ACCESS_KEY_ID",
+            "SECRET_ACCESS_KEY",
+        ]
+        .map(|k| format!("{}_{k}", self.prefix))
     }
 
     pub fn refs(&self) -> impl Iterator<Item = (String, String)> {
@@ -414,6 +420,8 @@ impl Made<'_> {
             .map_err(|e| failed(e.to_string()))?;
         let mut made = r2::credentials(&r.account, &r.name, &id, &value);
         drop(value);
+        // Some tools take the account instead of the endpoint.
+        made.push(("R2_ACCOUNT_ID", Secret::from(r.account.as_str())));
         let pairs: Vec<(String, Secret)> = c
             .keys()
             .into_iter()

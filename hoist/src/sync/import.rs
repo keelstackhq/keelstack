@@ -5,9 +5,8 @@ use super::config::{Defaults, SyncFile, owner_name};
 use super::infra::{self, Kind, Resource};
 use super::remote::{self, Found, Listing};
 use super::{
-    Action, FILE, HoistError, Item, OWN_CREDENTIALS, Path, Place, Report, Service, account_id,
-    central, finish, folder, load, origin, parse, projects, refuse_repo_secrets, store,
-    target_item,
+    Action, FILE, HoistError, Item, Path, Place, Report, Service, account_id, central, finish,
+    folder, load, manager, origin, parse, projects, refuse_repo_secrets, store, target_item,
 };
 use crate::http::{Fetched, Http, HttpError, seg};
 use serde_json::Value;
@@ -36,6 +35,8 @@ pub(super) struct Finder<'a> {
     only: &'a [String],
     /// Lower case; a Cloudflare or Fly.io name must contain one of them (none: any name).
     matching: Vec<String>,
+    /// A match is a whole word of the name: `matching` is the folder's name, not `--match`.
+    words: bool,
     whole: bool,
     pub resources: Vec<Resource>,
     /// Places with the secret names `file` does not have for them.
@@ -100,6 +101,7 @@ pub fn run(
     }
     let mut others = Vec::new();
     let mut matching = only.matching.to_vec();
+    let mut words = false;
     if let Some((all, own)) = central(&path) {
         if all.is_dir() {
             for (name, path) in projects(&all)? {
@@ -110,11 +112,13 @@ pub fn run(
         }
         if matching.is_empty() && only.targets.is_empty() {
             matching.push(own);
+            words = true;
         }
     }
     let mut f = Finder::new(&file, only.targets);
     f.others = others;
     f.matching = matching.iter().map(|m| m.to_lowercase()).collect();
+    f.words = words;
     if f.looks_at("github", &["github"]) {
         match (&file.repo, central(&path).is_some()) {
             (Some(repo), _) => f.github(repo, &path, verbose),
@@ -196,8 +200,9 @@ pub fn run(
     if !matching.is_empty() && !matching.iter().any(String::is_empty) {
         let names = matching.join("`, `");
         let said = format!(
-            "Cloudflare and Fly.io: only names with `{names}`; `--match TEXT` for others, \
-             `--match \"\"` for all\n"
+            "Cloudflare and Fly.io: only names with `{names}`{}; `--match TEXT` for others, \
+             `--match \"\"` for all\n",
+            if words { " as a whole word" } else { "" }
         );
         hint = Some(said + hint.as_deref().unwrap_or_default());
     }
@@ -276,7 +281,13 @@ fn own_keys(file: &SyncFile, targets: &[(Place, Vec<String>)]) -> Vec<Keyed> {
         .collect()
 }
 
-fn entry(name: &str, key: &str) -> toml_edit::Value {
+fn entry(place: &Place, name: &str, key: &str) -> toml_edit::Value {
+    if let Some(by) = manager(place, name) {
+        let mut t = toml_edit::InlineTable::new();
+        t.insert("name", name.into());
+        t.insert("managed_by", by.into());
+        return t.into();
+    }
     if name == key {
         return name.into();
     }
@@ -328,7 +339,7 @@ fn add(
             .and_then(|a| a.get_mut(i))
             .and_then(|t| t["secrets"].as_array_mut())
             .ok_or_else(|| bad("write `target` as `[[target]]` tables first"))?;
-        let new: Vec<_> = names.iter().map(|(n, k)| entry(n, k)).collect();
+        let new: Vec<_> = names.iter().map(|(n, k)| entry(place, n, k)).collect();
         let shown: Vec<String> = new.iter().map(|v| v.to_string()).collect();
         list.extend(new);
         notes.push_str(&format!(
@@ -394,7 +405,7 @@ fn target_table(place: &Place, names: &[(String, String)], account: Option<&str>
             t["app"] = value(app);
         }
     }
-    let names: toml_edit::Array = names.iter().map(|(n, k)| entry(n, k)).collect();
+    let names: toml_edit::Array = names.iter().map(|(n, k)| entry(place, n, k)).collect();
     t["secrets"] = value(names);
     t
 }
@@ -417,6 +428,19 @@ fn valid(resources: &[Resource], secret: Option<(&Place, &str)>) -> bool {
         .is_ok_and(|(text, _)| SyncFile::parse(&text, FILE, &defaults).is_ok())
 }
 
+/// Whether `word` is in `name` with no letter or digit right before or after it: project `app` has
+/// `app-db` and not `whatsapp-db`.
+fn has_word(name: &str, word: &str) -> bool {
+    name.match_indices(word).any(|(at, _)| {
+        let before = name[..at].chars().next_back();
+        let after = name[at + word.len()..].chars().next();
+        ![before, after]
+            .into_iter()
+            .flatten()
+            .any(char::is_alphanumeric)
+    })
+}
+
 impl<'a> Finder<'a> {
     fn new(file: &'a SyncFile, only: &'a [String]) -> Finder<'a> {
         Finder {
@@ -424,6 +448,7 @@ impl<'a> Finder<'a> {
             others: Vec::new(),
             only,
             matching: Vec::new(),
+            words: false,
             whole: false,
             resources: Vec::new(),
             targets: Vec::new(),
@@ -444,7 +469,11 @@ impl<'a> Finder<'a> {
 
     fn matches(&self, name: &str) -> bool {
         let name = name.to_lowercase();
-        self.matching.is_empty() || self.matching.iter().any(|m| name.contains(m))
+        let has = |m: &String| match self.words {
+            true => has_word(&name, m),
+            false => name.contains(m),
+        };
+        self.matching.is_empty() || self.matching.iter().any(has)
     }
 
     /// Whether `--target` may pick something of this type.
@@ -547,19 +576,12 @@ impl<'a> Finder<'a> {
             .flat_map(|f| &f.targets)
             .filter(|t| t.place.state_key() == place.state_key())
             .collect();
-        let in_file = |n: &str| {
-            let mut all = known.iter().chain(&theirs).flat_map(|t| &t.secrets);
-            all.any(|s| s.name == n)
-        };
+        let in_file = |n: &str| known.iter().chain(&theirs).any(|t| t.lists(n));
         let names: Vec<String> = live
             .into_iter()
             // A plain-text variable is no secret, and importing it would make it one.
             .filter(|(n, l)| !l.plain && !in_file(n))
             .map(|(n, _)| n)
-            // `hoist apply` puts its own deploy credentials there.
-            .filter(|n| {
-                !matches!(place, Place::Github { .. }) || !OWN_CREDENTIALS.contains(&n.as_str())
-            })
             .collect();
         let all = names.len();
         let names: Vec<String> = names
@@ -613,6 +635,7 @@ impl<'a> Finder<'a> {
             targets: vec![super::Target {
                 place: place(None),
                 secrets: Vec::new(),
+                managed: Vec::new(),
             }],
             ..self.file.clone()
         };
@@ -854,4 +877,24 @@ fn buckets(http: &Http, base: &str) -> Result<Fetched, HttpError> {
         }
     }
     Ok(Fetched::Ok(Value::Null))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::has_word;
+
+    #[test]
+    fn a_project_takes_only_names_with_its_name_as_a_word() {
+        for (name, has) in [
+            ("app", true),
+            ("app-db", true),
+            ("my_app.eu", true),
+            ("whatsapp-db", false),
+            ("apps", false),
+            ("whatsapp-app", true),
+            ("äpp-app2", false),
+        ] {
+            assert_eq!(has_word(name, "app"), has, "{name}");
+        }
+    }
 }

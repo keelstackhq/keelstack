@@ -8,8 +8,8 @@ use super::infra::{Kind, Resource};
 use super::remote::{Listing, Live};
 use super::state::{self, State};
 use super::{
-    Action, FILE, HoistError, Item, OWN_CREDENTIALS, PROJECTS, Path, PathBuf, Place, Report,
-    SyncFile, finish, folder, item, load, projects, target_item,
+    Action, FILE, HoistError, Item, PROJECTS, Path, PathBuf, Place, Report, SyncFile, finish,
+    folder, item, load, projects, target_item,
 };
 use crate::release::edit::today;
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,7 +38,7 @@ impl Project {
 
     fn lists(&self, key: &str, secret: &str) -> bool {
         let mut at = self.file.targets.iter();
-        at.any(|t| t.place.state_key() == key && t.secrets.iter().any(|s| s.name == secret))
+        at.any(|t| t.place.state_key() == key && t.lists(secret))
     }
 
     fn retired(&self) -> bool {
@@ -204,14 +204,15 @@ fn store_id(store: &Store, sync: &Path) -> String {
     }
 }
 
-/// Secrets the page is about: no plain variable, and none that `hoist apply` puts at GitHub.
-fn secrets<'a>(
-    place: &'a Place,
-    live: &'a Listing,
-) -> impl Iterator<Item = (&'a String, &'a Live)> {
-    let github = matches!(place, Place::Github { .. });
-    live.iter()
-        .filter(move |(n, l)| !l.plain && !(github && OWN_CREDENTIALS.contains(&n.as_str())))
+/// The names a target lists, and whether each may be missing.
+fn listed(t: &super::Target) -> impl Iterator<Item = (&String, bool)> {
+    let own = t.secrets.iter().map(|s| (&s.name, s.optional));
+    own.chain(t.managed.iter().map(|m| (&m.name, false)))
+}
+
+/// Secrets the page is about: no plain variable.
+fn secrets(live: &Listing) -> impl Iterator<Item = (&String, &Live)> {
+    live.iter().filter(|(_, l)| !l.plain)
 }
 
 impl<'a> Page<'a> {
@@ -380,7 +381,7 @@ impl<'a> Page<'a> {
                 };
                 self.judge(one, &format!("Worker {}", code(name)), worker);
             }
-            for (name, _) in secrets(place, live) {
+            for (name, _) in secrets(live) {
                 let by: Vec<&Project> = all.iter().filter(|p| p.lists(&key, name)).collect();
                 let label = format!("secret {} at {}", code(name), code(&place.id()));
                 if !by.is_empty() {
@@ -394,15 +395,17 @@ impl<'a> Page<'a> {
             }
             for p in all.iter().filter(|p| !p.retired()) {
                 let targets = p.file.targets.iter().filter(|t| t.place.state_key() == key);
-                for s in targets.flat_map(|t| &t.secrets) {
-                    if live.get(&s.name).is_none_or(|l| l.plain) {
+                for (name, optional) in targets.flat_map(listed) {
+                    if live.get(name).is_none_or(|l| l.plain) {
+                        if optional {
+                            let why = "optional, and not set";
+                            self.say(&[p], item(place, name, Action::Ok, why), None);
+                            continue;
+                        }
                         let why = format!("project {} lists it, but it is not there", p.name);
-                        let todo = format!(
-                            "secret {} at {} is missing",
-                            code(&s.name),
-                            code(&place.id())
-                        );
-                        self.say(&[p], item(place, &s.name, Action::Drift, why), Some(todo));
+                        let todo =
+                            format!("secret {} at {} is missing", code(name), code(&place.id()));
+                        self.say(&[p], item(place, name, Action::Drift, why), Some(todo));
                     }
                 }
             }
@@ -520,7 +523,10 @@ impl<'a> Page<'a> {
             }
             let mut count = BTreeSet::new();
             for t in &p.file.targets {
-                count.extend(t.secrets.iter().map(|s| (&s.store, &s.key)));
+                count.extend(t.secrets.iter().map(|s| (s.store.clone(), &s.key)));
+                // No store has it, so each place counts.
+                let at = t.place.state_key();
+                count.extend(t.managed.iter().map(|m| (at.clone(), &m.name)));
                 let owner = self
                     .owners(&t.place)
                     .first()
@@ -582,7 +588,7 @@ impl<'a> Page<'a> {
         let at = |of: &dyn Fn(&Place) -> bool| {
             let here = self.found.live.iter().filter(|(p, _)| of(p));
             let all: BTreeSet<&str> = here
-                .flat_map(|(p, l)| secrets(p, l).map(|(n, _)| n.as_str()))
+                .flat_map(|(_, l)| secrets(l).map(|(n, _)| n.as_str()))
                 .collect();
             names(all)
         };
@@ -636,11 +642,19 @@ impl<'a> Page<'a> {
                     Some(o) if o.name != p.name => format!(" (project {})", code(&o.name)),
                     _ => String::new(),
                 };
+                let at = code(&t.place.id());
+                let when = |name: &str| {
+                    let when = self.set(p, &t.place, name);
+                    when.map_or_else(String::new, |d| format!(", set {d}"))
+                };
                 for s in &t.secrets {
-                    let when = self.set(p, &t.place, &s.name);
-                    let when = when.map_or_else(String::new, |d| format!(", set {d}"));
                     let id = (s.name.as_str(), p.name.as_str(), s.key.as_str());
-                    let place = format!("{}{whose}{when}", code(&t.place.id()));
+                    let place = format!("{at}{whose}{}", when(&s.name));
+                    rows.entry(id).or_default().push(place);
+                }
+                for m in &t.managed {
+                    let id = (m.name.as_str(), p.name.as_str(), "");
+                    let place = format!("{at}{whose}{}, by {}", when(&m.name), code(&m.by));
                     rows.entry(id).or_default().push(place);
                 }
             }

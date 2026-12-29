@@ -37,7 +37,8 @@ type = "wrangler"
 file = "wrangler.jsonc"
 
 # A bucket with a browser rule, old uploads deleted, and an access key for the Fly app below: hoist
-# keeps UPLOADS_ACCESS_KEY_ID, UPLOADS_SECRET_ACCESS_KEY, UPLOADS_BUCKET and UPLOADS_ENDPOINT in the store
+# keeps UPLOADS_ACCESS_KEY_ID, UPLOADS_SECRET_ACCESS_KEY, UPLOADS_ACCOUNT_ID, UPLOADS_BUCKET and
+# UPLOADS_ENDPOINT in the store
 [[resource]]
 type = "cloudflare-r2"
 name = "my-app-uploads"
@@ -74,12 +75,18 @@ org = "personal"
 type = "github"
 secrets = ["SENTRY_AUTH_TOKEN"]
 
-# Secrets of one GitHub environment
+# Secrets of one GitHub environment. optional: it may be missing. managed_by: another tool writes it, and
+# hoist sync only looks whether it is there
 [[target]]
 type = "github"
 repo = "acme/my-app"
 environment = "prod"
-secrets = ["DATABASE_URL", { name = "NPM_TOKEN", key = "npm/token", store = "op" }]
+secrets = [
+  "DATABASE_URL",
+  { name = "NPM_TOKEN", key = "npm/token", store = "op" },
+  { name = "SLACK_WEBHOOK", optional = true },
+  { name = "CLOUDFLARE_API_TOKEN", managed_by = "hoist apply" },
+]
 
 # `account` defaults to CLOUDFLARE_ACCOUNT_ID
 [[target]]
