@@ -7,6 +7,8 @@ Releases are automatic: merging a change to `main` whose top heading is a new da
 `v<version>` and publishes the GitHub release after the owner approves the `release` environment.
 Keep `unreleased` while changes accumulate.
 
+## v0.34.0 — 2026-12-29
+
 ## v0.33.0 — 2026-12-29
 
 ## v0.32.0 — 2026-12-28
