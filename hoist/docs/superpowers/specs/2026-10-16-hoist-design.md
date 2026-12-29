@@ -2373,7 +2373,8 @@ or key that starts like a known credential (`ghp_`, `sk-`, …) is refused.
   provider it is `ok` and stops nothing; `rotate` sets it later. Not with `generate`.
 - `{ name, managed_by = "hoist apply" }`: another tool writes this secret. hoist sync only looks whether it
   is there: `ok`, or `drift` when it is missing, which never stops `apply`. Nor does the place of a target
-  with no secret of hoist sync's own, when it does not exist, is refused or cannot be read. `apply`, `rotate` and `--prune`
+  with no secret of hoist sync's own, when it does not exist, is refused or cannot be read (`unknown` alone
+  is exit 0, also after `apply`). `apply`, `rotate` and `--prune`
   never touch it. The text (letters, digits, spaces, `._/:@-`, up to 80) names the tool to use and is
   only printed. It takes no other field.
 - A place is declared once. With `[github] secret_scope = "environment"` in `hoist.toml`, the own
