@@ -25,7 +25,7 @@ mod grant;
 mod repo_init;
 #[cfg(unix)]
 mod revoke;
-mod rotate;
+pub(crate) mod rotate;
 #[cfg(unix)]
 mod rotate_key;
 #[cfg(unix)]

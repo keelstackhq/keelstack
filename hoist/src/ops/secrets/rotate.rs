@@ -101,7 +101,7 @@ fn require_hoist_cloudflare(d: &Desired) -> Result<(), HoistError> {
 /// `GET /user/tokens/verify` with the new token itself, on cf's base and sleep cap; up to
 /// `VERIFY_ATTEMPTS` tries about 1 s apart while it is not active or answers 401 (R24). The
 /// reason never carries the value.
-fn verify_new(cf: &Http, value: &Secret) -> Result<(), String> {
+pub(crate) fn verify_new(cf: &Http, value: &Secret) -> Result<(), String> {
     let http = Http::with_base_like(cf, value.clone());
     let mut last = String::new();
     for attempt in 1..=VERIFY_ATTEMPTS {

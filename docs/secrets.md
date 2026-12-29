@@ -63,6 +63,7 @@ manager's command. Example: `hoist/examples/sync.toml`, rules: hoist spec §19.
 
 | Step | Command (owner's computer) |
 | --- | --- |
+| Sign in to Cloudflare, once | `npm install -g cf`, `cf auth login`. What hoist may do there is in `[cloudflare]` of `sync.toml` or in `projects/cloudflare.toml` (spec §19.11) |
 | Start from what exists | `hoist sync import --write` |
 | See what differs | `hoist sync plan` |
 | Write it | `hoist sync apply` (asks first; `--target fly/my-app` for one place) |

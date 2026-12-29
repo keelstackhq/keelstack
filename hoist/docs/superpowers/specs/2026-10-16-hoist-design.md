@@ -2361,6 +2361,7 @@ or key that starts like a known credential (`ghp_`, `sk-`, …) is refused.
 
 - `repo = "owner/name"`: the project's repo, for `github` targets that name none (default: `origin`).
   `status`: `active` (default), `paused` or `retired`, used only by `overview` (§19.10).
+- `[cloudflare]`: the account and the permissions of hoist's Cloudflare token (§19.11).
 - `version = 1`; `store`: the default store; `[stores.<name>]`: §19.3; `[[target]]`: §19.5;
   `[[resource]]`: §19.7.
 - `secrets` lists names, or `{ name, key, store }` when the store's key or the store differs. The
@@ -2570,3 +2571,34 @@ number of secrets, what is to do, what is in no project, each secret with its pl
 - When a secret was last set comes from GitHub, else from this computer's state (§19.4).
 - Domains: the zones of the accounts, with who serves a host by a Pages or a Worker custom domain. Other DNS
   records, plain variables, Fly.io certificates and the types §19.7 does not cover are not looked at.
+
+### 19.11 Cloudflare without a token by hand (`cf`)
+
+`[cloudflare]` in `sync.toml`, or the same two fields in `projects/cloudflare.toml` for every project
+beside it (§19.10), says what hoist may do:
+
+- `account`: the account of every resource and target that names none, before `CLOUDFLARE_ACCOUNT_ID`.
+- `permissions`: Cloudflare's own names (`cf user tokens permission-groups list`), of accounts and their
+  zones. A project's list replaces the shared one.
+
+With `permissions` and without `CLOUDFLARE_API_TOKEN`, hoist uses the sign-in of Cloudflare's CLI `cf`
+(`cf auth login`, once per computer):
+
+1. `cf` makes a user API token named `hoist sync (one run)` that ends after an hour. Its policies give
+   the declared permissions on the accounts the files name, and no more. `plan`, `check`, `import` and
+   `overview` get `X Read` for `X Write`; a permission without a reading half is left out there.
+2. hoist checks the token, keeps it in memory only and uses it for its API calls.
+3. It deletes the token at the end of the run, also after an error. A run that was killed leaves one
+   behind; the next run deletes it when it has ended.
+
+- `cf` also lists, makes and deletes the tokens behind `credentials` (§19.7) and reads the permission names, so
+  the token of a run needs no right to make tokens. A token cannot get more than `cf`'s sign-in has.
+- All other calls stay hoist's own: `cf` takes a request body only as an argument, which other programs
+  on the computer can read. No secret value is ever an argument.
+- The token is made when the first Cloudflare call needs it. A run without one never starts `cf`.
+- `CLOUDFLARE_API_TOKEN`, when set, wins (CI); hoist then says on stderr that the declared permissions do
+  not count. In an agent session hoist never uses the sign-in: Cloudflare is `unknown` without a token.
+- `cf` runs in the folder of the sync file (it may have a profile there), without hoist's tokens in its environment.
+  `HOIST_CF` names another program: `cloudflare` when `cf` is Cloud Foundry's.
+- No `cf`, no sign-in, or a name Cloudflare does not know: `plan` says `unknown` with the command to run;
+  `apply` and `rotate` stop before any write (exit 3).

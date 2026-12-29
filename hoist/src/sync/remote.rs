@@ -49,13 +49,12 @@ pub struct Failure {
 /// The outcome of each change, in order.
 pub type Done = Vec<Result<(), Failure>>;
 
-pub fn client(place: &Place, verbose: bool) -> Result<Http, HoistError> {
-    let service = match place {
+pub fn service(place: &Place) -> Service {
+    match place {
         Place::Github { .. } => Service::Github,
         Place::Worker { .. } | Place::Pages { .. } => Service::Cloudflare,
         Place::Fly { .. } => Service::Fly,
-    };
-    service_client(service, verbose)
+    }
 }
 
 /// A client of one of the three providers, with the token of the environment.

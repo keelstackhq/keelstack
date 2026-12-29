@@ -3,6 +3,7 @@
 
 pub mod adopt;
 pub mod auth;
+pub mod cf;
 pub mod change;
 pub mod changeset;
 pub mod cli;

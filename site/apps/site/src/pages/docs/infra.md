@@ -17,8 +17,29 @@ hoist sync plan             # show what differs, writes nothing
 hoist sync apply            # create and send, asks first
 ```
 
-hoist reads its own tokens from the environment: `GITHUB_TOKEN`, `CLOUDFLARE_API_TOKEN` with
-`CLOUDFLARE_ACCOUNT_ID`, and `FLY_API_TOKEN`. You need only those of the services your file names.
+## Sign in
+
+You need only the services your file names, and no Cloudflare or GitHub token made by hand:
+
+```bash
+npm install -g cf && cf auth login   # Cloudflare, one approval in the browser
+gh auth login                        # GitHub
+```
+
+The file says what hoist may do at Cloudflare:
+
+```toml
+[cloudflare]
+account = "<account id>"
+permissions = ["Workers R2 Storage Write", "Pages Write", "Zone Read"]
+```
+
+For each run, Cloudflare's CLI `cf` makes a token with exactly these permissions, and only the reading
+half for `plan`. hoist deletes it after the run. The names come from
+`cf user tokens permission-groups list`.
+
+In CI, set `GITHUB_TOKEN` and `CLOUDFLARE_API_TOKEN`; hoist then uses those. Fly.io takes
+`FLY_API_TOKEN`.
 
 ## The commands
 
@@ -34,7 +55,8 @@ hoist reads its own tokens from the environment: `GITHUB_TOKEN`, `CLOUDFLARE_API
 `apply` and `rotate` are for a person. In an agent session hoist refuses them, and `plan` compares
 names only. An agent can still write the file, run `plan` and read the overview.
 
-`import` and `overview` exit with 1 when there is something to do, also with `overview --write`.
+`overview` exits with 1 when there is something to do, also with `--write`. `import` exits with 1 when it found
+something new, and with 0 after `import --write`.
 
 ## sync.toml
 
@@ -105,7 +127,9 @@ hoist -C projects/shop sync plan
 hoist sync overview --write
 ```
 
-`import` takes the names that have the folder's name as a whole word. `--match TEXT` takes others.
+`import` takes every secret of the GitHub repo. At Cloudflare and Fly.io it takes the names that have the
+folder's name as a whole word; `--match TEXT` takes others. The Cloudflare account and permissions of all
+projects go into `projects/cloudflare.toml`, without the `[cloudflare]` line.
 
 `INVENTORY.md` lists each project with its resources, domains and secret names, what is missing, and
 what belongs to no project.

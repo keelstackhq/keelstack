@@ -5,6 +5,22 @@ repo = "acme/my-app" # the project's GitHub repo; without it: the one behind `or
 status = "active" # or "paused", "retired": for `hoist sync overview`
 store = "ee" # the store of every secret that names none
 
+# The Cloudflare account, and what hoist may do there. No token by hand: sign in once with Cloudflare's
+# CLI (`npm install -g cf`, `cf auth login`), and each run gets its own token with these permissions
+# (`plan` only the reading half). For all projects of a folder: `projects/cloudflare.toml`, without
+# the `[cloudflare]` line.
+[cloudflare]
+account = "0123456789abcdef0123456789abcdef"
+permissions = [
+  "Workers R2 Storage Write",
+  "Workers KV Storage Write",
+  "D1 Write",
+  "Queues Write",
+  "Pages Write",
+  "Workers Scripts Write",
+  "Zone Read", # for the domains in `hoist sync overview`
+]
+
 # ~/.config/envvars/my-app-prod, the file you pick with `ee`
 [stores.ee]
 type = "ee"
@@ -88,7 +104,7 @@ secrets = [
   { name = "CLOUDFLARE_API_TOKEN", managed_by = "hoist apply" },
 ]
 
-# `account` defaults to CLOUDFLARE_ACCOUNT_ID
+# `account` defaults to the one of `[cloudflare]`, then to CLOUDFLARE_ACCOUNT_ID
 [[target]]
 type = "cloudflare-worker"
 worker = "my-app-api"

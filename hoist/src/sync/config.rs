@@ -12,6 +12,51 @@ use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
 
 pub const FILE: &str = "sync.toml";
+/// `[cloudflare]` of every project, in the folder that holds them (spec §19.11).
+pub const CLOUDFLARE: &str = "cloudflare.toml";
+
+/// `[cloudflare]`: the account, and what hoist may do there with the owner's sign-in.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Access {
+    pub account: Option<String>,
+    /// Cloudflare's own names, as `cf user tokens permission-groups list` shows them.
+    pub permissions: Vec<String>,
+}
+
+impl Access {
+    pub fn parse(text: &str, file: &str) -> Result<Access, HoistError> {
+        let access: Access = toml::from_str(text).map_err(|e| toml_err(file, text, e))?;
+        access.check().map_err(|m| config_err(file, None, m))?;
+        Ok(access)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.account.as_ref().is_some_and(|a| !PLACE.is_match(a)) {
+            return Err("the Cloudflare `account` is not an account id".into());
+        }
+        // Not quoted: it could be a token in the wrong place.
+        match self.permissions.iter().all(|p| PERMISSION.is_match(p)) {
+            true => Ok(()),
+            false => Err(
+                "Cloudflare `permissions` holds something that is no permission name; `cf user \
+                 tokens permission-groups list` shows them"
+                    .into(),
+            ),
+        }
+    }
+
+    /// What this one leaves out comes from `other`.
+    fn or(self, other: &Access) -> Access {
+        Access {
+            account: self.account.or_else(|| other.account.clone()),
+            permissions: match self.permissions.is_empty() {
+                true => other.permissions.clone(),
+                false => self.permissions,
+            },
+        }
+    }
+}
 
 /// A secret name every provider takes (GitHub's own rule is narrower, see [`github_name`]).
 static NAME: LazyLock<Regex> =
@@ -22,6 +67,12 @@ static KEY: LazyLock<Regex> =
 /// A Worker or Pages project name, a GitHub environment, a Cloudflare account id.
 static PLACE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,254}$").expect("valid"));
+
+/// The name of a Cloudflare permission: words, the last one says what it allows.
+static PERMISSION: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^[A-Z][A-Za-z0-9.:,&/()'-]{0,40}( [A-Za-z0-9.:,&/()'-]{1,40}){1,9}$")
+        .expect("valid")
+});
 
 /// The tool in `managed_by`: printed, and never run.
 static MANAGER: LazyLock<Regex> =
@@ -111,6 +162,8 @@ struct RawFile {
     status: Status,
     /// The store of every secret that names none.
     store: Option<String>,
+    #[serde(default)]
+    cloudflare: Access,
     #[serde(default)]
     stores: BTreeMap<String, Store>,
     #[serde(default)]
@@ -328,6 +381,8 @@ pub struct SyncFile {
     /// The project's repo, when the file names it.
     pub repo: Option<(String, String)>,
     pub status: Status,
+    /// `[cloudflare]`, completed with what all projects share.
+    pub cloudflare: Access,
     /// The store of every secret that names none.
     pub store: Option<String>,
     pub stores: BTreeMap<String, Store>,
@@ -347,6 +402,8 @@ pub struct Defaults<'a> {
     pub repo: &'a dyn Fn() -> Result<(String, String), HoistError>,
     /// `CLOUDFLARE_ACCOUNT_ID`.
     pub account: Option<String>,
+    /// What all projects share.
+    pub cloudflare: Access,
     /// The JSON of a wrangler config, by its path relative to sync.toml.
     pub wrangler: &'a dyn Fn(&str) -> Result<serde_json::Value, HoistError>,
 }
@@ -388,9 +445,14 @@ impl SyncFile {
             None => None,
             Some(r) => Some(owner_name(r).ok_or_else(|| bad("`repo` is not owner/name".into()))?),
         };
+        raw.cloudflare
+            .check()
+            .map_err(|m| bad(format!("[cloudflare]: {m}")))?;
+        let cloudflare = raw.cloudflare.clone().or(&defaults.cloudflare);
         let defaults = &Defaults {
             repo: &|| repo.clone().map_or_else(defaults.repo, Ok),
-            account: defaults.account.clone(),
+            account: cloudflare.account.clone().or(defaults.account.clone()),
+            cloudflare: Access::default(),
             wrangler: defaults.wrangler,
         };
         for (name, store) in &raw.stores {
@@ -431,6 +493,7 @@ impl SyncFile {
         Ok(SyncFile {
             repo,
             status: raw.status,
+            cloudflare,
             store: raw.store,
             stores: raw.stores,
             resources,
@@ -518,7 +581,9 @@ fn place(t: &RawTarget, defaults: &Defaults) -> Result<Place, PlaceError> {
     };
     let account = || match (&t.account, &defaults.account) {
         (None, None) => Err(PlaceError::Bad(
-            "no Cloudflare account id: add `account` or set CLOUDFLARE_ACCOUNT_ID".into(),
+            "no Cloudflare account id: add `account` here or under `[cloudflare]`, or set \
+             CLOUDFLARE_ACCOUNT_ID"
+                .into(),
         )),
         (None, env) => named("CLOUDFLARE_ACCOUNT_ID", env),
         (own, _) => named("account", own),
@@ -775,7 +840,11 @@ fn cloudflare_account(own: Option<&String>, defaults: &Defaults) -> Result<Strin
     match own.or(defaults.account.as_ref()) {
         Some(a) if PLACE.is_match(a) => Ok(a.clone()),
         Some(_) => Err("the Cloudflare account id is not valid".into()),
-        None => Err("no Cloudflare account id: add `account` or set CLOUDFLARE_ACCOUNT_ID".into()),
+        None => Err(
+            "no Cloudflare account id: add `account` here or under `[cloudflare]`, or set \
+             CLOUDFLARE_ACCOUNT_ID"
+                .into(),
+        ),
     }
 }
 
@@ -992,6 +1061,7 @@ mod tests {
         let defaults = Defaults {
             repo: &|| Ok(("acme".into(), "x".into())),
             account: Some("acc".into()),
+            cloudflare: Access::default(),
             wrangler: &|_| {
                 Ok(serde_json::json!({
                     "r2_buckets": [{"binding": "A", "bucket_name": "uploads"}],

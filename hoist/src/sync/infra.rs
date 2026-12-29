@@ -2,8 +2,8 @@
 //! the secrets can go there. hoist makes what is missing and keeps an R2 bucket's own rules as
 //! declared. It never deletes a resource.
 
+use super::Values;
 use super::config::{FILE, SecretRef};
-use super::{Values, remote};
 use crate::auth::Secret;
 use crate::cloudflare_write::revoke_token;
 use crate::error::HoistError;
@@ -445,10 +445,6 @@ impl Made<'_> {
             ))
         })
     }
-}
-
-pub fn client(r: &Resource, verbose: bool) -> Result<Http, HoistError> {
-    remote::service_client(r.service(), verbose)
 }
 
 /// How a secret that no store has yet is made.

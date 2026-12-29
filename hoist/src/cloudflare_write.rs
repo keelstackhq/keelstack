@@ -133,21 +133,31 @@ pub fn mint_scoped(
     scope: &MintScope,
 ) -> Result<(String, Secret), HoistError> {
     let groups: Vec<Value> = group_ids.iter().map(|id| json!({ "id": id })).collect();
-    let mut body = json!({
-        "name": name,
-        "policies": [{
-            "effect": "allow",
-            "resources": { scope.resource.clone(): "*" },
-            "permission_groups": groups,
-        }],
-    });
-    if scope.expires {
-        body["expires_on"] = json!(format_rfc3339(now_secs() + TOKEN_LIFETIME_DAYS * 86_400));
+    let policies = json!([{
+        "effect": "allow",
+        "resources": { scope.resource.clone(): "*" },
+        "permission_groups": groups,
+    }]);
+    let year = || format_rfc3339(now_secs() + TOKEN_LIFETIME_DAYS * 86_400);
+    let until = scope.expires.then(year);
+    mint_policies(http, name, policies, until, scope.next)
+}
+
+/// Mint a user API token with these `policies`, which ends at `until`. `next`: see [`MintScope`].
+pub fn mint_policies(
+    http: &Http,
+    name: &str,
+    policies: Value,
+    until: Option<String>,
+    next: &str,
+) -> Result<(String, Secret), HoistError> {
+    let mut body = json!({ "name": name, "policies": policies });
+    if let Some(until) = until {
+        body["expires_on"] = json!(until);
     }
     let written = match http.send_json(Method::Post, "/user/tokens", Some(&body)) {
         Ok(w) => w,
         Err(e) if e.is_ambiguous() => {
-            let next = scope.next;
             return Err(HoistError::Network(format!(
                 "{e}. A token named `{name}` may have been created; {next}, or revoke it in the \
                  Cloudflare dashboard"
