@@ -77,6 +77,10 @@ export interface Facts {
   hoistOrg: string[];
   /** `hoist system` and `hoist secrets rotate` are in the shown version (hoist/CHANGELOG.md). */
   hoistSystem: boolean;
+  /** `hoist sync <sub>` subcommands, from the `SyncCommand` enum of hoist/src/cli.rs. */
+  hoistSync: string[];
+  /** `hoist sync` is in the shown version (root CHANGELOG.md). */
+  hoistSyncShipped: boolean;
   /** Active rules per topic and use cases in advice/dist/advice.json (D-036). */
   advice: { security: number; performance: number; usecases: number };
   /** `bosun advice` is in the shown version (root CHANGELOG.md). */
@@ -369,6 +373,8 @@ export function loadFacts(
     hoardAction: `${org}/${repo}/hoard@v${shown}`,
     hoistOrg: parseSubcommands(read("hoist", "src", "cli.rs"), "OrgCommand").map((c) => c.name),
     hoistSystem: shippedIn(read("hoist", "CHANGELOG.md"), "hoist system", shown),
+    hoistSync: parseSubcommands(read("hoist", "src", "cli.rs"), "SyncCommand").map((c) => c.name),
+    hoistSyncShipped: shippedIn(read("CHANGELOG.md"), "hoist sync", shown),
     advice: adviceCounts(read("advice", "dist", "advice.json")),
     bosunAdvice: shippedIn(read("CHANGELOG.md"), "bosun advice", shown),
     versionDate: releaseDate(read("bosun", "CHANGELOG.md"), shown),

@@ -278,6 +278,19 @@ export const docs: DocPage[] = [
     ready: true,
   },
   {
+    slug: "infra",
+    title: "Infrastructure and secrets",
+    summary:
+      "hoist sync: one sync.toml per project for Cloudflare and Fly.io resources and the secrets at GitHub, Cloudflare and Fly.io, with plan, apply, rotate, import and an overview of all projects.",
+    sources: [
+      "hoist/README.md",
+      "hoist/examples/sync.toml",
+      "hoist/schema/sync.schema.json",
+      "hoist/docs/superpowers/specs/2026-10-16-hoist-design.md",
+    ],
+    ready: true,
+  },
+  {
     slug: "system",
     title: "System description",
     summary:

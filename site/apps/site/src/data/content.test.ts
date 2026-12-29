@@ -15,6 +15,8 @@ const {
   secretsSystem,
   buildRules,
   buildSecretsSystem,
+  buildInfra,
+  infra,
   board,
   rules,
   split,
@@ -29,7 +31,7 @@ function strings(v: unknown): string[] {
   return [];
 }
 
-test("section labels run 01..09 in order", () => {
+test("section labels run 01..10 in order", () => {
   const keys = [
     "split",
     "tools",
@@ -38,11 +40,12 @@ test("section labels run 01..09 in order", () => {
     "board",
     "current",
     "controlPlane",
+    "infra",
     "system",
     "start",
   ] as const;
   keys.forEach((k, i) => {
-    expect(sections[k].label).toMatch(new RegExp(`^0${i + 1} · `));
+    expect(sections[k].label).toMatch(new RegExp(`^${String(i + 1).padStart(2, "0")} · `));
   });
 });
 
@@ -262,4 +265,30 @@ test("board section: a released hull piece, a docs page, never a private board",
   expect(board.commands.map((c) => c.cmd)).toEqual(["splice add coordination"]);
   expect(board.href).toBe("/docs/plan-and-track/");
   expect(JSON.stringify(board)).not.toContain("claude.ai");
+});
+
+test("infra section: hoist sync commands, only once a release ships them (D-024)", () => {
+  expect(buildInfra(false).commands).toEqual([]);
+  expect(buildInfra(true).commands.map((c) => c.cmd)).toEqual([
+    "hoist sync import --write",
+    "hoist sync plan",
+    "hoist sync apply",
+    "hoist sync rotate <NAME>",
+    "hoist sync overview --write",
+  ]);
+  expect(infra).toEqual(buildInfra(facts.hoistSyncShipped));
+  expect(infra.href).toBe("/docs/infra/");
+});
+
+test("infra section: every command is a subcommand of hoist's SyncCommand enum", () => {
+  for (const c of buildInfra(true).commands) {
+    expect(facts.hoistSync, c.cmd).toContain(c.cmd!.split(" ")[2]);
+  }
+});
+
+test("infra section: says that values stay out and nothing is deleted, names no private repo", () => {
+  const text = JSON.stringify(infra);
+  expect(text).toMatch(/never a value/);
+  expect(text).toMatch(/never deletes a resource/);
+  expect(text).not.toMatch(/urbanisierung|control-plane/);
 });
