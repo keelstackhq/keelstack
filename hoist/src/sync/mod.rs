@@ -3,6 +3,7 @@
 //! so. `rotate` replaces a value everywhere, `import` writes down what already exists. No provider
 //! gives a secret back, so a state file with keyed hashes says what this computer pushed last.
 
+mod access;
 pub mod config;
 pub mod envfile;
 mod import;
@@ -22,7 +23,8 @@ use crate::ops::check::exit_code;
 use crate::org::{confirm, mark_declined};
 use crate::report::{Action, HumanStep, Item, Report};
 use crate::timeutil::{format_rfc3339, now_secs};
-use config::{Defaults, FILE, Managed, Place, SecretRef, SyncFile, Target};
+use access::Clients;
+use config::{Access, Defaults, FILE, Managed, Place, SecretRef, SyncFile, Target};
 use infra::{Made, Resource};
 use remote::{Failure, Found, Listing};
 use state::{Entry, State};
@@ -174,6 +176,7 @@ pub fn run(dir: &Path, command: &SyncCommand, verbose: bool) -> Result<Report, H
     };
     let applying = matches!(command, SyncCommand::Apply { .. });
     // `apply` needs the tokens; without one a plan says `unknown`.
+    let clients = Clients::new(&[&file], &dir, applying, verbose);
     let client = |got: Result<Http, HoistError>| match got {
         Err(e) if applying => Err(e),
         Err(e) => Ok(Err(e.to_string())),
@@ -181,7 +184,7 @@ pub fn run(dir: &Path, command: &SyncCommand, verbose: bool) -> Result<Report, H
     };
     let mut made = Vec::new();
     for resource in resources {
-        let (http, items) = match client(infra::client(resource, verbose))? {
+        let (http, items) = match client(clients.get(resource.service()))? {
             Err(why) => (None, vec![resource.item(Action::Unknown, why)]),
             Ok(http) => {
                 let items = infra::read(&http, resource, values.as_ref());
@@ -196,7 +199,7 @@ pub fn run(dir: &Path, command: &SyncCommand, verbose: bool) -> Result<Report, H
     }
     let mut scopes = Vec::new();
     for target in targets {
-        let (http, found) = match client(remote::client(&target.place, verbose))? {
+        let (http, found) = match client(clients.get(remote::service(&target.place)))? {
             Err(why) => (None, Found::Unknown(why)),
             Ok(http) => {
                 let found = remote::read(&http, &target.place);
@@ -442,6 +445,20 @@ fn account_id() -> Option<String> {
     Some(id.trim().to_string()).filter(|v| !v.is_empty())
 }
 
+/// What `projects/cloudflare.toml` declares for every project beside it (spec §19.11).
+fn shared_access(path: &Path) -> Result<Access, HoistError> {
+    let Some((all, _)) = central(path) else {
+        return Ok(Access::default());
+    };
+    let path = all.join(config::CLOUDFLARE);
+    let file = path.display().to_string();
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Access::parse(&text, &file),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Access::default()),
+        Err(e) => Err(HoistError::Io(format!("{file}: {}", e.kind()))),
+    }
+}
+
 fn load(path: &Path) -> Result<SyncFile, HoistError> {
     let file = path.display().to_string();
     let text = std::fs::read_to_string(path).map_err(|e| HoistError::Config {
@@ -461,6 +478,7 @@ fn parse(text: &str, path: &Path) -> Result<SyncFile, HoistError> {
     let defaults = Defaults {
         repo: &|| origin(path),
         account: account_id(),
+        cloudflare: shared_access(path)?,
         wrangler: &|rel| wrangler(&folder(path).join(rel)),
     };
     let parsed = SyncFile::parse(text, &file, &defaults)?;

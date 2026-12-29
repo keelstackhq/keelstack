@@ -3,6 +3,7 @@
 //! request bodies.
 
 use crate::auth::Secret;
+use crate::cf::Cf;
 use crate::error::HoistError;
 use crate::timeutil::{format_rfc3339, now_secs};
 use serde_json::Value;
@@ -174,6 +175,9 @@ pub enum HttpError {
         path: String,
         detail: &'static str,
     },
+    /// Cloudflare's CLI gave no answer of the API ([`Http::tokens_through`]). `ambiguous`: see
+    /// `Rejected`.
+    Cf { detail: String, ambiguous: bool },
     /// A write the API refused (4xx/5xx other than 401). `message` is the API's own message,
     /// never the request body. `ambiguous`: an earlier attempt of the same call got no clear
     /// answer (a transport error, 502, 503 or 504), so it may have taken effect all the same.
@@ -205,6 +209,7 @@ impl fmt::Display for HttpError {
                     Service::SearchConsole => "HOIST_SEARCH_CONSOLE_TOKEN",
                 }
             ),
+            HttpError::Cf { detail, .. } => f.write_str(detail),
             HttpError::PageLimit { service, path } => write!(
                 f,
                 "{} pagination for GET {} did not finish within the page limit; refusing to \
@@ -301,7 +306,9 @@ impl HttpError {
             HttpError::Rejected {
                 status, ambiguous, ..
             } => *ambiguous || !(400..500).contains(status),
-            HttpError::Unauthorized { ambiguous, .. } => *ambiguous,
+            HttpError::Unauthorized { ambiguous, .. } | HttpError::Cf { ambiguous, .. } => {
+                *ambiguous
+            }
             HttpError::Status { .. }
             | HttpError::PageLimit { .. }
             | HttpError::BadPage { .. }
@@ -378,6 +385,8 @@ pub struct Http {
     same_host_only: bool,
     /// A response header to keep (`get_json_header`).
     want: Option<String>,
+    /// Who makes the calls about API tokens (`tokens_through`).
+    cf: Option<Cf>,
 }
 
 /// The one agent configuration: status codes are data, TLS is validated against the platform
@@ -462,6 +471,7 @@ impl Http {
             max_pages: 1000,
             same_host_only: false,
             want: None,
+            cf: None,
         }
     }
 
@@ -494,6 +504,13 @@ impl Http {
     /// Log `GET <path> <status> <ms>` to stderr for every request.
     pub fn verbose(mut self, on: bool) -> Http {
         self.verbose = on;
+        self
+    }
+
+    /// Cloudflare only: list, create and delete API tokens with the owner's sign-in in `cf` and not
+    /// with this client's token. Every other call stays as it is.
+    pub fn tokens_through(mut self, cf: Cf) -> Http {
+        self.cf = Some(cf);
         self
     }
 
@@ -959,6 +976,38 @@ impl Http {
         request
     }
 
+    fn send_cf(
+        &self,
+        cf: &Cf,
+        method: &'static str,
+        path: &str,
+        body: Option<&[u8]>,
+    ) -> Result<Response, HttpError> {
+        let started = Instant::now();
+        let done = cf.call(method, path, body);
+        if self.verbose {
+            let outcome = match &done {
+                Ok((status, _)) => status.to_string(),
+                Err(_) => "error".into(),
+            };
+            let ms = started.elapsed().as_millis();
+            eprintln!("cf: {}", log_line(method, path, &outcome, ms));
+        }
+        let (status, body) = done.map_err(|e| HttpError::Cf {
+            detail: e.why,
+            ambiguous: e.maybe,
+        })?;
+        Ok(Response {
+            status,
+            body,
+            link_next: None,
+            retry_after: None,
+            rate_remaining: None,
+            rate_reset: None,
+            wanted: None,
+        })
+    }
+
     fn send(
         &self,
         method: &'static str,
@@ -966,6 +1015,9 @@ impl Http {
         body: Option<&[u8]>,
         content_type: &str,
     ) -> Result<Response, HttpError> {
+        if let Some(cf) = self.cf.as_ref().filter(|_| Cf::takes(method, path, body)) {
+            return self.send_cf(cf, method, path, body);
+        }
         let url = format!("{}{path}", self.base);
         let started = Instant::now();
         let json = |r: ureq::RequestBuilder<ureq::typestate::WithBody>| {

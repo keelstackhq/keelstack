@@ -1,12 +1,14 @@
 //! `hoist sync import` (spec §19.9): what already exists at the providers, as entries for
 //! `sync.toml`. GET only; it reads names, never a value (no provider shows one).
 
-use super::config::{Defaults, SyncFile, owner_name};
+use super::access::Clients;
+use super::config::{Access, Defaults, SyncFile, owner_name};
 use super::infra::{self, Kind, Resource};
 use super::remote::{self, Found, Listing};
 use super::{
     Action, FILE, HoistError, Item, Path, Place, Report, Service, account_id, central, finish,
-    folder, load, manager, origin, parse, projects, refuse_repo_secrets, store, target_item,
+    folder, load, manager, origin, parse, projects, refuse_repo_secrets, shared_access, store,
+    target_item,
 };
 use crate::http::{Fetched, Http, HttpError, seg};
 use serde_json::Value;
@@ -50,24 +52,35 @@ pub(super) struct Finder<'a> {
 
 /// The accounts and Fly.io organizations that `files`, `fly` and the environment name.
 pub(super) fn scopes(files: &[&SyncFile], fly: &[String]) -> (BTreeSet<String>, BTreeSet<String>) {
-    let mut accounts: BTreeSet<String> = account_id().into_iter().collect();
     let mut orgs: BTreeSet<String> = fly.iter().cloned().collect();
+    for f in files {
+        orgs.extend(f.resources.iter().filter_map(|r| match &r.kind {
+            Kind::FlyApp { org } => Some(org.clone()),
+            _ => None,
+        }));
+    }
+    if orgs.is_empty() {
+        orgs.insert("personal".into());
+    }
+    (accounts_of(files), orgs)
+}
+
+/// The accounts that `files` name; the environment's too, unless they declare theirs.
+pub(super) fn accounts_of(files: &[&SyncFile]) -> BTreeSet<String> {
+    let declared = files.iter().filter_map(|f| f.cloudflare.account.clone());
+    let mut accounts: BTreeSet<String> = declared.collect();
+    if accounts.is_empty() {
+        accounts.extend(account_id());
+    }
     for f in files {
         accounts.extend(f.resources.iter().map(|r| r.account.clone()));
         accounts.extend(f.targets.iter().filter_map(|t| match &t.place {
             Place::Worker { account, .. } | Place::Pages { account, .. } => Some(account.clone()),
             _ => None,
         }));
-        orgs.extend(f.resources.iter().filter_map(|r| match &r.kind {
-            Kind::FlyApp { org } => Some(org.clone()),
-            _ => None,
-        }));
     }
     accounts.remove("");
-    if orgs.is_empty() {
-        orgs.insert("personal".into());
-    }
-    (accounts, orgs)
+    accounts
 }
 
 pub fn run(
@@ -89,6 +102,7 @@ pub fn run(
         true => SyncFile {
             repo: repo.clone(),
             store: Some("main".into()),
+            cloudflare: shared_access(&path)?,
             ..SyncFile::default()
         },
         false => load(&path)?,
@@ -115,18 +129,19 @@ pub fn run(
             words = true;
         }
     }
+    let clients = Clients::new(&[&file], &folder(&path), false, verbose);
     let mut f = Finder::new(&file, only.targets);
     f.others = others;
     f.matching = matching.iter().map(|m| m.to_lowercase()).collect();
     f.words = words;
     if f.looks_at("github", &["github"]) {
         match (&file.repo, central(&path).is_some()) {
-            (Some(repo), _) => f.github(repo, &path, verbose),
+            (Some(repo), _) => f.github(repo, &path, &clients),
             (None, true) => f.unread("github", "repo", "add `repo = \"owner/name\"` (or --repo)"),
             // No GitHub repo here: nothing to look at.
             (None, false) => {
                 if let Ok(repo) = origin(&path) {
-                    f.github(&repo, &path, verbose);
+                    f.github(&repo, &path, &clients);
                 }
             }
         }
@@ -135,9 +150,9 @@ pub fn run(
     if !only.fly_orgs.is_empty() {
         orgs = only.fly_orgs.iter().cloned().collect();
     }
-    f.cloudflare(&accounts, verbose);
-    f.fly(&orgs, &BTreeSet::new(), verbose);
-    let account = account_id();
+    f.cloudflare(&accounts, &clients);
+    f.fly(&orgs, &BTreeSet::new(), &clients);
+    let account = file.cloudflare.account.clone().or_else(account_id);
     let Finder {
         resources,
         targets,
@@ -418,6 +433,7 @@ fn valid(resources: &[Resource], secret: Option<(&Place, &str)>) -> bool {
     let defaults = Defaults {
         repo: &nothing,
         account: None,
+        cloudflare: Access::default(),
         wrangler: &|_| Err(HoistError::Usage(String::new())),
     };
     let targets: Vec<Keyed> = secret
@@ -497,8 +513,9 @@ impl<'a> Finder<'a> {
         });
     }
 
-    fn client(&mut self, service: Service, area: &str, verbose: bool) -> Option<Http> {
-        remote::service_client(service, verbose)
+    fn client(&mut self, service: Service, area: &str, clients: &Clients) -> Option<Http> {
+        clients
+            .get(service)
             .map_err(|e| self.unread(area, area, e.to_string()))
             .ok()
     }
@@ -621,8 +638,8 @@ impl<'a> Finder<'a> {
     }
 
     /// A repo and its environments. `path` is the sync file.
-    pub fn github(&mut self, repo: &(String, String), path: &Path, verbose: bool) {
-        let Some(http) = self.client(Service::Github, "github", verbose) else {
+    pub fn github(&mut self, repo: &(String, String), path: &Path, clients: &Clients) {
+        let Some(http) = self.client(Service::Github, "github", clients) else {
             return;
         };
         let place = |environment| Place::Github {
@@ -666,7 +683,7 @@ impl<'a> Finder<'a> {
         }
     }
 
-    pub fn cloudflare(&mut self, accounts: &BTreeSet<String>, verbose: bool) {
+    pub fn cloudflare(&mut self, accounts: &BTreeSet<String>, clients: &Clients) {
         const KINDS: [&str; 7] = [
             "cloudflare-r2",
             "cloudflare-kv",
@@ -679,14 +696,15 @@ impl<'a> Finder<'a> {
         if !self.looks_at("cloudflare", &KINDS) {
             return;
         }
-        let Some(http) = self.client(Service::Cloudflare, "cloudflare", verbose) else {
+        let Some(http) = self.client(Service::Cloudflare, "cloudflare", clients) else {
             return;
         };
         if accounts.is_empty() {
             self.unread(
                 "cloudflare",
                 "account",
-                "set CLOUDFLARE_ACCOUNT_ID to the account to look in",
+                "add `account` under `[cloudflare]`, or set CLOUDFLARE_ACCOUNT_ID, to the account to \
+                 look in",
             );
         }
         for a in accounts {
@@ -795,11 +813,11 @@ impl<'a> Finder<'a> {
 
     /// `declared`: apps to look for one by one when no list has them; their organization may be one
     /// that nobody named.
-    pub fn fly(&mut self, orgs: &BTreeSet<String>, declared: &BTreeSet<String>, verbose: bool) {
+    pub fn fly(&mut self, orgs: &BTreeSet<String>, declared: &BTreeSet<String>, clients: &Clients) {
         if !self.looks_at("fly", &["fly", "fly-app"]) {
             return;
         }
-        let Some(http) = self.client(Service::Fly, "fly", verbose) else {
+        let Some(http) = self.client(Service::Fly, "fly", clients) else {
             return;
         };
         for org in orgs {

@@ -20,6 +20,7 @@ src/lib.rs       run(Cli) -> Result<Report, HoistError>
 src/error.rs     HoistError (always exit 3, message says how to fix)
 src/report.rs    Action, Item, Verify, HumanStep, Report; render_json, render_table
 src/http.rs      GET and write client: retries, no redirects on writes, `seg()` path encoding
+src/cf.rs        Cloudflare's CLI `cf`: API token calls with the owner's sign-in (spec §19.11)
 src/github.rs, src/cloudflare.rs   live reads (LiveGithub, LiveCloudflare)
 src/change.rs    typed write plan (`plan_changes`), live deploy token (R29/R33)
 src/github_write.rs, src/cloudflare_write.rs   writers; Cloudflare token mint/revoke
@@ -27,7 +28,7 @@ src/seal.rs      sealed GitHub secrets; src/timeutil.rs  RFC 3339, HOIST_NOW
 src/org/         `hoist org` (spec §16): mod (org.toml, drive), github, cloudflare, npm, crates, search_console, bridge (Worker deploy, `bridge_worker.js`), fly; each `read(cfg, http)` (GET only) + `apply`
 src/fleet/       `hoist fleet` (spec §18): model (cells.toml), rollout (engine, `Host` trait fakes subprocess/HTTP/sleep), run (report, `SystemHost`)
 schema/cells.schema.json   JSON Schema of cells.toml
-src/sync/        `hoist sync` (spec §19): config (sync.toml), infra (`[[resource]]`, generated values, R2 access keys), rotate, import, overview (all `projects/*/sync.toml` as INVENTORY.md), envfile (parser and editor, never runs a file), store (ee, dotenv, sops, env, command), remote (github, worker, pages, fly), state (keyed hashes)
+src/sync/        `hoist sync` (spec §19): config (sync.toml), infra (`[[resource]]`, generated values, R2 access keys), rotate, import, overview (all `projects/*/sync.toml` as INVENTORY.md), envfile (parser and editor, never runs a file), store (ee, dotenv, sops, env, command), remote (github, worker, pages, fly), access (the clients of a run, its Cloudflare token), state (keyed hashes)
 schema/sync.schema.json   JSON Schema of sync.toml
 src/system/      `hoist system` (spec §17): mod (system.toml model + validation), init, check, explain, stamp, live (LiveProbe + live/<provider>.rs probes)
 schema/system.schema.json   JSON Schema of system.toml

@@ -12,11 +12,25 @@
     "repo": { "type": "string", "pattern": "^[^/]+/[^/]+$", "description": "The project's owner/name: the repo of every github target that names none; default: `origin`. Required for those in projects/<name>/sync.toml." },
     "status": { "enum": ["active", "paused", "retired"], "default": "active", "description": "For `hoist sync overview`: of a retired project nothing should be left." },
     "store": { "type": "string", "description": "The store of every secret that names none." },
+    "cloudflare": { "$ref": "#/$defs/cloudflare" },
     "stores": { "type": "object", "additionalProperties": { "$ref": "#/$defs/store" } },
     "resource": { "type": "array", "items": { "$ref": "#/$defs/resource" } },
     "target": { "type": "array", "items": { "$ref": "#/$defs/target" } }
   },
   "$defs": {
+    "cloudflare": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Spec §19.11. For every project of a folder: the same fields in projects/cloudflare.toml.",
+      "properties": {
+        "account": { "type": "string", "description": "The account of every resource and target that names none." },
+        "permissions": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "What hoist may do with the owner's `cf` sign-in: names from `cf user tokens permission-groups list`. Each run gets its own token with exactly these; a plan only their reading half."
+        }
+      }
+    },
     "store": {
       "oneOf": [
         {
@@ -53,7 +67,7 @@
       "properties": {
         "type": { "enum": ["cloudflare-r2", "cloudflare-kv", "cloudflare-d1", "cloudflare-queue", "cloudflare-pages-project", "fly-app", "wrangler"] },
         "name": { "type": "string", "description": "Every type but wrangler: the name at the provider." },
-        "account": { "type": "string", "description": "cloudflare-*, wrangler: account id; default: CLOUDFLARE_ACCOUNT_ID." },
+        "account": { "type": "string", "description": "cloudflare-*, wrangler: account id; default: the one of `[cloudflare]`, then CLOUDFLARE_ACCOUNT_ID." },
         "location": { "enum": ["wnam", "enam", "weur", "eeur", "apac", "oc"], "description": "cloudflare-r2, cloudflare-d1: where to create it; a hint, used once." },
         "retention_days": { "type": "integer", "minimum": 1, "maximum": 3650, "description": "cloudflare-r2: objects under `prefix` are deleted after this many days." },
         "prefix": { "type": "string", "description": "cloudflare-r2: the object prefix of retention_days; default: every object." },
@@ -79,7 +93,7 @@
         "allow_unknown_plan": { "type": "boolean", "description": "github: the private repo's owner is not on GitHub Free, though the token cannot see the plan." },
         "worker": { "type": "string", "description": "cloudflare-worker: the deployed script name." },
         "project": { "type": "string", "description": "cloudflare-pages: the project name." },
-        "account": { "type": "string", "description": "cloudflare-*: account id; default: CLOUDFLARE_ACCOUNT_ID." },
+        "account": { "type": "string", "description": "cloudflare-*: account id; default: the one of `[cloudflare]`, then CLOUDFLARE_ACCOUNT_ID." },
         "app": { "type": "string", "description": "fly: the app name." },
         "deploy": { "type": "boolean", "description": "fly: false only stores the values; default true restarts the machines." },
         "store": { "type": "string", "description": "The store of this target's secrets that name none." },

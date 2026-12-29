@@ -663,6 +663,7 @@ fn the_example_parses_and_the_schema_lists_its_keys() {
     let text = fs::read_to_string(root.join("examples/sync.toml")).unwrap();
     let defaults = hoist::sync::config::Defaults {
         repo: &|| Ok(("acme".into(), "my-app".into())),
+        cloudflare: Default::default(),
         account: Some("acc".into()),
         wrangler: &|_| Ok(serde_json::json!({"r2_buckets": [{"bucket_name": "my-app-assets"}]})),
     };
@@ -676,6 +677,10 @@ fn the_example_parses_and_the_schema_lists_its_keys() {
     for k in doc.as_table().unwrap().keys() {
         assert!(schema["properties"].get(k).is_some(), "{k}");
     }
+    for k in doc["cloudflare"].as_table().unwrap().keys() {
+        assert!(schema["$defs"]["cloudflare"]["properties"].get(k).is_some());
+    }
+    assert!(!file.cloudflare.permissions.is_empty());
     for table in ["target", "resource"] {
         for t in doc[table].as_array().unwrap() {
             for k in t.as_table().unwrap().keys() {
@@ -2206,3 +2211,248 @@ fn import_and_overview_show_the_credentials_of_hoists_other_commands() {
 }
 
 const NONE_LISTED: &str = r#"{"secrets":[]}"#;
+
+/// Cloudflare's CLI, signed in: it notes its arguments and hands out the token `tok-3n-run`.
+const CF: &str = r#"
+echo "$*" >> "$HOME/cf.log"
+env | grep -E 'TOKEN|ACCOUNT_ID|API_KEY' >> "$HOME/cf.env"
+case "$3" in
+permission-groups) echo '[{"id":"pr","name":"Pages Read","scopes":["com.cloudflare.api.account"]},
+  {"id":"pw","name":"Pages Write","scopes":["com.cloudflare.api.account"]},
+  {"id":"sr","name":"Workers Scripts Read","scopes":["com.cloudflare.api.account"]},
+  {"id":"sw","name":"Workers Scripts Write","scopes":["com.cloudflare.api.account"]},
+  {"id":"br","name":"Workers R2 Storage Bucket Item Read","scopes":["com.cloudflare.edge.r2.bucket"]},
+  {"id":"bw","name":"Workers R2 Storage Bucket Item Write","scopes":["com.cloudflare.edge.r2.bucket"]}]' ;;
+list) echo 'result_info: {}' >&2
+  echo '[{"id":"tid","name":"hoist:sync:acc:r2:uploads"},
+  {"id":"old1","name":"hoist sync (one run)","expires_on":"2020-01-01T00:00:00Z"},
+  {"id":"now1","name":"hoist sync (one run)","expires_on":"2999-01-01T00:00:00Z"}]' ;;
+create) case "$*" in
+  *"one run"*) echo '{"id":"run1","value":"tok-3n-run"}' ;;
+  *) echo '{"id":"tid2","value":"tok-3n-new"}' ;;
+  esac ;;
+delete) echo "{\"id\":\"$4\"}" ;;
+esac"#;
+const VERIFY: &str = "GET /user/tokens/verify";
+const ACTIVE: &str = r#"{"success":true,"result":{"status":"active"}}"#;
+
+/// `(PATH, …)` with `cf` on it, and no token in the environment.
+fn signed_in(w: &World, script: &str) -> String {
+    let bin = w.home.path().join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    stub(&bin, "cf", script);
+    format!("{}:{}", bin.display(), std::env::var("PATH").unwrap())
+}
+
+fn log(w: &World, name: &str) -> Vec<String> {
+    let text = fs::read_to_string(w.home.path().join(name)).unwrap_or_default();
+    let _ = fs::remove_file(w.home.path().join(name));
+    text.lines().map(str::to_string).collect()
+}
+
+/// Projects that share an account and permissions.
+fn declared(files: &[(&str, &str)]) -> World {
+    let w = central(files);
+    let text = "account = \"acc\"\npermissions = [\"Workers Scripts Write\", \"Pages Write\"]\n";
+    fs::write(w.repo.path().join("projects/cloudflare.toml"), text).unwrap();
+    w
+}
+
+#[test]
+fn with_declared_permissions_a_run_has_its_own_token_made_by_cf() {
+    let w = declared(&[("x", &project("acme/x", WORKER))]);
+    let path = signed_in(&w, CF);
+    let envs = [
+        ("PATH", path.as_str()),
+        ("CLOUDFLARE_API_TOKEN", ""),
+        ("CLOUDFLARE_ACCOUNT_ID", ""),
+    ];
+    const F: [&str; 2] = ["--file", "projects/x/sync.toml"];
+    let live = api(&[
+        (VERIFY, 200, ACTIVE),
+        (W_LIST, 200, W_NONE),
+        (W_LIST, 200, W_NONE),
+        (W_LIST, 200, W_BOTH),
+        (W_BULK, 200, OK),
+    ]);
+    let r = w.run(&live, &["plan", F[0], F[1]], &envs, 0);
+    assert_eq!(item(&r, "api/DB")["action"], "create");
+    live.assert_only_get();
+    let ran = log(&w, "cf.log");
+    let what = |ran: &[String]| -> Vec<String> {
+        let short = |l: &String| l.split(" --body").next().unwrap().to_string();
+        ran.iter().map(short).collect()
+    };
+    let calls = [
+        "user tokens permission-groups list",
+        "user tokens list --per-page 50 --page 1",
+        // Left by a run that was interrupted.
+        "user tokens delete old1 --force",
+        "user tokens create",
+        "user tokens delete run1 --force",
+    ];
+    assert_eq!(what(&ran), calls);
+    let body = |ran: &[String]| -> Value {
+        serde_json::from_str(ran[3].split_once("--body ").unwrap().1).unwrap()
+    };
+    let made = body(&ran);
+    assert!(made["expires_on"].is_string());
+    assert_eq!(
+        made["policies"],
+        serde_json::json!([{
+            "effect": "allow",
+            "resources": {"com.cloudflare.api.account.acc": "*"},
+            "permission_groups": [{"id": "pr"}, {"id": "sr"}],
+        }]),
+        "a plan only reads"
+    );
+    assert_eq!(log(&w, "cf.env"), [""; 0], "`cf` never sees hoist's tokens");
+    let auth = |api: &FakeApi| {
+        let all = api.requests();
+        all.iter()
+            .all(|q| q.auth.as_deref() == Some("Bearer tok-3n-run"))
+    };
+    assert!(auth(&live));
+
+    w.run(&live, &["apply", "--yes", F[0], F[1]], &envs, 0);
+    let ran = log(&w, "cf.log");
+    assert_eq!(what(&ran), calls);
+    assert_eq!(
+        body(&ran)["policies"][0]["permission_groups"],
+        serde_json::json!([{"id": "pw"}, {"id": "sw"}])
+    );
+    assert_eq!(writes(&live).len(), 1);
+    assert!(auth(&live));
+
+    // A token in the environment (CI) still wins, and hoist says so; an agent never signs in.
+    let token = [envs[0], envs[2], ("CLOUDFLARE_API_TOKEN", "ci-tok")];
+    w.run(&live, &["plan", F[0], F[1]], &token, 0);
+    let r = w.run(
+        &live,
+        &["plan", F[0], F[1]],
+        &[envs[0], envs[1], envs[2], ("CLAUDECODE", "1")],
+        0,
+    );
+    assert!(reason(&r, "api").contains("agent session"), "{r}");
+    assert_eq!(log(&w, "cf.log"), [""; 0]);
+}
+
+#[test]
+fn an_access_key_is_made_and_revoked_through_cf() {
+    let w = declared(&[("x", &project("acme/x", KEYED))]);
+    w.ee("UP_ACCESS_KEY_ID=tid\nUP_SECRET_ACCESS_KEY=s3cr3t-key\n");
+    let path = signed_in(&w, CF);
+    let envs = [("PATH", path.as_str()), ("CLOUDFLARE_API_TOKEN", "")];
+    let listed = r#"{"success":true,"result":[{"name":"UP_ACCESS_KEY_ID"},{"name":"UP_SECRET_ACCESS_KEY"}]}"#;
+    let live = api(&[
+        (VERIFY, 200, ACTIVE),
+        (W_LIST, 200, listed),
+        (W_BULK, 200, OK),
+    ]);
+    let args = ["rotate", "UP", "--yes", "--file", "projects/x/sync.toml"];
+    w.run(&live, &args, &envs, 0);
+    let ran = log(&w, "cf.log");
+    let last: Vec<&str> = ran.iter().rev().take(2).map(String::as_str).collect();
+    // The replaced key, then the token of the run.
+    assert_eq!(
+        last,
+        [
+            "user tokens delete run1 --force",
+            "user tokens delete tid --force"
+        ]
+    );
+    assert!(ran.iter().any(|l| l.contains("acc_default_uploads")));
+    let sent = writes(&live);
+    assert_eq!(sent.len(), 1, "no token call goes to the API directly");
+    assert_eq!(sent[0].1["secrets"]["UP_ACCESS_KEY_ID"]["text"], "tid2");
+}
+
+#[test]
+fn without_a_sign_in_hoist_says_what_to_run_and_changes_nothing() {
+    let w = declared(&[("x", &project("acme/x", WORKER))]);
+    let none = "echo '\n{\"error\":{\"kind\":\"command\",\"message\":\"No authentication token found. Run `cf auth login`\"}}' >&2; exit 1";
+    let old =
+        "echo '\n{\"error\":{\"kind\":\"api\",\"message\":\"no\",\"status\":401}}' >&2; exit 1";
+    let few = "echo '{\"error\":{\"kind\":\"api\",\"message\":\"no\",\"status\":403}}' >&2; exit 1";
+    let other = "echo 'NAME: cf - A command line tool'; exit 0";
+    let typo = "echo '[{\"id\":\"pr\",\"name\":\"Pages Read\",\"scopes\":[]}]'";
+    let live = api(&[(W_LIST, 200, W_NONE)]);
+    for (script, says) in [
+        (none, "is not signed in to Cloudflare: run `cf auth login`"),
+        (old, "run `cf auth login`"),
+        (few, "cf auth login --force"),
+        (other, "npm install -g cf"),
+        (typo, "no permission `Pages Write`"),
+    ] {
+        let path = signed_in(&w, script);
+        let envs = [("PATH", path.as_str()), ("CLOUDFLARE_API_TOKEN", "")];
+        let r = w.run(&live, &["plan", "--file", "projects/x/sync.toml"], &envs, 0);
+        assert!(reason(&r, "api").contains(says), "{says}: {r}");
+    }
+    let envs = [("HOIST_CF", "/nowhere/cf"), ("CLOUDFLARE_API_TOKEN", "")];
+    let args = ["apply", "--yes", "--file", "projects/x/sync.toml"];
+    let r = w.run(&live, &args, &envs, 3);
+    let why = r["error"]["message"].as_str().unwrap();
+    assert!(why.contains("npm install -g cf"), "{why}");
+    assert!(live.requests().is_empty());
+}
+
+#[test]
+fn a_projects_own_permissions_win_and_a_wrong_one_is_refused_unquoted() {
+    let own = "[cloudflare]\npermissions = [\"Pages Read\"]\n";
+    let w = declared(&[("x", &project("acme/x", &format!("{own}{WORKER}")))]);
+    let path = signed_in(&w, CF);
+    let envs = [
+        ("PATH", path.as_str()),
+        ("CLOUDFLARE_API_TOKEN", ""),
+        ("CLOUDFLARE_ACCOUNT_ID", ""),
+    ];
+    let args = ["plan", "--file", "projects/x/sync.toml"];
+    let live = api(&[(VERIFY, 200, ACTIVE), (W_LIST, 200, W_NONE)]);
+    w.run(&live, &args, &envs, 0);
+    let made = log(&w, "cf.log").join("\n");
+    assert!(made.contains(r#"[{"id":"pr"}]"#), "{made}");
+    assert!(made.contains("com.cloudflare.api.account.acc"), "{made}");
+
+    let shared = w.repo.path().join("projects/cloudflare.toml");
+    fs::write(&shared, "permissions = [\"s3cr3t-key\"]\n").unwrap();
+    let r = w.run(&live, &args, &envs, 3);
+    let why = r["error"]["message"].as_str().unwrap();
+    assert!(why.contains("no permission name"), "{why}");
+}
+
+#[test]
+fn import_and_overview_share_one_token_per_run() {
+    let shop = project("acme/shop", "");
+    let blog = project("acme/blog", "");
+    let w = declared(&[("shop", &shop), ("blog", &blog)]);
+    let path = signed_in(&w, CF);
+    let envs = [
+        ("PATH", path.as_str()),
+        ("CLOUDFLARE_API_TOKEN", ""),
+        ("CLOUDFLARE_ACCOUNT_ID", ""),
+    ];
+    let mut routes = two_projects();
+    routes.push((VERIFY, 200, ACTIVE.into()));
+    let live = api_of(&routes);
+    // `new` has no folder yet, and still gets the shared account.
+    let new = "projects/new/sync.toml";
+    let import = [
+        "import",
+        "--file",
+        new,
+        "--repo",
+        "acme/shop",
+        "--match",
+        "shop",
+    ];
+    for args in [&["overview"][..], &import] {
+        let r = w.run(&live, args, &envs, 1);
+        assert!(r.to_string().contains("shop-api"), "{r}");
+        let ran = log(&w, "cf.log");
+        let made = ran.iter().filter(|l| l.contains(" create ")).count();
+        assert_eq!(made, 1, "{ran:?}");
+        assert!(ran.last().unwrap().contains("delete run1"));
+    }
+    live.assert_only_get();
+}

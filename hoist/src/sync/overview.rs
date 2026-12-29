@@ -2,6 +2,7 @@
 //! the providers report, as one Markdown page: what each project has, and what no project has.
 //! GET only, names only.
 
+use super::access::Clients;
 use super::config::{Status, Store};
 use super::import::{Finder, scopes};
 use super::infra::{Kind, Resource};
@@ -96,12 +97,13 @@ pub fn run(
     }
     let files: Vec<&SyncFile> = all.iter().map(|p| &p.file).collect();
     let none = SyncFile::default();
+    let clients = Clients::new(&files, dir, false, verbose);
     let mut found = Finder::whole(&none);
     for repo in repos(&files) {
-        found.github(&repo, &dir.join(FILE), verbose);
+        found.github(&repo, &dir.join(FILE), &clients);
     }
     let (accounts, orgs) = scopes(&files, fly_orgs);
-    found.cloudflare(&accounts, verbose);
+    found.cloudflare(&accounts, &clients);
     let mut apps = BTreeSet::new();
     for f in &files {
         apps.extend(f.targets.iter().filter_map(|t| match &t.place {
@@ -111,7 +113,7 @@ pub fn run(
         let own = |r: &&Resource| matches!(r.kind, Kind::FlyApp { .. });
         apps.extend(f.resources.iter().filter(own).map(|r| r.name.clone()));
     }
-    found.fly(&orgs, &apps, verbose);
+    found.fly(&orgs, &apps, &clients);
 
     let mut page = Page {
         projects: &all,

@@ -1,8 +1,9 @@
 //! `hoist sync rotate` (spec §19.8): a new value into the store, then to every place `sync.toml`
 //! uses it. The store has it first, so when a write fails, `hoist sync apply` finishes the job.
 
+use super::access::Clients;
 use super::config::{SecretRef, SyncFile, Target, new_key};
-use super::infra::{self, Generate, Kind, Made, Resource};
+use super::infra::{Generate, Kind, Made, Resource};
 use super::remote::{self, Found};
 use super::state::{self, State};
 use super::{
@@ -122,10 +123,11 @@ pub fn run(
     let state_path = state::path_for(&path)?;
     let mut state = State::load(&state_path)?;
 
+    let clients = Clients::new(&[&file], &dir, true, verbose);
     let mut scopes = Vec::new();
     let mut stops = Vec::new();
     for target in &targets {
-        let http = remote::client(&target.place, verbose)?;
+        let http = clients.get(remote::service(&target.place))?;
         let found = remote::read(&http, &target.place);
         match &found {
             Found::Listed(_) => {}
@@ -144,7 +146,7 @@ pub fn run(
     let mut keys = Vec::new();
     for job in &jobs {
         let Source::Key(r) = job.source else { continue };
-        let http = infra::client(r, verbose)?;
+        let http = clients.get(r.service())?;
         let groups = crate::r2::permission_groups(&http)?;
         match tokens(&http, r)? {
             Ok(replaced) => keys.push((r, http, groups, replaced)),

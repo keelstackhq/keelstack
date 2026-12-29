@@ -370,6 +370,16 @@ secrets = [
 ]
 ```
 
+- Cloudflare needs no token made by hand. Declare the account and the permissions, and sign in once with Cloudflare's
+  CLI (`npm install -g cf`, `cf auth login`). Each run then gets its own token with exactly these permissions
+  (`plan`: only the reading half), and hoist deletes it at the end. `CLOUDFLARE_API_TOKEN` still wins, for CI.
+
+  ```toml
+  [cloudflare]              # for all projects of one repo: projects/cloudflare.toml, without this line
+  account = "<account id>"
+  permissions = ["Workers R2 Storage Write", "Workers Scripts Write"]
+  ```
+
 - Stores: `ee`, `dotenv`, `sops`, `env` and `command` (any tool that prints a value, such as
   `["op", "read", "op://prod/{key}"]`). A secret or a target can name another store.
 - Providers never give a secret back. hoist keeps a keyed hash of what it pushed in
@@ -389,6 +399,7 @@ secrets = [
 ### All projects in one private repo
 
 `projects/<name>/sync.toml` holds one project, and `projects/shared/sync.toml` the keys several projects use.
+`projects/cloudflare.toml` holds the Cloudflare account and permissions of all.
 Public project repos then show nothing of their infrastructure.
 
 | You want to | Command, in that repo |
@@ -399,7 +410,7 @@ Public project repos then show nothing of their infrastructure.
 
 Each file names its project with `repo = "owner/name"`, and may have `status = "paused"` or `"retired"`.
 
-All types and fields: `examples/sync.toml`. Rules: spec §19.
+All types and fields: `examples/sync.toml`. Rules: spec §19 (`cf`: §19.11).
 
 ## Fleet rollout (`hoist fleet`)
 
