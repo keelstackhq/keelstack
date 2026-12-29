@@ -69,6 +69,9 @@ fn args(method: &str, path: &str, body: Option<&[u8]>) -> Option<Vec<String>> {
                 "--page",
                 page.unwrap_or("1"),
             ]);
+            if query.split('&').any(|p| p == "include_expired=true") {
+                out.push("--include-expired");
+            }
         }
         ("GET", "/permission_groups") => out.extend(["permission-groups", "list"]),
         ("POST", "") => out.extend(["create", "--body", body.as_deref()?]),
@@ -146,6 +149,9 @@ impl Cf {
                 command.env(k, v);
             }
         }
+        // Empty is not unset: `cf` would take a token from a `.env` in this folder before the
+        // sign-in, and a variable that is set wins over the file.
+        command.env("CLOUDFLARE_API_TOKEN", "");
         let mut child = command
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
@@ -239,6 +245,10 @@ mod tests {
         assert_eq!(
             line("GET", "/user/tokens?page=2", None),
             Some(format!("{list} 2"))
+        );
+        assert_eq!(
+            line("GET", "/user/tokens?include_expired=true&page=1", None),
+            Some(format!("{list} 1 --include-expired"))
         );
         assert_eq!(
             line("GET", "/user/tokens/permission_groups", None).as_deref(),

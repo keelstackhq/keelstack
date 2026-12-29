@@ -121,7 +121,16 @@ impl Clients {
         self.sweep(&cf);
         let until = format_rfc3339(now_secs() + LIFETIME_SECS);
         let next = "it ends by itself after an hour";
-        let (id, token) = mint_policies(&cf, TOKEN, policies, Some(until), next)?;
+        let (id, token) = mint_policies(&cf, TOKEN, policies, Some(until), next)
+            .map_err(|e| match e.to_string() {
+                why if why.contains("(403)") => HoistError::Network(format!(
+                    "{why}. hoist could not get a token with the declared permissions. Sign in again \
+                     with all scopes: `cf auth login --force`. If that changes nothing, your \
+                     Cloudflare user lacks one of the declared permissions, or the sign-in may not \
+                     make tokens: then set CLOUDFLARE_API_TOKEN"
+                )),
+                _ => e,
+            })?;
         let session = Session { id, token, cf };
         if let Err(why) = verify_new(&session.cf, &session.token) {
             session.end();
@@ -133,7 +142,9 @@ impl Clients {
     /// Delete the tokens of runs that were interrupted, once they have ended: a user may have only
     /// 50. Best effort.
     fn sweep(&self, cf: &Http) {
-        let Ok(Fetched::Ok(Value::Array(list))) = cf.get_all("/user/tokens", None) else {
+        let Ok(Fetched::Ok(Value::Array(list))) =
+            cf.get_all("/user/tokens?include_expired=true", None)
+        else {
             return;
         };
         let now = format_rfc3339(now_secs());
@@ -191,7 +202,16 @@ fn policies(
         }
         if !write {
             found = match reading(name) {
-                Some(read) => named(&read),
+                Some(read) => {
+                    let found = named(&read);
+                    if found.is_empty() {
+                        eprintln!(
+                            "hoist: Cloudflare has no `{read}`, so this run cannot read what \
+                             `{name}` is for"
+                        );
+                    }
+                    found
+                }
                 None if name.ends_with(" Read") => found,
                 // Nothing to read with it.
                 None => continue,
