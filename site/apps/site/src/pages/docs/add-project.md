@@ -82,6 +82,8 @@ Choose one form for each secret:
 | can be missing                         | `{ name = "SENTRY_DSN", optional = true }`                                                                          |
 | is written by another tool             | `{ name = "NPM_TOKEN", managed_by = "<tool>" }`; hoist only looks whether it is there                               |
 
+The key of `credentials` can only read and write objects in that one bucket. If a tool in the project also changes the rules of the bucket, such as its lifecycle, turn that off there and set `retention_days` on the bucket.
+
 Do not write `generate` for a secret that exists: `apply` then stops until the owner replaces the value.
 
 `import` gives a secret that it finds at two places a `key` for each place, because the values can differ. If the owner says that they are one value, give both the same `key`. A key that several projects use goes into `projects/shared/sync.toml`, which has no `repo`.
