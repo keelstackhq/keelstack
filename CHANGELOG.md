@@ -4,6 +4,11 @@ All notable cross-cutting changes to keelstack (the monorepo root). The format f
 
 ## Unreleased
 
+## 0.33.0 - 2026-12-29
+
+- hoist: `hoist sync` is ready for a first real project: `managed_by` marks a secret that another tool writes (`import` and `overview` now show hoist's own credentials that way), `optional` a secret that may be missing, `credentials` also keeps `<PREFIX>_ACCOUNT_ID`, a store file that does not exist yet no longer stops `plan`, the `rotate` prompt refuses the first line of a PEM key, `apply` and `rotate` stop before any write when a Fly.io restart needs a missing flyctl, and `import` for a project takes only names with its folder's name as a whole word
+- site: the home page has an Infrastructure section for `hoist sync` (resources and secrets from one `sync.toml`); new docs page `/docs/infra/`.
+
 ## 0.32.0 - 2026-12-28
 
 - release: the GitHub release notes hold the root changelog section (it was left out), a release run starts the keelstack.dev deploy itself, and hull's templates and the bosun channel pin the hoard, hoist and splice actions and tools at v0.31.0.
