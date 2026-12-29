@@ -46,6 +46,9 @@ export const pinsLine = (v: Versions = versions, isReleased: boolean = released)
 /** Oldest bosun with `bosun migrate --to <mode>` and `--finish` (bosun CHANGELOG). */
 export const MIN_BOSUN_MIGRATE = "0.15.0";
 
+/** Oldest hoist whose `hoist sync` signs in to Cloudflare through `cf` (root CHANGELOG.md). */
+export const MIN_HOIST_CF = "0.34.0";
+
 /** The date the pins were last checked: the shown release's date (bosun/CHANGELOG.md) once the
  * page follows a monorepo release, else the archived releases' check (legacy.ts). */
 export const verifiedOn: string =

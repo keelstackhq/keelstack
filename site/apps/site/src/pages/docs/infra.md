@@ -121,6 +121,15 @@ Keep the files of all projects in one private repo, as `projects/<name>/sync.tom
 repo then shows nothing of its infrastructure. A key that several projects use goes into
 `projects/shared/sync.toml`, so one `rotate` reaches every place.
 
+To let an agent add a project, start it in that repo with this line. The [guide](/docs/add-project/) takes it
+to a pull request and gives you the commands to run:
+
+```text
+Read https://keelstack.dev/docs/add-project.md and add acme/shop.
+```
+
+By hand:
+
 ```bash
 hoist sync import --file projects/shop/sync.toml --repo acme/shop --write
 hoist -C projects/shop sync plan
