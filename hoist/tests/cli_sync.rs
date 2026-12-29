@@ -2215,7 +2215,7 @@ const NONE_LISTED: &str = r#"{"secrets":[]}"#;
 /// Cloudflare's CLI, signed in: it notes its arguments and hands out the token `tok-3n-run`.
 const CF: &str = r#"
 echo "$*" >> "$HOME/cf.log"
-env | grep -E 'TOKEN|ACCOUNT_ID|API_KEY' >> "$HOME/cf.env"
+env | grep -E 'TOKEN|ACCOUNT_ID|API_KEY' | grep -v '^CLOUDFLARE_API_TOKEN=$' >> "$HOME/cf.env"
 case "$3" in
 permission-groups) echo '[{"id":"pr","name":"Pages Read","scopes":["com.cloudflare.api.account"]},
   {"id":"pw","name":"Pages Write","scopes":["com.cloudflare.api.account"]},
@@ -2285,7 +2285,7 @@ fn with_declared_permissions_a_run_has_its_own_token_made_by_cf() {
     };
     let calls = [
         "user tokens permission-groups list",
-        "user tokens list --per-page 50 --page 1",
+        "user tokens list --per-page 50 --page 1 --include-expired",
         // Left by a run that was interrupted.
         "user tokens delete old1 --force",
         "user tokens create",
@@ -2375,6 +2375,7 @@ fn without_a_sign_in_hoist_says_what_to_run_and_changes_nothing() {
         "echo '\n{\"error\":{\"kind\":\"api\",\"message\":\"no\",\"status\":401}}' >&2; exit 1";
     let few = "echo '{\"error\":{\"kind\":\"api\",\"message\":\"no\",\"status\":403}}' >&2; exit 1";
     let other = "echo 'NAME: cf - A command line tool'; exit 0";
+    let no_right = format!("[ \"$3\" != create ] || {{ {few}; }}\n{CF}");
     let typo = "echo '[{\"id\":\"pr\",\"name\":\"Pages Read\",\"scopes\":[]}]'";
     let live = api(&[(W_LIST, 200, W_NONE)]);
     for (script, says) in [
@@ -2382,6 +2383,10 @@ fn without_a_sign_in_hoist_says_what_to_run_and_changes_nothing() {
         (old, "run `cf auth login`"),
         (few, "cf auth login --force"),
         (other, "npm install -g cf"),
+        (
+            &no_right,
+            "hoist could not get a token with the declared permissions",
+        ),
         (typo, "no permission `Pages Write`"),
     ] {
         let path = signed_in(&w, script);

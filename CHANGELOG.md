@@ -4,6 +4,10 @@ All notable cross-cutting changes to keelstack (the monorepo root). The format f
 
 ## Unreleased
 
+## 0.34.0 - 2026-12-29
+
+- hoist: `hoist sync` needs no Cloudflare token made by hand. Declare `account` and `permissions` under `[cloudflare]` in `sync.toml`, or in `projects/cloudflare.toml` for all projects, and sign in once with Cloudflare's CLI (`cf auth login`): each run gets its own token with exactly these permissions, only the reading half for `plan`, and hoist deletes it at the end. `CLOUDFLARE_API_TOKEN` still wins, for CI.
+
 ## 0.33.0 - 2026-12-29
 
 - hoist: `hoist sync` is ready for a first real project: `managed_by` marks a secret that another tool writes (`import` and `overview` now show hoist's own credentials that way), `optional` a secret that may be missing, `credentials` also keeps `<PREFIX>_ACCOUNT_ID`, a store file that does not exist yet no longer stops `plan`, the `rotate` prompt refuses the first line of a PEM key, `apply` and `rotate` stop before any write when a Fly.io restart needs a missing flyctl, and `import` for a project takes only names with its folder's name as a whole word

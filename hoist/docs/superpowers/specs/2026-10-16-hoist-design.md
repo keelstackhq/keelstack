@@ -2599,6 +2599,7 @@ With `permissions` and without `CLOUDFLARE_API_TOKEN`, hoist uses the sign-in of
 - `CLOUDFLARE_API_TOKEN`, when set, wins (CI); hoist then says on stderr that the declared permissions do
   not count. In an agent session hoist never uses the sign-in: Cloudflare is `unknown` without a token.
 - `cf` runs in the folder of the sync file (it may have a profile there), without hoist's tokens in its environment.
+  A `CLOUDFLARE_API_TOKEN` in a `.env` there does not count.
   `HOIST_CF` names another program: `cloudflare` when `cf` is Cloud Foundry's.
 - No `cf`, no sign-in, or a name Cloudflare does not know: `plan` says `unknown` with the command to run;
   `apply` and `rotate` stop before any write (exit 3).

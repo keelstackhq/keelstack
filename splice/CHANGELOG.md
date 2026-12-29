@@ -4,6 +4,8 @@ All notable changes to splice. The format follows [Keep a Changelog](https://kee
 
 ## Unreleased
 
+## 0.34.0 - 2026-12-29
+
 ## 0.33.0 - 2026-12-29
 
 ## 0.32.0 - 2026-12-28
