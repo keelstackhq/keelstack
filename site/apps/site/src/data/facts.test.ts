@@ -619,3 +619,21 @@ test("facts.hoistSystem follows the hoist changelog and the shown version", () =
   const log = readFileSync(join(findRoot(), "hoist", "CHANGELOG.md"), "utf8");
   expect(facts.hoistSystem).toBe(shippedIn(log, "hoist system", facts.version));
 });
+
+test("facts.hoistSync: hoist's sync subcommands, shipped per the root changelog", () => {
+  const log = readFileSync(join(findRoot(), "CHANGELOG.md"), "utf8");
+  expect(facts.hoistSync).toEqual(["plan", "check", "apply", "rotate", "import", "overview"]);
+  expect(facts.hoistSyncShipped).toBe(shippedIn(log, "hoist sync", facts.version));
+  expect(loadFacts(findRoot(), "0.31.0").hoistSyncShipped).toBe(false);
+  expect(loadFacts(findRoot(), "0.32.0").hoistSyncShipped).toBe(true);
+});
+
+test("docs/infra lists every resource and target type of hoist's sync schema", () => {
+  const schema = readFileSync(join(findRoot(), "hoist/schema/sync.schema.json"), "utf8");
+  const types = [...schema.matchAll(/"type": \{ "enum": \[([^\]]+)\]/g)].flatMap((m) =>
+    [...m[1]!.matchAll(/"([^"]+)"/g)].map((x) => x[1]!),
+  );
+  expect(types).toContain("cloudflare-r2");
+  const page = read("docs-src/infra.md");
+  for (const t of types) expect(page, t).toContain(`\`${t}\``);
+});

@@ -1,0 +1,1 @@
+- site: the home page has an Infrastructure section for `hoist sync` (resources and secrets from one `sync.toml`); new docs page `/docs/infra/`.

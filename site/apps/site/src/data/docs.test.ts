@@ -26,7 +26,7 @@ const fileFor = (slug: string) => (slug === "" ? "index.md" : `${slug}.md`);
 const files = readdirSync(dir).filter((f) => f.endsWith(".md"));
 
 describe("docs data", () => {
-  it("has the nineteen pages in order with unique slugs", () => {
+  it("has the twenty pages in order with unique slugs", () => {
     expect(docs.map((d) => d.slug)).toEqual([
       "",
       "start",
@@ -44,6 +44,7 @@ describe("docs data", () => {
       "update",
       "releases",
       "control-plane",
+      "infra",
       "system",
       "playbook",
       "troubleshooting",
@@ -65,6 +66,7 @@ describe("docs data", () => {
       "Update",
       "Releases and updates",
       "Control plane and migrate",
+      "Infrastructure and secrets",
       "System description",
       "Playbook",
       "Troubleshooting",

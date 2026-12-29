@@ -90,7 +90,7 @@ export const agentRows: { key: string; text: string; href?: string }[] = [
   },
   {
     key: "bosun",
-    text: "Claims, gates, risk checks and review verdicts on GitHub. Agents may open PRs, never merge, tag or release. One big PR is fine: bosun bundles many tasks and reviews it in chunks. Owner teams approve high-risk changes (their own review or a `/bosun approve <sha>` comment); each verdict is bound to its run.",
+    text: "Claims, gates, risk checks and review verdicts on GitHub. Agents may open PRs, never merge, tag or release. Big PRs are reviewed in chunks. Owner teams approve high-risk changes (their own review or a `/bosun approve <sha>` comment); each verdict is bound to its run.",
   },
   {
     key: "hoist",
@@ -235,7 +235,7 @@ const controlPlaneItems: FeatureBlock["items"] = [
   { label: "apps", title: "Fly.io", text: "Apps, regions and certificates." },
 ];
 export const controlPlane: FeatureBlock = {
-  intro: `hoist reads one org.toml and checks or provisions the ${(NUMBER_WORDS[controlPlaneItems.length] ?? String(controlPlaneItems.length)).toLowerCase()} services your org runs on. Nothing else is in scope.`,
+  intro: `hoist reads one org.toml and checks or provisions the ${(NUMBER_WORDS[controlPlaneItems.length] ?? String(controlPlaneItems.length)).toLowerCase()} services your org runs on.`,
   items: controlPlaneItems,
   commands: [
     { label: "check", cmd: "hoist org check" },
@@ -260,7 +260,7 @@ export const buildSecretsSystem = (shipped: boolean): FeatureBlock => ({
     {
       label: "checked",
       title: "Drift fails CI",
-      text: "A secret nothing declares, or an expired one, fails the check. A weekly workflow keeps one issue.",
+      text: "A secret nothing declares, or an expired one, fails the check.",
     },
     {
       label: "keyless first",
@@ -294,6 +294,47 @@ export const staysCurrent: FeatureBlock = {
 };
 
 export const secretsSystem: FeatureBlock = buildSecretsSystem(facts.hoistSystem);
+
+// Infrastructure and app secrets (`hoist sync`): hoist spec §19, hoist README, docs-src/infra.md.
+export const buildInfra = (shipped: boolean): FeatureBlock => ({
+  intro:
+    "sync.toml names a project’s resources and secrets, never a value. hoist shows the difference, then applies it. It never deletes a resource.",
+  items: [
+    {
+      label: "create",
+      title: "Resources",
+      text: "R2, KV, D1, queues, Pages projects and Fly.io apps.",
+    },
+    {
+      label: "sync",
+      title: "Secrets",
+      text: "From your own store to GitHub, Cloudflare and Fly.io.",
+    },
+    {
+      label: "rotate",
+      title: "One command",
+      text: "A new value in the store and everywhere it is used.",
+    },
+    {
+      label: "overview",
+      title: "All projects",
+      text: "One private repo shows what each project uses.",
+    },
+  ],
+  // The commands show only once a release ships them (D-024).
+  commands: shipped
+    ? [
+        { label: "import", cmd: "hoist sync import --write" },
+        { label: "plan", cmd: "hoist sync plan" },
+        { label: "apply", cmd: "hoist sync apply" },
+        { label: "rotate", cmd: "hoist sync rotate <NAME>" },
+        { label: "all projects", cmd: "hoist sync overview --write" },
+      ]
+    : [],
+  link: "Infrastructure and secrets",
+  href: "/docs/infra/",
+});
+export const infra: FeatureBlock = buildInfra(facts.hoistSyncShipped);
 
 // Security and performance rules (D-036): advice/, served at /advice.md. The files are live on this
 // site; the bosun hooks and checks show only once a release ships them (D-024).
@@ -371,6 +412,7 @@ export const sections: Record<
   | "board"
   | "current"
   | "controlPlane"
+  | "infra"
   | "system"
   | "start",
   {
@@ -388,7 +430,7 @@ export const sections: Record<
     label: `02 · ${NUMBER_WORDS[tools.length] ?? String(tools.length)} tools`,
     heading: tools.map((t) => `${roles[t.name]!.verb}.`).join(" "),
     body: released
-      ? `One repo, one version: every tool ships together from ${facts.repoSlug}. Actions are ${facts.repoSlug}/<tool>@vX. The old per-tool repos are archived.`
+      ? `One repo, one version: every tool ships together from ${facts.repoSlug}. Actions are ${facts.repoSlug}/<tool>@vX.`
       : `One repo for every tool: ${facts.repoSlug}. The old per-tool repos are archived.`,
   },
   agents: {
@@ -412,34 +454,38 @@ export const sections: Record<
     label: "07 · Control plane",
     heading: "One file describes your org. One command moves a repo.",
   },
+  infra: {
+    label: "08 · Infrastructure",
+    heading: "Infrastructure as code. Secrets included.",
+  },
   system: {
-    label: "08 · Secrets",
+    label: "09 · Secrets",
     heading: "Every credential is written down. No value ever is.",
   },
   start: {
-    label: "09 · Get started",
+    label: "10 · Get started",
     heading: "Pick your pieces.",
     body: `splice renders hull’s base plus the pieces you pick, writes the lock, then runs pnpm install. Needs Node ${facts.stack.node} and pnpm ${facts.stack.pnpm.split(".")[0]}.`,
     links: [
       {
         label: "Start a project",
         href: "/docs/start-project/",
-        text: "Every owner step before agents work on a new repo, and how hull’s ready check verifies it.",
+        text: "Every owner step before agents work on a new repo.",
       },
       {
         label: "Greenfield repo with bosun",
         href: "/docs/greenfield-bosun/",
-        text: "The files, where the spec and the plan go, the step order and a first session prompt.",
+        text: "The files, the step order and a first session prompt.",
       },
       {
         label: "Adopt an existing repo",
         href: "/docs/adopt/",
-        text: "A read-only assessment, a Claude Code prompt and hull's adoption guide for a repo that already has code.",
+        text: "A read-only assessment, a Claude Code prompt and hull’s adoption guide.",
       },
       {
         label: "Move a repo to bosun booster",
         href: "/migrate/",
-        text: "For a repo already on hull and bosun: what booster changes, the steps, and a prompt for Claude Code locally, on the web or in Slack.",
+        text: "What booster changes, the steps and a prompt for Claude Code.",
       },
     ],
   },
@@ -489,7 +535,7 @@ export const quickstart = {
     },
     { text: "Run the git commands adopt printed, open the setup PR and merge it yourself." },
     {
-      text: "Install the Claude GitHub App, set branch protection with the link adopt prints (required check ci-ok, or bosun-ok if your repo already has a ci-ok job; adopt’s printed step names the right one), and turn on Allow auto-merge.",
+      text: "Install the Claude GitHub App, set branch protection with the link adopt prints (it names the required checks), and turn on Allow auto-merge.",
     },
     {
       cmd: "bosun setup-snippet",
