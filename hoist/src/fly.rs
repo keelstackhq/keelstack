@@ -31,6 +31,23 @@ pub fn fly_program() -> String {
         .unwrap_or_else(|| "fly".to_string())
 }
 
+/// Why `fly` cannot run, before anything needs it: `None` when the program is there.
+pub fn missing() -> Option<String> {
+    let program = fly_program();
+    let there = |p: &Path| p.is_file() || (cfg!(windows) && p.with_extension("exe").is_file());
+    let found = match Path::new(&program).components().count() > 1 {
+        true => there(Path::new(&program)),
+        false => std::env::var_os("PATH")
+            .is_some_and(|all| std::env::split_paths(&all).any(|d| there(&d.join(&program)))),
+    };
+    (!found).then(|| {
+        format!(
+            "`{program}` (flyctl) is not installed, and the restart needs it: install it, set \
+             HOIST_FLY to its path, or set `deploy = false`"
+        )
+    })
+}
+
 /// A `fly` that never sees hoist's tokens and runs in the repo dir (`-C`), so it reads that
 /// project's `fly.toml` and not the one of the process's working directory. Its env is cleared
 /// and only [`PASSED`] (plus `FLY_API_TOKEN`) come through; a caller that runs `fly` with a

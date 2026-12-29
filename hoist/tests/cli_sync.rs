@@ -407,6 +407,18 @@ fn fly_log(dir: &Path) -> Vec<String> {
 }
 
 #[test]
+fn without_flyctl_a_fly_app_gets_no_value_that_its_machines_would_miss() {
+    let w = World::new(FLY);
+    w.ee("DB=s3cr3t-db\n");
+    let env = [("HOIST_FLY", "/no/such/fly")];
+    let live = api(&[(F_LIST, 200, r#"{"secrets":null}"#)]);
+    w.run(&live, &["plan"], &env, 0);
+    w.run(&live, &["apply", "--yes"], &env, 3);
+    w.run(&live, &["rotate", "DB", "--yes", "--stdin"], &env, 3);
+    live.assert_only_get();
+}
+
+#[test]
 fn fly_stores_exact_values_in_one_request_then_restarts_once() {
     let w = World::new(FLY);
     // A value `fly secrets import` could not carry on one line.
@@ -603,7 +615,7 @@ fn an_env_store_reads_hoists_environment() {
 }
 
 #[test]
-fn a_missing_or_shell_only_ee_file_names_the_fix() {
+fn a_shell_only_ee_file_names_the_fix_and_a_missing_one_is_empty() {
     let w = World::new(WORKER);
     w.ee("DB=$(s3cr3t-db)\n");
     let why = refused(&w, &[]);
@@ -611,8 +623,15 @@ fn a_missing_or_shell_only_ee_file_names_the_fix() {
         why.contains("line 1") && why.contains("single quotes"),
         "{why}"
     );
+    // One that does not exist yet has no value: a file someone else wrote can be planned at once.
     fs::remove_file(w.home.path().join(".config/envvars/app")).unwrap();
-    assert!(refused(&w, &[]).contains("the file `app` that `ee` lists"));
+    let both = api(&[(W_LIST, 200, W_BOTH)]);
+    let r = w.run(&both, &["check"], &[], 0);
+    assert!(reason(&r, "api/DB").contains("hoist leaves it as it is"));
+    let none = api(&[(W_LIST, 200, W_NONE)]);
+    let r = w.run(&none, &["apply", "--yes"], &[], 1);
+    assert!(reason(&r, "api/DB").contains("no value in store `ee`"));
+    none.assert_only_get();
 }
 
 #[test]
@@ -918,7 +937,10 @@ fn a_failed_resource_stops_before_any_secret_is_made_or_sent() {
     let r = w.run(&taken, &["plan"], &[], 0);
     assert_eq!(item(&r, "app1/DB")["action"], "create");
     assert_eq!(item(&r, "ee/S")["action"], "create");
-    let r = w.run(&taken, &["apply", "--yes"], &[], 1);
+    let bin = tempfile::tempdir().unwrap();
+    let fly = stub(bin.path(), "fly", "exit 0");
+    let env = [("HOIST_FLY", fly.to_str().unwrap())];
+    let r = w.run(&taken, &["apply", "--yes"], &env, 1);
     assert!(reason(&r, "app1").contains("already been taken"), "{r}");
     assert_eq!(writes(&taken).len(), 1);
     let store = fs::read_to_string(w.home.path().join(".config/envvars/app")).unwrap();
@@ -1074,6 +1096,7 @@ fn a_bucket_gets_an_access_key_that_goes_to_the_store_and_the_target() {
     let store = fs::read_to_string(w.home.path().join(".config/envvars/app")).unwrap();
     assert!(store.contains(&format!("export UP_SECRET_ACCESS_KEY='{key}'\n")));
     assert!(store.contains("export UP_ENDPOINT='https://acc.r2.cloudflarestorage.com'\n"));
+    assert!(store.contains("export UP_ACCOUNT_ID='acc'\n"));
     w.run(&live, &["check"], &[], 0);
 
     // The store lost it: Cloudflare cannot show it again, so hoist says what to do.
@@ -1334,7 +1357,7 @@ fn import_reads_what_exists_and_writes_it_down_once() {
     }
     assert_eq!(item(&r, "queues")["action"], "unknown");
     let all = r.to_string();
-    assert!(!all.contains("CLOUDFLARE_API_TOKEN") && !all.contains("MODE"));
+    assert!(!all.contains("MODE"));
     let file = || fs::read_to_string(w.repo.path().join("sync.toml")).unwrap();
     assert_eq!(file(), before, "only --write writes");
 
@@ -1343,6 +1366,9 @@ fn import_reads_what_exists_and_writes_it_down_once() {
     let text = file();
     assert!(text.starts_with(&before[..before.len() - 4]), "{text}");
     assert!(text.contains("key = \"KEY\" }, \"OTHER\"]"), "{text}");
+    // hoist's other commands write it, so it is noted and never rotated here.
+    let own = "{ name = \"CLOUDFLARE_API_TOKEN\", managed_by = \"hoist apply\" }";
+    assert!(text.contains(own), "{text}");
     assert!(text.contains("type = \"fly-app\"\nname = \"app1\"\norg = \"acme\"\n"));
     assert!(text.contains(
         "environment = \"prod\"\nsecrets = [{ name = \"KEY\", key = \"KEY__ACME_X_PROD\" }]\n"
@@ -1492,7 +1518,10 @@ fn rotate_names_an_old_access_key_it_did_not_revoke() {
         ("GET /user/tokens/permission_groups", 200, GROUPS),
         ("POST /user/tokens", 200, new),
     ]);
-    let r = w.run(&live, &["rotate", "UP", "DB", "--yes"], &[], 1);
+    let bin = tempfile::tempdir().unwrap();
+    let fly = stub(bin.path(), "fly", "exit 0");
+    let env = [("HOIST_FLY", fly.to_str().unwrap())];
+    let r = w.run(&live, &["rotate", "UP", "DB", "--yes"], &env, 1);
     assert!(r["human_steps"].to_string().contains("still works"), "{r}");
     assert_eq!(writes(&live).len(), 1);
 }
@@ -2007,3 +2036,128 @@ fn the_overview_keeps_the_owner_of_what_it_could_not_read_and_of_the_other_envir
 }
 
 const W_LIST_SHOP: &str = "GET /accounts/acc/workers/scripts/shop-api/secrets";
+
+const MANAGED: &str = "[[target]]\ntype = \"github\"\nenvironment = \"prod\"\n\
+    secrets = [\"KEY\", { name = \"TAG\", managed_by = \"hoist apply\" }, { name = \"AI\", optional = true }]\n";
+
+fn env_secrets(names: &[&str]) -> String {
+    let all: Vec<String> = names
+        .iter()
+        .map(|n| format!(r#"{{"name":"{n}","updated_at":"2026-01-02T03:04:05Z"}}"#))
+        .collect();
+    format!(r#"{{"secrets":[{}]}}"#, all.join(","))
+}
+
+#[test]
+fn a_managed_secret_is_only_looked_at_and_an_optional_one_may_be_missing() {
+    let w = World::new(MANAGED);
+    let (both, none, ai) = (
+        env_secrets(&["KEY", "TAG"]),
+        env_secrets(&["KEY"]),
+        env_secrets(&["KEY", "TAG", "AI"]),
+    );
+    let start = |list: &str| api(&[("GET /repos/acme/x", 200, PUBLIC), (E_LIST, 200, list)]);
+    let (tag, opt) = ("acme/x:prod/TAG", "acme/x:prod/AI");
+    let r = w.run(&start(&both), &["plan"], &[], 0);
+    assert_eq!(item(&r, tag)["action"], "ok");
+    assert!(reason(&r, tag).contains("`hoist apply` manages it"));
+    assert_eq!(item(&r, opt)["action"], "ok");
+    assert!(reason(&r, opt).contains("hoist sync rotate AI"));
+    // An agent reads no store, so it cannot say more.
+    let r = w.run(&start(&both), &["check"], &[("CLAUDECODE", "1")], 0);
+    assert_eq!(item(&r, tag)["action"], "ok");
+    assert_eq!(item(&r, opt)["action"], "unknown");
+    // Missing: said, and no reason to write it or to stop.
+    let r = w.run(&start(&none), &["check"], &[], 1);
+    assert_eq!(item(&r, tag)["action"], "drift");
+    assert!(reason(&r, tag).contains("`hoist apply` puts it there"));
+    // The optional one with a value is like any other.
+    w.ee("KEY=s3cr3t-key\nAI=s3cr3t-new\n");
+    let r = w.run(&start(&both), &["plan"], &[], 0);
+    assert_eq!(item(&r, opt)["action"], "create");
+    let r = w.run(&start(&ai), &["plan"], &[], 0);
+    assert_eq!(item(&r, opt)["action"], "update");
+
+    let live = start(&both);
+    let r = w.feed(&live, &["rotate", "TAG", "--stdin", "--yes"], &[], "x", 3);
+    let why = r["error"]["message"].as_str().unwrap();
+    assert!(why.contains("`hoist apply` manages TAG"), "{why}");
+    live.assert_only_get();
+}
+
+#[test]
+fn a_missing_managed_secret_stops_no_other_write_and_prune_never_deletes_one() {
+    let two = "[[target]]\ntype = \"cloudflare-worker\"\nworker = \"api\"\n";
+    let w = World::new(&format!(
+        "{two}secrets = [\"DB\", {{ name = \"STRIPE\", key = \"KEY\" }}, {{ name = \"CERT\", managed_by = \"certbot\" }}]\n"
+    ));
+    let live = api(&[
+        (W_LIST, 200, W_NONE),
+        (W_LIST, 200, W_BOTH),
+        (W_BULK, 200, OK),
+    ]);
+    let r = w.run(&live, &["apply", "--yes"], &[], 1);
+    assert_eq!(item(&r, "api/DB")["action"], "ok");
+    assert_eq!(item(&r, "api/CERT")["action"], "drift");
+    assert_eq!(writes(&live).len(), 1);
+    // hoist pushed it once; another tool has it now.
+    w.toml(&format!(
+        "{two}secrets = [\"DB\", {{ name = \"STRIPE\", managed_by = \"stripe-cli\" }}]\n"
+    ));
+    let both = api(&[(W_LIST, 200, W_BOTH), (W_BULK, 200, OK)]);
+    let r = w.run(&both, &["apply", "--yes", "--prune"], &[], 0);
+    assert!(reason(&r, "api/STRIPE").contains("`stripe-cli` manages it"));
+    both.assert_only_get();
+}
+
+#[test]
+fn import_and_overview_show_the_credentials_of_hoists_other_commands() {
+    let shop = project(
+        "acme/shop",
+        "[[target]]\ntype = \"github\"\nenvironment = \"release-tags\"\n\
+         secrets = [{ name = \"RELEASE_TAG_KEY\", managed_by = \"hoist apply\" }, { name = \"AI\", optional = true }]\n",
+    );
+    let w = central(&[("shop", &shop)]);
+    let envs = r#"{"environments":[{"name":"release-tags"},{"name":"prod"}]}"#;
+    let (tags, prod) = (
+        env_secrets(&["RELEASE_TAG_KEY"]),
+        env_secrets(&["SOPS_AGE_KEY", "CLOUDFLARE_API_TOKEN"]),
+    );
+    let live = api(&[
+        ("GET /repos/acme/shop", 200, PUBLIC),
+        ("GET /repos/acme/shop/actions/secrets", 200, NONE_LISTED),
+        ("GET /repos/acme/shop/environments", 200, envs),
+        (
+            "GET /repos/acme/shop/environments/release-tags/secrets",
+            200,
+            &tags,
+        ),
+        ("GET /repos/acme/shop/environments/prod/secrets", 200, &prod),
+    ]);
+    let r = w.run(&live, &["overview", "--write"], &[], 1);
+    assert_eq!(
+        item(&r, "acme/shop:release-tags/RELEASE_TAG_KEY")["action"],
+        "ok"
+    );
+    assert_eq!(item(&r, "acme/shop:release-tags/AI")["action"], "ok");
+    assert_eq!(item(&r, "acme/shop:prod/SOPS_AGE_KEY")["action"], "drift");
+    let page = fs::read_to_string(w.repo.path().join("INVENTORY.md")).unwrap();
+    let row = "| `RELEASE_TAG_KEY` | `shop` | `github/acme/shop:release-tags`, set 2026-01-02, by `hoist apply` |";
+    assert!(page.contains(row), "{page}");
+
+    let file = "projects/shop/sync.toml";
+    let args = ["import", "--file", file, "--target", "github", "--write"];
+    w.run(&live, &args, &[], 0);
+    let text = fs::read_to_string(w.repo.path().join(file)).unwrap();
+    for want in [
+        "{ name = \"SOPS_AGE_KEY\", managed_by = \"hoist secrets grant\" }",
+        "{ name = \"CLOUDFLARE_API_TOKEN\", managed_by = \"hoist apply\" }",
+    ] {
+        assert!(text.contains(want), "{want} in {text}");
+    }
+    let r = w.run(&live, &["overview"], &[], 0);
+    assert_eq!(item(&r, "acme/shop:prod/SOPS_AGE_KEY")["action"], "ok");
+    live.assert_only_get();
+}
+
+const NONE_LISTED: &str = r#"{"secrets":[]}"#;

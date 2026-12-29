@@ -114,6 +114,7 @@ pub fn run(
         .map(|t| Target {
             place: t.place.clone(),
             secrets: t.secrets.iter().filter(uses).cloned().collect(),
+            managed: Vec::new(),
         })
         .filter(|t| !t.secrets.is_empty())
         .collect();
@@ -155,6 +156,14 @@ pub fn run(
         report.exit_code = 1;
         report.hint = Some("nothing was changed: fix the items above first\n".into());
         return Ok(report);
+    }
+
+    let restart = |s: &Scope| {
+        !matches!(s.found, Found::Absent(_))
+            && matches!(s.target.place, Place::Fly { deploy: true, .. })
+    };
+    if let (Some(why), true) = (crate::fly::missing(), scopes.iter().any(restart)) {
+        return Err(HoistError::Usage(format!("{why}; nothing was changed")));
     }
 
     let mut lines: Vec<String> = jobs.iter().map(Job::question).collect();
@@ -377,7 +386,7 @@ fn read(file: &SyncFile, dir: &Path, ids: &BTreeSet<&Id>) -> Result<Values, Hois
     }
     let mut out = Values::new();
     for (name, keys) in by_store {
-        for (key, value) in store::read(name, &file.stores[name], dir, &keys, true)? {
+        for (key, value) in store::read(name, &file.stores[name], dir, &keys)? {
             out.insert((name.to_string(), key), value);
         }
     }
@@ -401,6 +410,12 @@ fn tokens(
     })
 }
 
+/// Whether the prompt took only the first line of a pasted key: it reads one line, and that line would
+/// replace the key in use.
+fn cut_short(value: &Secret) -> bool {
+    value.expose().trim_start().starts_with("-----BEGIN")
+}
+
 /// The new value from a hidden prompt or stdin. Never from the environment: a shell that sourced
 /// the store's file has the old value there.
 fn ask(id: &Id, stdin: bool, old: Option<&Secret>) -> Result<Secret, HoistError> {
@@ -419,6 +434,12 @@ fn ask(id: &Id, stdin: bool, old: Option<&Secret>) -> Result<Secret, HoistError>
             .map(Secret::from)
             .map_err(|e| HoistError::Io(format!("cannot read the value ({})", e.kind())))?,
     };
+    if !stdin && cut_short(&value) {
+        return Err(HoistError::Usage(format!(
+            "the prompt reads one line, and this value has several; nothing was changed. Pipe it \
+             in: `hoist sync rotate {key} --stdin --yes < key.pem`"
+        )));
+    }
     if value.expose().is_empty() {
         return Err(HoistError::Usage(format!(
             "the new value of {key} is empty; nothing was changed"
@@ -452,6 +473,14 @@ fn jobs<'a>(file: &'a SyncFile, names: &[String]) -> Result<Vec<Job<'a>>, HoistE
     }
     let mut jobs: Vec<Job> = Vec::new();
     for (n, want) in names.iter().enumerate() {
+        let own = secrets().any(|s| s.name == *want || s.key == *want);
+        let mut managed = file.targets.iter().flat_map(|t| &t.managed);
+        if let (false, Some(m)) = (own, managed.find(|m| m.name == *want)) {
+            return Err(HoistError::Usage(format!(
+                "`{}` manages {}, so hoist sync never writes it; replace it with that tool",
+                m.by, m.name
+            )));
+        }
         let id = |s: &SecretRef| (s.store.clone(), s.key.clone());
         let mut ids: Vec<Id> = secrets()
             .filter(|s| s.name == *want || format!("{}/{}", s.store, s.key) == *want)
@@ -522,4 +551,21 @@ fn jobs<'a>(file: &'a SyncFile, names: &[String]) -> Result<Vec<Job<'a>>, HoistE
         }
     }
     Ok(jobs)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_line_of_a_pem_is_no_value() {
+        for (value, cut) in [
+            ("-----BEGIN PRIVATE KEY-----", true),
+            ("  -----BEGIN RSA PRIVATE KEY-----", true),
+            ("abc-----BEGIN", false),
+            ("s3cr3t", false),
+        ] {
+            assert_eq!(cut_short(&Secret::from(value)), cut, "{value}");
+        }
+    }
 }

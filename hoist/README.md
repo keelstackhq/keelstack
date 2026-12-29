@@ -366,6 +366,7 @@ secrets = [
   "UPLOADS_SECRET_ACCESS_KEY",
   { name = "STRIPE_SECRET", key = "STRIPE_KEY" },
   { name = "SESSION_KEY", generate = "hex" }, # made by hoist when the store has none
+  { name = "SENTRY_DSN", optional = true },   # may be missing
 ]
 ```
 
@@ -375,10 +376,12 @@ secrets = [
   `~/.local/state/hoist/sync/`, so it writes only what changed. Without that file it writes all again.
 - `apply` replaces a value that is already at the provider when the store has one. Read the plan first.
 - hoist creates and corrects resources. It never deletes one.
+- `{ name = "NPM_TOKEN", managed_by = "hoist secrets set" }`: another tool writes this secret. hoist sync only
+  looks whether it is there. `import` writes this for the credentials of hoist's other commands.
 - `rotate` makes the new value itself (`generate`, `credentials`) or asks for it, puts it in the store,
   then sends it to every place. It revokes an old R2 access key when nothing uses it any more. If a
   place fails, `hoist sync apply` finishes the job.
-- A Fly target restarts the app's machines once (`deploy = false`: it does not). Pages takes the values
+- A Fly target restarts the app's machines once, with flyctl (`deploy = false`: it does not). Pages takes the values
   with its next deployment.
 - `--prune` deletes secrets hoist pushed that are no longer in the file, and no others.
 - In an agent session `apply` and `rotate` are refused and `plan` compares names only.
@@ -390,7 +393,7 @@ Public project repos then show nothing of their infrastructure.
 
 | You want to | Command, in that repo |
 | --- | --- |
-| Add a project | `hoist sync import --file projects/shop/sync.toml --repo acme/shop --write` (names with `shop`; `--match TEXT` for others) |
+| Add a project | `hoist sync import --file projects/shop/sync.toml --repo acme/shop --write` (names with the word `shop`; `--match TEXT` for others) |
 | Work on it | `hoist -C projects/shop sync plan`, `apply`, `rotate` |
 | See everything | `hoist sync overview`, or `--write` for `INVENTORY.md`: per project, and what is in no project |
 

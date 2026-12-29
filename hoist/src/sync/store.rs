@@ -17,14 +17,13 @@ const EE_DIR: &str = ".config/envvars";
 const MAX_BYTES: u64 = 1024 * 1024;
 
 /// The values of `keys` in the store called `name`; a key it does not have (or has empty) is left
-/// out. `dir` is the folder of sync.toml. `fresh`: hoist may put new values into this store, so an
-/// env file that does not exist yet is an empty one.
+/// out. `dir` is the folder of sync.toml. An env file that does not exist yet is an empty one, and a
+/// warning names it: the first `plan` of a file someone else wrote must work.
 pub fn read(
     name: &str,
     store: &Store,
     dir: &Path,
     keys: &[&str],
-    fresh: bool,
 ) -> Result<BTreeMap<String, Secret>, HoistError> {
     let fail = |why: String| HoistError::Usage(format!("[stores.{name}]: {why}"));
     if keys.is_empty() {
@@ -33,13 +32,13 @@ pub fn read(
     let mut all = match store {
         Store::Ee { file } => {
             let path = home().map_err(fail)?.join(EE_DIR).join(file);
-            env_file(&path, Dialect::Shell, fresh)
+            env_file(&path, Dialect::Shell)
                 .map_err(|why| fail(format!("{why}. It is the file `{file}` that `ee` lists")))?
         }
         Store::Dotenv { file } => {
             let path = resolve(dir, file).map_err(fail)?;
             refuse_committed(&path).map_err(fail)?;
-            env_file(&path, Dialect::Dotenv, fresh).map_err(fail)?
+            env_file(&path, Dialect::Dotenv).map_err(fail)?
         }
         Store::Env {} => keys
             .iter()
@@ -75,21 +74,23 @@ fn resolve(dir: &Path, file: &str) -> Result<PathBuf, String> {
     }
 }
 
-fn env_file(
-    path: &Path,
-    dialect: Dialect,
-    fresh: bool,
-) -> Result<BTreeMap<String, Secret>, String> {
-    let text = env_text(path, fresh)?.unwrap_or_default();
+fn env_file(path: &Path, dialect: Dialect) -> Result<BTreeMap<String, Secret>, String> {
+    let Some(text) = env_text(path)? else {
+        eprintln!(
+            "warning: {} does not exist yet, so it has no value",
+            path.display()
+        );
+        return Ok(BTreeMap::new());
+    };
     parse(&text, dialect).map_err(|why| format!("{}: {why}", path.display()))
 }
 
-/// The text of an env file; `None` when it does not exist and may be new.
-fn env_text(path: &Path, fresh: bool) -> Result<Option<Zeroizing<String>>, String> {
+/// The text of an env file; `None` when it does not exist.
+fn env_text(path: &Path) -> Result<Option<Zeroizing<String>>, String> {
     let at = path.display();
     let cannot = |e: std::io::Error| format!("cannot read {at} ({})", e.kind());
     let file = match std::fs::File::open(path) {
-        Err(e) if fresh && e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         f => f.map_err(cannot)?,
     };
     let meta = file.metadata().map_err(cannot)?;
@@ -251,7 +252,7 @@ pub fn put(
 ) -> Result<(), HoistError> {
     write(name, store, dir, pairs)?;
     let keys: Vec<&str> = pairs.iter().map(|(k, _)| k.as_str()).collect();
-    let kept = read(name, store, dir, &keys, true)?;
+    let kept = read(name, store, dir, &keys)?;
     match pairs
         .iter()
         .find(|(k, v)| kept.get(k).is_none_or(|got| got.expose() != v.expose()))
@@ -312,7 +313,7 @@ fn write_env(path: &Path, dialect: Dialect, pairs: &[(String, Secret)]) -> Resul
         return Ok(());
     }
     let old = std::fs::metadata(&real).ok().map(|m| m.permissions());
-    let text = env_text(&real, true)?.unwrap_or_default();
+    let text = env_text(&real)?.unwrap_or_default();
     let new = envfile::set(&text, dialect, pairs).map_err(|why| format!("{at}: {why}"))?;
     super::state::replace(&real, &new, old).map_err(cannot)
 }

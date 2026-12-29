@@ -68,6 +68,9 @@ manager's command. Example: `hoist/examples/sync.toml`, rules: hoist spec §19.
 | Write it | `hoist sync apply` (asks first; `--target fly/my-app` for one place) |
 | Rotate a value | `hoist sync rotate NAME` (store and every place; then revoke the old one at its provider) |
 | All projects in one private repo | `projects/<name>/sync.toml` each, then `hoist sync overview --write` (spec §19.10) |
+| A key of several lines (PEM) | `hoist sync rotate NAME --stdin --yes < key.pem` |
+| A secret that may be missing | `{ name = "NAME", optional = true }` |
+| A secret another tool writes | `{ name = "NAME", managed_by = "hoist apply" }`: only looked at |
 | Delete one | Remove its name from `sync.toml`, then `hoist sync apply --prune` |
 
 An agent may write `sync.toml` and run `hoist sync plan`, which then reads no value.

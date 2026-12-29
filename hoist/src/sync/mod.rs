@@ -22,7 +22,7 @@ use crate::ops::check::exit_code;
 use crate::org::{confirm, mark_declined};
 use crate::report::{Action, HumanStep, Item, Report};
 use crate::timeutil::{format_rfc3339, now_secs};
-use config::{Defaults, FILE, Place, SecretRef, SyncFile, Target};
+use config::{Defaults, FILE, Managed, Place, SecretRef, SyncFile, Target};
 use infra::{Made, Resource};
 use remote::{Failure, Found, Listing};
 use state::{Entry, State};
@@ -39,6 +39,19 @@ pub(crate) const OWN_CREDENTIALS: [&str; 6] = [
     "CLOUDFLARE_ACCOUNT_ID",
     "FLY_API_TOKEN",
 ];
+
+/// The tool behind a GitHub secret that hoist's other commands write, by its name: `import` notes it
+/// as `managed_by`, so `rotate` never replaces it (the stack's own credentials, spec §8 and §15).
+fn manager(name: &str) -> Option<&'static str> {
+    match name {
+        "CLOUDFLARE_API_TOKEN" | "CLOUDFLARE_ACCOUNT_ID" | crate::desired::TAG_KEY_SECRET => {
+            Some("hoist apply")
+        }
+        "SOPS_AGE_KEY" => Some("hoist secrets grant"),
+        name if OWN_CREDENTIALS.contains(&name) => Some("hoist secrets set"),
+        _ => None,
+    }
+}
 
 /// The folder with one folder per project (spec §19.10).
 const PROJECTS: &str = "projects";
@@ -216,6 +229,13 @@ pub fn run(dir: &Path, command: &SyncCommand, verbose: bool) -> Result<Report, H
                     .into(),
             );
             return Ok(report);
+        }
+        // Else the values would be stored and the machines keep the old ones.
+        if let (Some(why), true) = (
+            crate::fly::missing(),
+            restarts(&plan, &scopes).next().is_some(),
+        ) {
+            return Err(HoistError::Usage(format!("{why}; nothing was written")));
         }
         let lines = describe(&plan, &scopes);
         if !lines.is_empty() {
@@ -557,18 +577,13 @@ fn read_values(
     dir: &Path,
 ) -> Result<Values, HoistError> {
     let mut wanted: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    let mut fresh = BTreeSet::new();
     for s in targets.iter().flat_map(|t| &t.secrets) {
         wanted
             .entry(s.store.clone())
             .or_default()
             .insert(s.key.clone());
-        if s.generate.is_some() {
-            fresh.insert(s.store.as_str());
-        }
     }
     for c in resources.iter().filter_map(|r| r.credentials()) {
-        fresh.insert(c.store.as_str());
         for (store, key) in c.refs() {
             wanted.entry(store).or_default().insert(key);
         }
@@ -576,8 +591,7 @@ fn read_values(
     let mut out = Values::new();
     for (name, keys) in &wanted {
         let keys: Vec<&str> = keys.iter().map(String::as_str).collect();
-        let fresh = fresh.contains(name.as_str());
-        for (key, value) in store::read(name, &file.stores[name], dir, &keys, fresh)? {
+        for (key, value) in store::read(name, &file.stores[name], dir, &keys)? {
             out.insert((name.to_string(), key), value);
         }
     }
@@ -746,6 +760,22 @@ fn target_item(place: &Place, action: Action, reason: impl Into<String>) -> Item
     }
 }
 
+/// A secret of another tool: there or not, and never a change of `apply`.
+fn managed_item(place: &Place, m: &Managed, live: &Listing) -> Item {
+    let (action, why) = match live.get(&m.name) {
+        Some(l) if !l.plain => (Action::Ok, format!("present; `{}` manages it", m.by)),
+        Some(_) => (
+            Action::Drift,
+            format!("a plain-text variable has this name; `{}` manages it", m.by),
+        ),
+        None => (
+            Action::Drift,
+            format!("missing; `{}` puts it there, not `hoist sync`", m.by),
+        ),
+    };
+    item(place, &m.name, action, why)
+}
+
 /// What differs, from what was read; no request and no write. `values` is `None` when hoist must
 /// not read any.
 fn make_plan<'a>(
@@ -791,8 +821,11 @@ fn make_plan<'a>(
             }
             plan.items.push(item(place, &s.name, action, reason));
         }
+        plan.items
+            .extend(target.managed.iter().map(|m| managed_item(place, m, live)));
         let Some(known) = known else { continue };
-        let kept = |name: &String| target.secrets.iter().any(|s| &s.name == name);
+        // Another tool's secret now: never hoist's to delete.
+        let kept = |name: &String| target.lists(name);
         for name in known.secrets.keys().filter(|n| !kept(n)) {
             if let Some(there) = live.get(name) {
                 if known.secrets[name].marker != there.marker {
@@ -848,6 +881,10 @@ fn judge(
     let there = live.get(&s.name);
     let Some(values) = values else {
         return match there {
+            None if s.optional => (
+                Action::Unknown,
+                "missing, and optional; the store is not read in an agent session".into(),
+            ),
             None => (Action::Create, format!("missing; value from {from}")),
             Some(_) => (
                 Action::Unknown,
@@ -866,6 +903,13 @@ fn judge(
                 format!(
                     "exists, but {from} has no value for it, so hoist leaves it as it is; put the \
                      value there, or run `hoist sync rotate {}` for a new one",
+                    s.key
+                ),
+            ),
+            None if s.optional && there.is_none() => (
+                Action::Ok,
+                format!(
+                    "optional, and not set; `hoist sync rotate {}` sets it",
                     s.key
                 ),
             ),
@@ -982,17 +1026,26 @@ fn describe(plan: &Plan, scopes: &[Scope]) -> Vec<String> {
             }
         });
     }
-    let restarts = |i: usize| {
-        matches!(scopes[i].target.place, Place::Fly { deploy: true, .. })
-            && (plan.deploys.contains(&i) || plan.changes.iter().any(|c| c.scope == i))
-    };
-    for (_, scope) in scopes.iter().enumerate().filter(|(i, _)| restarts(*i)) {
+    for scope in restarts(plan, scopes) {
         lines.push(format!(
             "restart the machines of {}",
             scope.target.place.id()
         ));
     }
     lines
+}
+
+/// The Fly apps whose machines `apply` restarts.
+fn restarts<'a>(
+    plan: &'a Plan,
+    scopes: &'a [Scope<'a>],
+) -> impl Iterator<Item = &'a Scope<'a>> + 'a {
+    let restarted = |i: usize| {
+        matches!(scopes[i].target.place, Place::Fly { deploy: true, .. })
+            && (plan.deploys.contains(&i) || plan.changes.iter().any(|c| c.scope == i))
+    };
+    let all = scopes.iter().enumerate();
+    all.filter(move |(i, _)| restarted(*i)).map(|(_, s)| s)
 }
 
 struct Writer<'a> {

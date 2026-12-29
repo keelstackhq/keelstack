@@ -2369,12 +2369,19 @@ or key that starts like a known credential (`ghp_`, `sk-`, …) is refused.
   value, `apply` makes a random one, keeps it in the store and then sends it. It never does so when a
   place already has the secret (data may be encrypted with that value; `rotate` replaces it), or when
   a place left out with `--target` uses the same key.
+- `{ name, optional = true }`: it works without this secret. With no value in the store and none at the
+  provider it is `ok` and stops nothing; `rotate` sets it later. Not with `generate`.
+- `{ name, managed_by = "hoist apply" }`: another tool writes this secret. hoist sync only looks whether it
+  is there: `ok`, or `drift` when it is missing, which never stops `apply`. `apply`, `rotate` and `--prune`
+  never touch it. The text (letters, digits, spaces, `._/:@-`, up to 80) names the tool to use and is
+  only printed. It takes no other field.
 - A place is declared once. With `[github] secret_scope = "environment"` in `hoist.toml`, the own
   repo as a target needs an `environment` (§8.6).
 
 ### 19.3 Stores
 
-Each store is read once per run. An empty value counts as missing.
+Each store is read once per run. An empty value counts as missing. So does every value of an env file that
+does not exist yet, with a warning that names the file: a new `sync.toml` can be planned at once.
 
 | `type` | Reads | Notes |
 | --- | --- | --- |
@@ -2439,7 +2446,8 @@ provider's marker and the time. Never a value.
 - A failed request of one target does not stop the other targets; exit 1.
 - Fly: the values go through the API as JSON, so any value arrives as it is. A failed `fly secrets
   deploy` leaves them stored; the state keeps that, `check` stays 1 and the next `apply` only restarts.
-  `deploy = false` never restarts: the app's next deploy takes them.
+  `deploy = false` never restarts: the app's next deploy takes them. A restart needs flyctl (`fly` on
+  PATH, or HOIST_FLY): without it `apply` and `rotate` write nothing at all, exit 3.
 - `fly secrets deploy` asks for at least the secrets version that flyctl's own last `fly secrets set`
   saved in its config; it cannot know hoist's write. hoist runs it with an own empty config folder
   (`$XDG_STATE_HOME/hoist/fly-config`): without a saved version Fly takes the current one.
@@ -2470,8 +2478,8 @@ deletes a resource**, also not with `--prune`.
   has only an id there, so its namespace needs a `[[resource]]` of its own. A binding with a
   jurisdiction is skipped with a warning.
 - `credentials = "UP"` makes an S3 access key for this bucket only (API token
-  `hoist:sync:<account>:r2:<bucket>`) and keeps `UP_BUCKET`, `UP_ENDPOINT`, `UP_ACCESS_KEY_ID` and
-  `UP_SECRET_ACCESS_KEY` in the store. A key the store did not take is revoked.
+  `hoist:sync:<account>:r2:<bucket>`) and keeps `UP_ACCOUNT_ID`, `UP_BUCKET`, `UP_ENDPOINT`,
+  `UP_ACCESS_KEY_ID` and `UP_SECRET_ACCESS_KEY` in the store. A key the store did not take is revoked.
 - A bucket's rules and access key are declared in `hoist.toml` (`[cloudflare.r2]`) or here, not in both.
 - The token needs edit rights for each type, and for `credentials` also "API Tokens edit".
 - Not covered: R2, KV and D1 jurisdictions, Vectorize, Hyperdrive, Fly volumes and databases. DNS,
@@ -2486,6 +2494,8 @@ values, or a bucket's `credentials` prefix. Without NAME it lists what there is.
 - The new value: a random one for `generate`, a new access key for `credentials`, else a hidden prompt
   (`--stdin` with `--yes` in a script). It is never taken from the environment, where a shell that
   sourced the store has the old one, and never from the command line. The same value again is refused.
+  The prompt reads one line, so it refuses the start of a PEM key: use `--stdin --yes < key.pem`.
+- A `managed_by` secret is refused (exit 3) with the name of its tool.
 - Every place is read first; one that cannot be read or written to stops it before any change.
 - The store gets the value first, and hoist reads it back: a store that does not give the new value
   back stops it before any place changes (a new access key is revoked). When a place then fails, `hoist sync apply` finishes the job.
@@ -2502,8 +2512,10 @@ values, or a bucket's `credentials` prefix. Without NAME it lists what there is.
 - It looks at the file's `repo` (else the one behind `origin`) and its environments; every Cloudflare account of
   `CLOUDFLARE_ACCOUNT_ID` and `sync.toml`; the Fly.io organizations of `--fly-org`, else of `sync.toml`,
   else `personal`. `--target` narrows it. What cannot be read is `unknown` and the rest goes on.
-- Left out: plain-text variables, the credentials `hoist apply` puts at GitHub, repository secrets when
-  `hoist.toml` does not allow them, and names `sync.toml` cannot hold.
+- Left out: plain-text variables, repository secrets when `hoist.toml` does not allow them, and names
+  `sync.toml` cannot hold.
+- GitHub secrets that hoist's other commands write (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
+  `RELEASE_TAG_KEY`, `SOPS_AGE_KEY`, the keys of bosun and of the CI review) get `managed_by`.
 - A name found at two places, or already in `sync.toml`, gets a store key per place
   (`DATABASE_URL__APP1`): the values may differ, and one `rotate` must not replace both. Give them the
   same `key` when they are one secret.
@@ -2526,7 +2538,8 @@ called `projects`: with a `.git` of its own it is a repo like any other):
 - `origin` is the repo that holds all projects, so it is never the default of a `github` target: without
   `repo` in the file that is an error (exit 3).
 - `import` leaves out what the file of another project has. A file that cannot be parsed stops it.
-- `import` without `--match` and `--target` takes the folder's name as `--match`; `--match ""` is all.
+- `import` without `--match` and `--target` takes the names that have the folder's name as a whole
+  word: `app` takes `app-db` and not `whatsapp-db`. `--match TEXT` is any part, `--match ""` is all.
 
 `secret_scope` and `[cloudflare.r2]` of the project's own `hoist.toml` (§6.2, §8.6) are not seen from here. List
 the resources by name: a `wrangler` resource would need a path into a checkout of the project.
@@ -2536,14 +2549,14 @@ name, the Cloudflare accounts and Fly.io organizations as in `import` (`--fly-or
 declared Fly.io app that no list has. It prints a Markdown page, or writes
 it to `INVENTORY.md` with `--write`; `--json` gives the items. It reads names only, also in repos that §19.5
 refuses to write to, so agents may run it. The page has the projects with their resources, domains and
-number of secrets, what is to do, what is in no project, each secret with its places, and the domains.
+number of secrets, what is to do, what is in no project, each secret with its places (and its tool, for `managed_by`), and the domains.
 
 | Finding | Action |
 | --- | --- |
 | In exactly one file and at the provider | `ok` |
 | At the provider and in no file, or in more than one | `drift` |
 | A secret at a project's place that no file lists | `drift` |
-| Declared, but not there; for a `retired` project | `drift`; `ok` |
+| Declared, but not there; for a `retired` project or an `optional` secret | `drift`; `ok` |
 | Still there, but its project is `retired` | `drift` |
 | Two projects send the same key of the same store | `drift` (`sync/shared-key`): `rotate` would reach only one |
 | Could not be read | `unknown`, and the page says that it is not complete |
