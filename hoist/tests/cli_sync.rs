@@ -2111,6 +2111,34 @@ fn a_missing_managed_secret_stops_no_other_write_and_prune_never_deletes_one() {
 }
 
 #[test]
+fn a_place_with_only_managed_secrets_stops_no_other_write() {
+    let text = "[[target]]\ntype = \"github\"\nenvironment = \"prod\"\n\
+                secrets = [{ name = \"TAG\", managed_by = \"hoist apply\" }]\n\
+                [[target]]\ntype = \"cloudflare-worker\"\nworker = \"api\"\nsecrets = [\"DB\"]\n";
+    let free = r#"{"private":true,"owner":{"type":"Organization","plan":{"name":"free"}}}"#;
+    let gone = r#"{"message":"Not Found"}"#;
+    let db = r#"{"success":true,"result":[{"name":"DB"}]}"#;
+    for (repo, env, action, exit) in [
+        ((200, PUBLIC), 404, "drift", 1),
+        ((200, free), 404, "drift", 1),
+        ((200, PUBLIC), 403, "unknown", 0),
+    ] {
+        let w = World::new(text);
+        let live = api(&[
+            ("GET /repos/acme/x", repo.0, repo.1),
+            (E_LIST, env, gone),
+            (W_LIST, 200, W_NONE),
+            (W_LIST, 200, db),
+            (W_BULK, 200, OK),
+        ]);
+        let r = w.run(&live, &["apply", "--yes"], &[], exit);
+        assert_eq!(item(&r, "acme/x:prod")["action"], action, "{r}");
+        assert_eq!(item(&r, "api/DB")["action"], "ok");
+        assert_eq!(writes(&live).len(), 1);
+    }
+}
+
+#[test]
 fn import_and_overview_show_the_credentials_of_hoists_other_commands() {
     let shop = project(
         "acme/shop",
@@ -2118,10 +2146,17 @@ fn import_and_overview_show_the_credentials_of_hoists_other_commands() {
          secrets = [{ name = \"RELEASE_TAG_KEY\", managed_by = \"hoist apply\" }, { name = \"AI\", optional = true }]\n",
     );
     let w = central(&[("shop", &shop)]);
-    let envs = r#"{"environments":[{"name":"release-tags"},{"name":"prod"}]}"#;
-    let (tags, prod) = (
+    let envs = r#"{"environments":[{"name":"release-tags"},{"name":"prod"},{"name":"review"}]}"#;
+    let (tags, prod, review) = (
         env_secrets(&["RELEASE_TAG_KEY"]),
-        env_secrets(&["SOPS_AGE_KEY", "CLOUDFLARE_API_TOKEN"]),
+        env_secrets(&[
+            "SOPS_AGE_KEY",
+            "CLOUDFLARE_API_TOKEN",
+            "BOSUN_APP_KEY",
+            "BOSUN_SIGNER_KEY",
+            "ANTHROPIC_API_KEY",
+        ]),
+        env_secrets(&["ANTHROPIC_API_KEY"]),
     );
     let live = api(&[
         ("GET /repos/acme/shop", 200, PUBLIC),
@@ -2133,6 +2168,11 @@ fn import_and_overview_show_the_credentials_of_hoists_other_commands() {
             &tags,
         ),
         ("GET /repos/acme/shop/environments/prod/secrets", 200, &prod),
+        (
+            "GET /repos/acme/shop/environments/review/secrets",
+            200,
+            &review,
+        ),
     ]);
     let r = w.run(&live, &["overview", "--write"], &[], 1);
     assert_eq!(
@@ -2152,6 +2192,11 @@ fn import_and_overview_show_the_credentials_of_hoists_other_commands() {
     for want in [
         "{ name = \"SOPS_AGE_KEY\", managed_by = \"hoist secrets grant\" }",
         "{ name = \"CLOUDFLARE_API_TOKEN\", managed_by = \"hoist apply\" }",
+        "{ name = \"BOSUN_APP_KEY\", managed_by = \"hoist secrets set\" }",
+        "{ name = \"BOSUN_SIGNER_KEY\", managed_by = \"hoist secrets set\" }",
+        // Of the CI review in its environment, an app's own elsewhere.
+        "secrets = [{ name = \"ANTHROPIC_API_KEY\", managed_by = \"hoist secrets set\" }]",
+        "{ name = \"ANTHROPIC_API_KEY\", key = \"ANTHROPIC_API_KEY__",
     ] {
         assert!(text.contains(want), "{want} in {text}");
     }

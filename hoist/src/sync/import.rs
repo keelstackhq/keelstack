@@ -200,8 +200,9 @@ pub fn run(
     if !matching.is_empty() && !matching.iter().any(String::is_empty) {
         let names = matching.join("`, `");
         let said = format!(
-            "Cloudflare and Fly.io: only names with `{names}`; `--match TEXT` for others, \
-             `--match \"\"` for all\n"
+            "Cloudflare and Fly.io: only names with `{names}`{}; `--match TEXT` for others, \
+             `--match \"\"` for all\n",
+            if words { " as a whole word" } else { "" }
         );
         hint = Some(said + hint.as_deref().unwrap_or_default());
     }
@@ -281,7 +282,7 @@ fn own_keys(file: &SyncFile, targets: &[(Place, Vec<String>)]) -> Vec<Keyed> {
 }
 
 fn entry(place: &Place, name: &str, key: &str) -> toml_edit::Value {
-    if let (Place::Github { .. }, Some(by)) = (place, manager(name)) {
+    if let Some(by) = manager(place, name) {
         let mut t = toml_edit::InlineTable::new();
         t.insert("name", name.into());
         t.insert("managed_by", by.into());

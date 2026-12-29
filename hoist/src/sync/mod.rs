@@ -40,14 +40,22 @@ pub(crate) const OWN_CREDENTIALS: [&str; 6] = [
     "FLY_API_TOKEN",
 ];
 
-/// The tool behind a GitHub secret that hoist's other commands write, by its name: `import` notes it
-/// as `managed_by`, so `rotate` never replaces it (the stack's own credentials, spec §8 and §15).
-fn manager(name: &str) -> Option<&'static str> {
+/// The tool behind a GitHub secret that hoist's other commands write: `import` notes it as
+/// `managed_by`, so `rotate` never replaces it (the stack's own credentials, spec §8, §15 and §17).
+fn manager(place: &Place, name: &str) -> Option<&'static str> {
+    let Place::Github { environment, .. } = place else {
+        return None;
+    };
     match name {
         "CLOUDFLARE_API_TOKEN" | "CLOUDFLARE_ACCOUNT_ID" | crate::desired::TAG_KEY_SECRET => {
             Some("hoist apply")
         }
         "SOPS_AGE_KEY" => Some("hoist secrets grant"),
+        "BOSUN_APP_KEY" | "BOSUN_SIGNER_KEY" => Some("hoist secrets set"),
+        // The key of the CI review; anywhere else it is an app's own.
+        "ANTHROPIC_API_KEY" if environment.as_deref() == Some("review") => {
+            Some("hoist secrets set")
+        }
         name if OWN_CREDENTIALS.contains(&name) => Some("hoist secrets set"),
         _ => None,
     }
@@ -214,7 +222,9 @@ pub fn run(dir: &Path, command: &SyncCommand, verbose: bool) -> Result<Report, H
     let mut human_steps = Vec::new();
     if let (SyncCommand::Apply { yes, prune, .. }, Some(known)) = (command, &mut values) {
         let resource_items = || made.iter().flat_map(|m| &m.items);
-        let unread = scopes.iter().any(|s| matches!(s.found, Found::Unknown(_)))
+        let unread = scopes
+            .iter()
+            .any(|s| matches!(s.found, Found::Unknown(_)) && !only_looked_at(s.target, &state))
             || resource_items().any(|i| i.action == Action::Unknown);
         let blocked = plan.blocked || resource_items().any(|i| i.action == Action::Drift);
         plan.changes
@@ -776,6 +786,14 @@ fn managed_item(place: &Place, m: &Managed, live: &Listing) -> Item {
     item(place, &m.name, action, why)
 }
 
+/// Whether `apply` has nothing to write, delete or restart at the target, whatever is there: only
+/// secrets of other tools, or none. Then its place stops no other write.
+fn only_looked_at(target: &Target, state: &State) -> bool {
+    let known = state.targets.get(&target.place.state_key());
+    target.secrets.is_empty()
+        && known.is_none_or(|t| !t.staged && t.secrets.keys().all(|n| target.lists(n)))
+}
+
 /// What differs, from what was read; no request and no write. `values` is `None` when hoist must
 /// not read any.
 fn make_plan<'a>(
@@ -797,7 +815,7 @@ fn make_plan<'a>(
                 continue;
             }
             Found::Absent(why) | Found::Blocked(why) => {
-                plan.blocked = true;
+                plan.blocked |= !only_looked_at(target, state);
                 plan.items.push(target_item(place, Action::Drift, why));
                 continue;
             }

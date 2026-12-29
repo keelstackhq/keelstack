@@ -2372,7 +2372,8 @@ or key that starts like a known credential (`ghp_`, `sk-`, …) is refused.
 - `{ name, optional = true }`: it works without this secret. With no value in the store and none at the
   provider it is `ok` and stops nothing; `rotate` sets it later. Not with `generate`.
 - `{ name, managed_by = "hoist apply" }`: another tool writes this secret. hoist sync only looks whether it
-  is there: `ok`, or `drift` when it is missing, which never stops `apply`. `apply`, `rotate` and `--prune`
+  is there: `ok`, or `drift` when it is missing, which never stops `apply`. Nor does the place of a target
+  with no secret of hoist sync's own, when it does not exist, is refused or cannot be read. `apply`, `rotate` and `--prune`
   never touch it. The text (letters, digits, spaces, `._/:@-`, up to 80) names the tool to use and is
   only printed. It takes no other field.
 - A place is declared once. With `[github] secret_scope = "environment"` in `hoist.toml`, the own
@@ -2515,7 +2516,8 @@ values, or a bucket's `credentials` prefix. Without NAME it lists what there is.
 - Left out: plain-text variables, repository secrets when `hoist.toml` does not allow them, and names
   `sync.toml` cannot hold.
 - GitHub secrets that hoist's other commands write (`CLOUDFLARE_API_TOKEN`, `CLOUDFLARE_ACCOUNT_ID`,
-  `RELEASE_TAG_KEY`, `SOPS_AGE_KEY`, the keys of bosun and of the CI review) get `managed_by`.
+  `RELEASE_TAG_KEY`, `SOPS_AGE_KEY`, `BOSUN_APP_KEY`, `BOSUN_SIGNER_KEY`, and `ANTHROPIC_API_KEY` in the
+  environment `review`) get `managed_by`.
 - A name found at two places, or already in `sync.toml`, gets a store key per place
   (`DATABASE_URL__APP1`): the values may differ, and one `rotate` must not replace both. Give them the
   same `key` when they are one secret.
