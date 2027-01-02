@@ -1,0 +1,22 @@
+---
+import { iac } from "../data/iac";
+import { Content } from "../data/iac.md";
+import Base from "../layouts/Base.astro";
+import "../styles/docs.css";
+---
+
+<Base title={`${iac.title} · keelstack`} description={iac.summary}>
+  <main id="main" class="prose iac">
+    <h1>{iac.title}</h1>
+    <Content />
+    <p class="docs-foot"><a href="/iac.md">This page as Markdown</a> · <a href="/">keelstack</a></p>
+  </main>
+</Base>
+
+<style>
+  .iac {
+    max-width: 72ch;
+    margin: 0 auto;
+    padding: 48px 24px 64px;
+  }
+</style>

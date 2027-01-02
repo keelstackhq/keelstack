@@ -123,7 +123,7 @@ To let an agent add a project, start it in that repo with this line. The [guide]
 to a pull request and gives you the commands to run:
 
 ```text
-Read https://keelstack.dev/docs/add-project.md and add acme/shop.
+Read https://keelstack.dev/iac and add acme/shop.
 ```
 
 By hand:

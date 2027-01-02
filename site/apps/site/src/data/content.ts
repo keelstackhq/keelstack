@@ -333,6 +333,7 @@ export const buildInfra = (shipped: boolean): FeatureBlock => ({
     : [],
   link: "Infrastructure and secrets",
   href: "/docs/infra/",
+  more: [{ label: "For agents: keelstack.dev/iac", href: "/iac/" }],
 });
 export const infra: FeatureBlock = buildInfra(facts.hoistSyncShipped);
 

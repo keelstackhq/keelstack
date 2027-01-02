@@ -10,7 +10,7 @@ bosun prints exactly one JSON object on stdout: `{version, command, ok, exit_cod
 
 ## Decide
 
-First match wins. Asked to add a repo to a control-plane repo (`projects/*/sync.toml`)? Read https://keelstack.dev/docs/add-project.md instead.
+First match wins. Task on infrastructure or secrets (`hoist sync`, a control-plane repo)? Read https://keelstack.dev/iac.md instead.
 
 1. Empty repo or no commits: path A.
 2. `.bosun/version` exists and the owner asks for a mode change: path C (before D). Mode change but no `.bosun/version`: set bosun up first (B).
