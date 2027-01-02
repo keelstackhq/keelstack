@@ -388,7 +388,7 @@ describe("no hand-typed fact in the docs sources", () => {
   test.each(tsFiles)("%s has no semver literal", (f) => {
     // Allowed: version floors (history), never a pin.
     const allowed: Record<string, RegExp[]> = {
-      "src/data/versions.ts": [/MIN_BOSUN_MIGRATE = "0\.15\.0"/],
+      "src/data/versions.ts": [/MIN_BOSUN_MIGRATE = "0\.15\.0"/, /MIN_HOIST_CF = "0\.34\.0"/],
       "src/data/scenarios.ts": [/\(0\.2\.1 or later\)/],
     };
     let text = read(f).replace(/^\s*(\/\/|\*|\/\*).*$/gm, "");
@@ -626,6 +626,18 @@ test("facts.hoistSync: hoist's sync subcommands, shipped per the root changelog"
   expect(facts.hoistSyncShipped).toBe(shippedIn(log, "hoist sync", facts.version));
   expect(loadFacts(findRoot(), "0.31.0").hoistSyncShipped).toBe(false);
   expect(loadFacts(findRoot(), "0.32.0").hoistSyncShipped).toBe(true);
+});
+
+test("docs/add-project: real subcommands, no real account or private repo, linked for agents", () => {
+  const page = read("docs-src/add-project.md");
+  const used = [...page.matchAll(/hoist (?:-C \S+ )?sync ([a-z]+)/g)].map((m) => m[1]!);
+  expect(new Set(used)).toEqual(
+    new Set(["import", "plan", "check", "apply", "rotate", "overview"]),
+  );
+  for (const c of used) expect(facts.hoistSync).toContain(c);
+  expect(page).not.toMatch(/urbanisierung|[0-9a-f]{32}/);
+  expect(read("docs-src/infra.md")).toContain("](/docs/add-project/)");
+  expect(read("docs-src/agents/README.md")).toContain("https://keelstack.dev/docs/add-project.md");
 });
 
 test("docs/infra lists every resource and target type of hoist's sync schema", () => {

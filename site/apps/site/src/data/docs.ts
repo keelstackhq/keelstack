@@ -291,6 +291,22 @@ export const docs: DocPage[] = [
     ready: true,
   },
   {
+    slug: "add-project",
+    title: "Add a project",
+    summary:
+      "For agents: put one more repo under hoist sync, from the tool checks to an open pull request and the exact rotate and apply commands that the owner runs.",
+    sources: [
+      "hoist/README.md",
+      "hoist/examples/sync.toml",
+      "hoist/docs/superpowers/specs/2026-10-16-hoist-design.md",
+      "hoist/src/sync/mod.rs",
+      "hoist/src/sync/access.rs",
+      "hoist/src/sync/import.rs",
+      "hoist/src/sync/rotate.rs",
+    ],
+    ready: true,
+  },
+  {
     slug: "system",
     title: "System description",
     summary:

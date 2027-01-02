@@ -8,6 +8,7 @@ import {
   checkedAgainst,
   links,
   MIN_BOSUN_MIGRATE,
+  MIN_HOIST_CF,
   sources,
   verifiedLine,
   verifiedOn,
@@ -35,6 +36,7 @@ export function buildCtx(
     ctx[`bare.${t}`] = bare(v[t]);
   }
   ctx["min.bosunMigrate"] = MIN_BOSUN_MIGRATE;
+  ctx["min.hoistCf"] = MIN_HOIST_CF;
   ctx["checked.bosun"] = checkedAgainst.bosun;
   for (const [k, val] of Object.entries(sources)) ctx[`src.${k}`] = val;
   for (const [k, val] of Object.entries(links)) ctx[`link.${k}`] = val;

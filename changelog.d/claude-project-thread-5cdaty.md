@@ -1,0 +1,1 @@
+- site: new docs page `/docs/add-project/`, a guide for agents: `Read https://keelstack.dev/docs/add-project.md and add <owner>/<repo>` takes an agent from the tool checks to a pull request in the control-plane repo and the exact `hoist sync rotate` and `apply` commands for the owner.
