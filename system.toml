@@ -156,8 +156,8 @@ purpose = "S3 key pair for the hoard self-test's R2 bucket (warm writes, hit rea
 owner = "urbanisierung"
 principal = "R2 API token"
 scopes = ["Workers R2 Storage Bucket Item Read", "Workers R2 Storage Bucket Item Write"]
-created_via = "Cloudflare dashboard > R2 > Manage API tokens; then `hoist secrets set R2_ACCESS_KEY_ID` and `hoist secrets set R2_SECRET_ACCESS_KEY`"
-rotation = { strategy = "manual", steps = ["Mint a new R2 API token (bucket item read and write) in the dashboard", "hoist secrets set R2_ACCESS_KEY_ID and hoist secrets set R2_SECRET_ACCESS_KEY", "Re-run hoard-self-test.yml", "Revoke the old token in the dashboard"] }
+created_via = "`hoist sync rotate R2` in control-plane (projects/keelstack/sync.toml)"
+rotation = { strategy = "manual", steps = ["In control-plane: hoist -C projects/keelstack sync rotate R2", "Re-run hoard-self-test.yml"] }
 storage = [
   { kind = "gh-env-secret", repo = "keelstackhq/keelstack", env = "hoard-r2", key = "R2_ACCESS_KEY_ID" },
   { kind = "gh-env-secret", repo = "keelstackhq/keelstack", env = "hoard-r2", key = "R2_SECRET_ACCESS_KEY" },

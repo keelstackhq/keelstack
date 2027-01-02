@@ -191,12 +191,10 @@ flowchart LR
 
 - Principal: R2 API token
 - Scopes: Workers R2 Storage Bucket Item Read, Workers R2 Storage Bucket Item Write
-- Created via: `Cloudflare dashboard > R2 > Manage API tokens; then `hoist secrets set R2_ACCESS_KEY_ID` and `hoist secrets set R2_SECRET_ACCESS_KEY``
+- Created via: ``hoist sync rotate R2` in control-plane (projects/keelstack/sync.toml)`
 - Strategy: manual
-1. Mint a new R2 API token (bucket item read and write) in the dashboard
-2. hoist secrets set R2_ACCESS_KEY_ID and hoist secrets set R2_SECRET_ACCESS_KEY
-3. Re-run hoard-self-test.yml
-4. Revoke the old token in the dashboard
+1. In control-plane: hoist -C projects/keelstack sync rotate R2
+2. Re-run hoard-self-test.yml
 
 ### hoard-r2-config
 
