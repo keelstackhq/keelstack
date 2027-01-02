@@ -637,7 +637,7 @@ test("docs/add-project: real subcommands, no real account or private repo, linke
   for (const c of used) expect(facts.hoistSync).toContain(c);
   expect(page).not.toMatch(/urbanisierung|[0-9a-f]{32}/);
   expect(read("docs-src/infra.md")).toContain("](/docs/add-project/)");
-  expect(read("docs-src/agents/README.md")).toContain("https://keelstack.dev/docs/add-project.md");
+  expect(read("docs-src/agents/README.md")).toContain("https://keelstack.dev/iac.md");
 });
 
 test("docs/infra lists every resource and target type of hoist's sync schema", () => {

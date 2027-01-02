@@ -16,9 +16,10 @@ The result is a pull request with `projects/<name>/sync.toml`, and the exact com
 | --- | --- |
 | Write `sync.toml`, run `import` and `plan`, open the pull request | you |
 | Read Cloudflare with the `cf` sign-in | the owner: hoist does not use that sign-in in an agent session |
-| `hoist sync apply` and `hoist sync rotate` | the owner: hoist refuses both in an agent session |
+| `hoist sync apply` and `hoist sync rotate` | the owner, always |
 
 - Never read, ask for or print a secret value. Do not open `.env` files, `.dev.vars` or `~/.config/envvars/`. `sync.toml` holds names only.
+- Never run `apply` or `rotate`, even if hoist lets you: it refuses them only in an agent session that it recognizes, such as Claude Code.
 - Do not work around a refusal. Do not unset `CLAUDECODE` or `CLAUDE_CODE_REMOTE`, and do not run `cf` for the owner.
 - `unknown` means that hoist could not read something. It does not mean that it is missing. Never remove an entry because it is `unknown`.
 - The rules of the control-plane repo (`CLAUDE.md`, `AGENTS.md`, `README.md`) win over this page. Read them first.
@@ -30,6 +31,8 @@ type -a hoist      # every hoist on PATH, the first one runs
 hoist --version    # {{ks.min.hoistCf}} or later
 gh auth status
 ```
+
+`import` and `plan` read GitHub with the token of the `gh` sign-in, or with `GITHUB_TOKEN`. hoist takes it by itself.
 
 - **An old `hoist` comes first**, often `~/.cargo/bin/hoist` from an earlier `cargo install`: ask the owner to run `cargo uninstall keel-hoist`, then `hash -r`. An old version fails with `unrecognized subcommand 'sync'`.
 - **No `hoist`, or an old one that you cannot replace:** write `npx -y @keelstackhq/hoist@{{ks.bare.hoist}}` for `hoist` in your own commands. The owner installs it with `npm install -g @keelstackhq/hoist`.

@@ -408,7 +408,7 @@ Public project repos then show nothing of their infrastructure.
 | Work on it | `hoist -C projects/shop sync plan`, `apply`, `rotate` |
 | See everything | `hoist sync overview`, or `--write` for `INVENTORY.md`: per project, and what is in no project |
 
-An agent can add a project: `Read https://keelstack.dev/docs/add-project.md and add acme/shop.`
+An agent can add a project: `Read https://keelstack.dev/iac and add acme/shop.`
 
 Each file names its project with `repo = "owner/name"`, and may have `status = "paused"` or `"retired"`.
 
