@@ -35,7 +35,7 @@ Do these steps in order. Do not ask what you can find out.
 | a project added, or the project has no `sync.toml`                 | follow [Add a project](/docs/add-project/) from start to end                                                                                                             |
 | something new or changed: a bucket, database, queue, app or secret | edit the project's `sync.toml`, then follow [Add a project](/docs/add-project/) from step 3, for this change only                                                        |
 | a new value for a secret                                           | change no file; give the owner `hoist -C projects/<name> sync rotate <NAME>`                                                                                             |
-| to see what exists, or what is missing                             | read `INVENTORY.md` in the control-plane repo and give its date. If that is old, ask the owner to run `hoist sync overview --write`; you cannot read Cloudflare                                                                                                  |
+| to see what exists, or what is missing                             | read `INVENTORY.md` in the control-plane repo and give its date. If that is old, ask the owner to run `hoist sync overview --write`; you cannot read Cloudflare          |
 | something removed                                                  | remove the entry from the file. hoist never deletes a resource: name the ones that the owner can delete. `hoist sync apply --prune` deletes only secrets that hoist sent |
 
 If the owner gives no task, add the project when it has no `sync.toml`. Otherwise run `hoist -C projects/<name> sync plan` and report what differs.
